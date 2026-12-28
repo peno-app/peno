@@ -1,6 +1,6 @@
 //! Scheduled prompts, their sessions, and the automation editor.
 
-use nsh_base::{SelectEntry, SelectItem, collapsible, theme};
+use nsh_base::{SelectItem, collapsible, theme};
 use nsh_core::prelude::*;
 use nsh_core::{DialogButton, DialogButtonStyle};
 
@@ -17,6 +17,7 @@ use super::theme as ui_theme;
 use super::usage::panel;
 use crate::agent::events::{ModelInfo, PermissionMode};
 use crate::agent::provider::{self, ProviderKind};
+use crate::ui::pickers::{AgentModelSource, PickerFieldIds, PickerPresentation};
 use crate::i18n::tr;
 use crate::state::{
     Automation, AutomationId, AutomationInput, AutomationRun, AutomationRunStatus,
@@ -1029,7 +1030,6 @@ pub(super) mod editor {
     use nsh_core::element::{Input, input as text_input};
 
     const DEFAULT: &str = "__default__";
-    const LOADING: &str = "__loading__";
     const STANDALONE: &str = "__standalone__";
 
     #[derive(Clone, PartialEq)]
@@ -1053,17 +1053,92 @@ pub(super) mod editor {
                         .unwrap_or_default()
                 })
             };
+            let kind = store.effective_default_agent();
             Self {
                 workspace_path,
-                provider: store.effective_default_agent().as_str().to_owned(),
+                provider: kind.as_str().to_owned(),
                 model: None,
                 effort: None,
-                permission_mode: "ask".to_owned(),
+                permission_mode: store.default_permission_mode_for(kind).as_str().to_owned(),
             }
         }
 
         fn kind(&self) -> ProviderKind {
             ProviderKind::from_name(&self.provider).unwrap_or(ProviderKind::Claude)
+        }
+    }
+
+    #[derive(Clone, Copy)]
+    struct TargetSource {
+        store: Store,
+        target: Signal<Target>,
+    }
+
+    impl AgentModelSource for TargetSource {
+        fn store(self) -> Store {
+            self.store
+        }
+
+        fn agent(self) -> ProviderKind {
+            self.target.with(Target::kind)
+        }
+
+        fn model(self) -> Option<ModelInfo> {
+            self.target.with(|t| t.model.clone())
+        }
+
+        fn models_for(self, kind: ProviderKind) -> Vec<ModelInfo> {
+            self.store.agent_model_catalog(kind).models
+        }
+
+        fn models_loaded(self, kind: ProviderKind) -> bool {
+            self.store.agent_model_catalog(kind).loaded
+        }
+
+        fn models_loading(self, kind: ProviderKind) -> bool {
+            self.store.agent_model_catalog(kind).loading
+        }
+
+        fn select_agent(self, kind: ProviderKind) -> bool {
+            let store = self.store;
+            store.ensure_agent_models_loaded(kind);
+            self.target.update(|t| {
+                t.provider = kind.as_str().to_owned();
+                t.model = None;
+                t.effort = None;
+                if !provider::provider(kind)
+                    .permission_modes()
+                    .iter()
+                    .any(|mode| mode.as_str() == t.permission_mode)
+                {
+                    t.permission_mode = store.default_permission_mode_for(kind).as_str().to_owned();
+                }
+            });
+            true
+        }
+
+        fn select_model(self, kind: ProviderKind, model: Option<ModelInfo>) -> bool {
+            let store = self.store;
+            if self.target.with_untracked(Target::kind) != kind {
+                self.select_agent(kind);
+            }
+            // A newly selected model may still be probing its reasoning levels.
+            // Never carry a hidden override across that gap or into a quick save.
+            let available = store.agent_model_effort_options(kind, model.as_ref());
+            self.target.update(|t| {
+                if t.model != model {
+                    t.effort = t
+                        .effort
+                        .take()
+                        .filter(|level| available.iter().any(|o| &o.id == level));
+                    t.model = model;
+                }
+            });
+            true
+        }
+
+        fn ensure_models(self, kind: ProviderKind) {
+            self.store.ensure_agent_models_loaded(kind);
         }
     }
 
@@ -1512,53 +1587,16 @@ pub(super) mod editor {
             })),
             move || theme().foreground,
         );
-        app_select(
+        crate::ui::pickers::agent_model_picker(
+            TargetSource { store, target },
             open,
-            true,
-            move || {
-                store
-                    .selectable_agents()
-                    .into_iter()
-                    .map(|kind| SelectItem::new(kind.as_str(), kind.display_name()))
-                    .collect()
-            },
-            move || Some(target.with(|t| t.provider.clone()).into()),
-            move |value| {
-                let Some(kind) = value.as_deref().and_then(ProviderKind::from_name) else {
-                    return;
-                };
-                store.ensure_agent_models_loaded(kind);
-                target.update(|t| {
-                    t.provider = kind.as_str().to_owned();
-                    t.model = None;
-                    t.effort = None;
-                    if !provider::provider(kind)
-                        .permission_modes()
-                        .iter()
-                        .any(|mode| mode.as_str() == t.permission_mode)
-                    {
-                        t.permission_mode = "ask".to_owned();
-                    }
-                });
-            },
-            |_| {},
-            move || Some(tr("Agent", "智能体").into()),
-            move || tr("No agents available.", "暂无可选智能体。"),
-            move |entry| {
-                let value = entry.value.to_string();
-                let mut row = OptionRow::new(
-                    format!("{prefix}-agent-option-{value}"),
-                    entry.title.to_string(),
-                );
-                if let Some(kind) = ProviderKind::from_name(&value) {
-                    row = row
-                        .leading(agent_icon_tile(kind, 24.0))
-                        .description(kind.command());
-                }
-                row.selected(move || target.with(|t| t.provider == value))
-                    .into_element()
-            },
             trigger,
+            PickerPresentation::form(PickerFieldIds::new(
+                format!("{prefix}-agent-option-"),
+                format!("{prefix}-model-option-"),
+                format!("{prefix}-model-option-default"),
+                Some(&format!("{prefix}-model-multiplier-")),
+            )),
         )
     }
 
@@ -1587,21 +1625,6 @@ pub(super) mod editor {
         prefix: &'static str,
     ) -> impl IntoElement {
         let open = signal(false);
-        let selected = computed(move || {
-            target.with(|t| {
-                t.model
-                    .as_ref()
-                    .and_then(|model| {
-                        store
-                            .agent_model_catalog(t.kind())
-                            .models
-                            .iter()
-                            .find(|option| model.same_model(option))
-                            .map(ModelInfo::key)
-                    })
-                    .unwrap_or_else(|| DEFAULT.to_owned())
-            })
-        });
         let trigger = select_trigger(
             &format!("{prefix}-model"),
             SelectTriggerTone::Outlined(SelectSize::Regular),
@@ -1618,84 +1641,16 @@ pub(super) mod editor {
             None,
             move || theme().foreground,
         );
-        app_select(
+        crate::ui::pickers::agent_model_picker(
+            TargetSource { store, target },
             open,
-            true,
-            move || {
-                let catalog = store.agent_model_catalog(target.with(Target::kind));
-                let mut items = vec![SelectItem::new(DEFAULT, tr("Default", "默认"))];
-                if catalog.loaded {
-                    items.extend(
-                        catalog
-                            .models
-                            .iter()
-                            .map(|model| SelectItem::new(model.key(), model_title(model))),
-                    );
-                } else {
-                    items.push(
-                        SelectItem::new(LOADING, tr("Loading models…", "正在加载模型…"))
-                            .disabled(true),
-                    );
-                }
-                items
-            },
-            move || Some(selected.get().into()),
-            move |value| {
-                let kind = target.with_untracked(Target::kind);
-                let model = match value.as_deref() {
-                    Some(DEFAULT) | None => None,
-                    Some(key) => {
-                        let Some(model) = store
-                            .agent_model_catalog(kind)
-                            .models
-                            .into_iter()
-                            .find(|model| model.key() == key)
-                        else {
-                            return;
-                        };
-                        Some(model)
-                    }
-                };
-                // A newly selected model may still be probing its reasoning levels.
-                // Never carry a hidden override across that gap or into a quick save.
-                let available = store.agent_model_effort_options(kind, model.as_ref());
-                target.update(|t| {
-                    if t.model != model {
-                        t.effort = t
-                            .effort
-                            .take()
-                            .filter(|level| available.iter().any(|o| &o.id == level));
-                        t.model = model;
-                    }
-                });
-            },
-            move |opened| load_models(store, target, opened),
-            move || Some(tr("Model", "模型").into()),
-            move || tr("No models available.", "暂无可选模型。"),
-            move |entry: &SelectEntry| {
-                let key = entry.value.to_string();
-                let id = match key.as_str() {
-                    DEFAULT => "default",
-                    LOADING => "loading",
-                    other => other,
-                };
-                let mut row = OptionRow::new(
-                    format!("{prefix}-model-option-{id}"),
-                    entry.title.to_string(),
-                );
-                if let Some(multiplier) = store
-                    .agent_model_catalog(target.with(Target::kind))
-                    .models
-                    .into_iter()
-                    .find(|model| model.key() == key)
-                    .and_then(|model| model.credit_multiplier)
-                {
-                    row = row
-                        .badge_with_test_id(format!("{prefix}-model-multiplier-{key}"), multiplier);
-                }
-                row.selected(move || selected.get() == key).into_element()
-            },
             trigger,
+            PickerPresentation::form(PickerFieldIds::new(
+                format!("{prefix}-agent-option-"),
+                format!("{prefix}-model-option-"),
+                format!("{prefix}-model-option-default"),
+                Some(&format!("{prefix}-model-multiplier-")),
+            )),
         )
     }
 

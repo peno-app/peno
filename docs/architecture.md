@@ -320,7 +320,11 @@ literal tokens without a shell, environment values accept `KEY=VALUE` entries (s
 space-separated or one per line), and everything is persisted per provider under `agent_launch` in `state.json`. Overrides apply to session
 processes and model-catalog probes; an explicit command also makes an undetected agent
 selectable. Explicit environment values replace provider fallback values for the same key, and
-the configured Thinking level seeds new sessions and provider switches. There is no automatic
+the configured Thinking level seeds new sessions and provider switches. Settings → Agents also
+uses one composite select for the default agent, model and thinking level, plus a separate
+per-provider default permission select (`default_permission_modes` in `state.json`); the default
+permission seeds new sessions and provider switches, while unsupported modes fall back to the
+provider default. There is no automatic
 third-party wrapper detection; Antigravity sends ACP `gemini-api-key` authentication only when
 `GEMINI_API_KEY` comes from the environment or the launch override.
 
@@ -367,7 +371,10 @@ Refresh models, and the phone `refresh_models` command) forces a probe and bypas
 updating shared-catalog sessions including their live lists. Picker open uses the non-forced path:
 cached models show immediately and only stale/changed providers probe in the background.
 
-In a desktop draft, the composer's picker previews one agent at a time. An icon rail and the
+All desktop agent and model selectors — Settings defaults, bot/automation editors and the
+composer — use one `agent_model_picker` component in `ui/pickers.rs`, with presentation flags
+for the composite popover, form fields and the settings default selector. In a draft,
+the composer's combined picker previews one agent at a time. An icon rail and the
 agent's titled model list scroll independently. Search filters agents and their cached models;
 explicitly browsing an agent can request its catalog without changing the session. Choosing a
 model, thinking level or the agent's default commits the provider. Once the session starts, only

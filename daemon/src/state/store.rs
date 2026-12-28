@@ -152,6 +152,9 @@ pub(crate) struct StoreInner {
     /// Preferred model per provider for new sessions. A missing entry uses
     /// the provider's default model.
     pub default_models: Signal<HashMap<ProviderKind, ModelInfo>>,
+    /// Preferred permission mode per provider for new sessions. A missing
+    /// entry uses the provider's default permission mode.
+    pub default_permission_modes: Signal<HashMap<ProviderKind, PermissionMode>>,
     /// Per-provider launch command and environment overrides.
     pub agent_launch: Signal<HashMap<ProviderKind, LaunchConfig>>,
     /// Model catalogs shared per provider (Settings, sessions and disk cache).
@@ -313,6 +316,17 @@ impl Store {
                 (!model.id.is_empty()).then_some((kind, model))
             })
             .collect::<HashMap<_, _>>();
+        let default_permission_modes = std::mem::take(&mut persisted.default_permission_modes)
+            .into_iter()
+            .filter_map(|(name, mode)| {
+                let kind = ProviderKind::from_name(&name)?;
+                let mode = PermissionMode::from_name(&mode)?;
+                crate::agent::provider::provider(kind)
+                    .permission_modes()
+                    .contains(&mode)
+                    .then_some((kind, mode))
+            })
+            .collect::<HashMap<_, _>>();
         let agent_launch = std::mem::take(&mut persisted.agent_launch)
             .into_iter()
             .filter_map(|(name, config)| {
@@ -417,6 +431,7 @@ impl Store {
                 image_preview: signal(None),
                 default_agent: signal(default_agent),
                 default_models: signal(default_models),
+                default_permission_modes: signal(default_permission_modes),
                 agent_launch: signal(agent_launch),
                 agent_models: signal(agent_models),
                 theme: signal(theme),

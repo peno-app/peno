@@ -26,6 +26,12 @@ impl Store {
         self.inner.with(|i| i.default_models)
     }
 
+    pub fn default_permission_modes_signal(
+        &self,
+    ) -> Signal<HashMap<ProviderKind, PermissionMode>> {
+        self.inner.with(|i| i.default_permission_modes)
+    }
+
     pub fn agent_launch_signal(&self) -> Signal<HashMap<ProviderKind, LaunchConfig>> {
         self.inner.with(|i| i.agent_launch)
     }
@@ -50,6 +56,44 @@ impl Store {
 
     pub fn set_agent_launch_effort(&self, kind: ProviderKind, effort: String) {
         self.update_agent_launch(kind, |config| config.effort = effort);
+    }
+
+    /// Default permission mode for new sessions of `kind`, falling back to
+    /// the provider's own default when no supported preference is saved.
+    pub fn default_permission_mode_for(&self, kind: ProviderKind) -> PermissionMode {
+        let supported = provider::provider(kind).permission_modes();
+        if let Some(mode) = self
+            .default_permission_modes_signal()
+            .get()
+            .get(&kind)
+            .copied()
+            .filter(|mode| supported.contains(mode))
+        {
+            return mode;
+        }
+        let default = provider::provider(kind).default_permission_mode();
+        if supported.contains(&default) {
+            default
+        } else {
+            PermissionMode::Ask
+        }
+    }
+
+    /// Save the preferred permission mode for new sessions of `kind`.
+    pub fn set_default_permission_mode(&self, kind: ProviderKind, mode: PermissionMode) {
+        if !provider::provider(kind).permission_modes().contains(&mode) {
+            return;
+        }
+        let mut changed = false;
+        self.default_permission_modes_signal().update(|modes| {
+            if modes.get(&kind) != Some(&mode) {
+                modes.insert(kind, mode);
+                changed = true;
+            }
+        });
+        if changed {
+            self.save_state();
+        }
     }
 
     /// Default thinking level configured for `kind`, if any.
@@ -211,7 +255,17 @@ impl Store {
         &self,
         kind: ProviderKind,
     ) -> Vec<crate::agent::events::EffortOption> {
-        self.agent_model_effort_options(kind, None)
+        let configured = self.default_model_for(kind);
+        let catalog = self.agent_model_catalog(kind);
+        let model = configured.map(|configured| {
+            catalog
+                .models
+                .iter()
+                .find(|option| configured.same_model(option))
+                .cloned()
+                .unwrap_or(configured)
+        });
+        self.agent_model_effort_options(kind, model.as_ref())
     }
 
     fn update_agent_launch(&self, kind: ProviderKind, update: impl FnOnce(&mut LaunchConfig)) {

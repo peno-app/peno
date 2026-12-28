@@ -8,7 +8,7 @@ mod appearance;
 mod general;
 pub(super) use about::app_version;
 
-use nsh_base::{SelectEntry, SelectItem, tab, tabs, theme, tooltip};
+use nsh_base::{SelectItem, tab, tabs, theme, tooltip};
 use nsh_core::element::desktop::title_bar;
 use nsh_core::element::{Input, input};
 use nsh_core::geometry::Axis;
@@ -16,10 +16,10 @@ use nsh_core::prelude::*;
 
 use super::controls::{
     Button, ButtonTone, ControlSize, FIELD_HEIGHT, FIELD_RADIUS, IconButton, IconButtonTone,
-    OptionRow, SelectSize, SelectTriggerTone, agent_icon_tile, app_select, control_icon,
+    OptionRow, SHIELD_ICON, SelectSize, SelectTriggerTone, app_select, control_icon,
     feedback_ms, provider_icon_view, select_trigger, spinning_refresh_icon, switch_control,
 };
-use super::labels::effort_label;
+use super::labels::{effort_label, permission_mode_description, permission_mode_label};
 use super::theme as palette;
 use crate::agent::events::ModelInfo;
 use crate::agent::provider::ProviderKind;

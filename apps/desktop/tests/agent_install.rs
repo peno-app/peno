@@ -86,8 +86,7 @@ fn local_agent_install_flow() -> Result<(), String> {
     app.press("id:settings-open")?;
     app.press("id:settings-nav-agents")?;
     app.wait_for("id:agents-install-hint")?;
-    app.wait_for("id:default-agent-select >> text:None")?;
-    app.wait_for("id:default-model-select >> text:None")?;
+    app.wait_for("id:default-config-select >> text:None")?;
     app.wait_for("id:agent-install-codex >> text:Install")?;
     assert!(!app.screen().matches("id:agent-toggle-codex")?);
     assert_ne!(
@@ -153,7 +152,7 @@ fn local_agent_install_flow() -> Result<(), String> {
     app.press("id:agent-install-codex")?;
     app.wait_for("id:agent-header-codex >> text:Detected")?;
     app.wait_for("id:agent-toggle-codex")?;
-    app.wait_for("id:default-agent-select >> text:Codex")?;
+    app.wait_for("id:default-config-select >> text:Codex · Default model · Default")?;
     app.wait_for("codex-cli 0.174.0")?;
     app.wait_for("id:agent-login-codex")?;
     app.press("Copy command")?;
@@ -171,7 +170,7 @@ fn local_agent_install_flow() -> Result<(), String> {
     fs::remove_file(path.join("no-bin")).unwrap();
     app.press("id:agent-install-pi")?;
     app.wait_for("id:agent-header-pi >> text:Detected")?;
-    app.wait_for("id:default-agent-select >> text:Codex")?;
+    app.wait_for("id:default-config-select >> text:Codex · Default model · Default")?;
     app.press("id:agent-toggle-pi")?;
     app.wait_for("id:agent-header-pi >> text:Disabled")?;
     app.press("id:agents-refresh")?;
@@ -204,7 +203,7 @@ fn local_agent_install_flow() -> Result<(), String> {
         );
         app.press(&format!("id:agent-login-dismiss-{key}"))?;
         assert!(bin.join(command).is_file());
-        app.wait_for("id:default-agent-select >> text:Codex")?;
+        app.wait_for("id:default-config-select >> text:Codex · Default model · Default")?;
     }
     assert!(!path.join(".zshrc").exists());
     assert!(!path.join(".bashrc").exists());

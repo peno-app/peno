@@ -853,6 +853,7 @@ pub(crate) struct StoreInner {
     pub image_preview: Signal<Option<ImagePreview>>,
     pub default_agent: Signal<Option<ProviderKind>>,
     pub default_models: Signal<HashMap<ProviderKind, ModelInfo>>,
+    pub default_permission_modes: Signal<HashMap<ProviderKind, PermissionMode>>,
     pub agent_launch: Signal<HashMap<ProviderKind, LaunchConfig>>,
     pub agent_models: Signal<HashMap<ProviderKind, AgentModelCatalog>>,
     pub theme: Signal<ThemePreference>,
@@ -980,6 +981,7 @@ impl Store {
                 image_preview: signal(None),
                 default_agent: signal(None),
                 default_models: signal(HashMap::new()),
+                default_permission_modes: signal(HashMap::new()),
                 agent_launch: signal(HashMap::new()),
                 agent_models: signal(HashMap::new()),
                 theme: signal(theme),
@@ -1356,6 +1358,10 @@ impl Store {
         set_if_changed(
             self.inner.with(|inner| inner.default_models),
             snapshot.default_models.into_iter().collect(),
+        );
+        set_if_changed(
+            self.inner.with(|inner| inner.default_permission_modes),
+            snapshot.default_permission_modes.into_iter().collect(),
         );
         set_if_changed(
             self.inner.with(|inner| inner.agent_launch),
@@ -2672,6 +2678,40 @@ impl Store {
         self.inner.with(|inner| inner.default_models)
     }
 
+    pub fn default_permission_modes_signal(
+        &self,
+    ) -> Signal<HashMap<ProviderKind, PermissionMode>> {
+        self.inner.with(|inner| inner.default_permission_modes)
+    }
+
+    /// Default permission mode for new sessions of `kind`, falling back to
+    /// the provider's own default when no supported preference is saved.
+    pub fn default_permission_mode_for(&self, kind: ProviderKind) -> PermissionMode {
+        let supported = provider::provider(kind).permission_modes();
+        if let Some(mode) = self
+            .default_permission_modes_signal()
+            .get()
+            .get(&kind)
+            .copied()
+            .filter(|mode| supported.contains(mode))
+        {
+            return mode;
+        }
+        let default = provider::provider(kind).default_permission_mode();
+        if supported.contains(&default) {
+            default
+        } else {
+            PermissionMode::Ask
+        }
+    }
+
+    pub fn set_default_permission_mode(&self, kind: ProviderKind, mode: PermissionMode) {
+        self.call_or_log(
+            "set_default_permission_mode",
+            json!({ "provider": kind, "mode": mode.as_str() }),
+        );
+    }
+
     pub fn agent_launch_signal(&self) -> Signal<HashMap<ProviderKind, LaunchConfig>> {
         self.inner.with(|inner| inner.agent_launch)
     }
@@ -2861,7 +2901,17 @@ impl Store {
     }
 
     pub fn agent_launch_effort_options(&self, kind: ProviderKind) -> Vec<EffortOption> {
-        self.agent_model_effort_options(kind, None)
+        let configured = self.default_model_for(kind);
+        let catalog = self.agent_model_catalog(kind);
+        let model = configured.map(|configured| {
+            catalog
+                .models
+                .iter()
+                .find(|option| configured.same_model(option))
+                .cloned()
+                .unwrap_or(configured)
+        });
+        self.agent_model_effort_options(kind, model.as_ref())
     }
 
     pub fn agent_models_signal(&self) -> Signal<HashMap<ProviderKind, AgentModelCatalog>> {
@@ -3406,6 +3456,7 @@ mod tests {
             agents: Vec::new(),
             default_agent: None,
             default_models: Vec::new(),
+            default_permission_modes: Vec::new(),
             agent_launch: Vec::new(),
             agent_models: Vec::new(),
             automations: Vec::new(),

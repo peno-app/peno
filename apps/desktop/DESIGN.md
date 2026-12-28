@@ -113,6 +113,9 @@ App-owned controls live in `src/ui/controls.rs` and `src/ui/controls/`:
   while the 596 pt form column scrolls. Quota windows share one table rather than a grid.
 - General settings keep the Queue/Steer choice in a segmented control. The indicator
   slides in 180 ms or changes immediately with reduced motion.
+- Settings → Agents shows one composite default select for agent/model/thinking and a
+  separate default permissions select. Settings defaults, editor fields and the composer
+  picker use the same `agent_model_picker` component and option-row/loading behavior.
 
 ## Motion inventory
 

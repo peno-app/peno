@@ -25,6 +25,9 @@ pub struct PersistedState {
     /// (keyed by provider name, e.g. `{"pi": {...}}`).
     #[serde(default)]
     pub default_models: BTreeMap<String, ModelInfo>,
+    /// Preferred permission mode per agent provider for new sessions.
+    #[serde(default)]
+    pub default_permission_modes: BTreeMap<String, String>,
     /// Per-agent launch command and environment overrides, keyed by provider name.
     #[serde(default)]
     pub agent_launch: BTreeMap<String, PersistedAgentLaunch>,
@@ -659,6 +662,12 @@ impl Store {
                     .map(|(kind, model)| (kind.as_str().to_owned(), model.clone()))
                     .collect()
             });
+            let default_permission_modes = i.default_permission_modes.with_untracked(|modes| {
+                modes
+                    .iter()
+                    .map(|(kind, mode)| (kind.as_str().to_owned(), mode.as_str().to_owned()))
+                    .collect()
+            });
             let agent_launch = i.agent_launch.with_untracked(|configs| {
                 configs
                     .iter()
@@ -732,6 +741,7 @@ impl Store {
                 disabled_agents,
                 default_agent,
                 default_models,
+                default_permission_modes,
                 agent_launch,
                 agent_model_catalogs,
                 theme,
@@ -811,6 +821,7 @@ mod tests {
                     is_default: false,
                 },
             )]),
+            default_permission_modes: BTreeMap::from([("codex".into(), "full-access".into())]),
             agent_launch: BTreeMap::from([(
                 "antigravity".into(),
                 PersistedAgentLaunch {
@@ -899,6 +910,7 @@ mod tests {
         assert_eq!(legacy.workspaces[0].sessions[0].context_window(), None);
         assert_eq!(legacy.default_agent, None);
         assert!(legacy.default_models.is_empty());
+        assert!(legacy.default_permission_modes.is_empty());
         assert!(legacy.agent_launch.is_empty());
         assert!(legacy.agent_model_catalogs.is_empty());
         assert_eq!(legacy.sidebar_width, None);

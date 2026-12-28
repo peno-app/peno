@@ -16,18 +16,7 @@ impl Store {
         if meta.started || meta.provider == kind {
             return;
         }
-        let current_permission_mode = meta.permission_mode;
-        let supported_modes = provider::provider(kind).permission_modes();
-        let next_permission_mode = if supported_modes.contains(&current_permission_mode) {
-            current_permission_mode
-        } else {
-            let default = provider::provider(kind).default_permission_mode();
-            if supported_modes.contains(&default) {
-                default
-            } else {
-                PermissionMode::Ask
-            }
-        };
+        let next_permission_mode = self.default_permission_mode_for(kind);
         let switched = self.inner.with(|i| {
             let generation = i.next_generation;
             i.next_generation += 1;

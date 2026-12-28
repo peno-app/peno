@@ -27,6 +27,8 @@ pub struct StateSnapshot {
     pub agents: Vec<AgentStatus>,
     pub default_agent: Option<ProviderKind>,
     pub default_models: Vec<(ProviderKind, ModelInfo)>,
+    #[serde(default)]
+    pub default_permission_modes: Vec<(ProviderKind, PermissionMode)>,
     pub agent_launch: Vec<(ProviderKind, LaunchConfig)>,
     pub agent_models: Vec<(ProviderKind, AgentModelCatalog)>,
     pub automations: Vec<Automation>,
@@ -275,6 +277,11 @@ impl Store {
             .get_untracked()
             .into_iter()
             .collect();
+        let default_permission_modes = self
+            .default_permission_modes_signal()
+            .get_untracked()
+            .into_iter()
+            .collect();
         let agent_launch = self
             .agent_launch_signal()
             .get_untracked()
@@ -311,6 +318,7 @@ impl Store {
             agents,
             default_agent,
             default_models,
+            default_permission_modes,
             agent_launch,
             agent_models,
             automations,

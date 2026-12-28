@@ -9,6 +9,7 @@ mod controls;
 mod format;
 mod labels;
 mod menu;
+mod pickers;
 mod remote;
 mod settings;
 mod sidebar;

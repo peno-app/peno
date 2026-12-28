@@ -719,8 +719,8 @@ fn settings_shows_detected_agents_and_disabling_hides_from_composer() {
     app.wait_for("codebuddy 3.4.5").unwrap();
     app.wait_for("Antigravity").unwrap();
     app.wait_for("1.6.2").unwrap();
-    app.wait_for("text:Default agent").unwrap();
-    app.wait_for("id:default-agent-select").unwrap();
+    app.wait_for("text:Default configuration").unwrap();
+    app.wait_for("id:default-config-select").unwrap();
 
     // Disable Pi, close Settings, and confirm it cannot be selected in the composer.
     app.press("id:agent-toggle-pi").unwrap();
@@ -937,9 +937,10 @@ fn default_agent_for_new_sessions_can_be_set_and_persists() {
 
         app.press("id:settings-open").unwrap();
         app.press("id:settings-nav-agents").unwrap();
-        app.wait_for("text:Default agent").unwrap();
-        app.press("id:default-agent-select").unwrap();
+        app.wait_for("text:Default configuration").unwrap();
+        app.press("id:default-config-select").unwrap();
         app.press("id:default-agent-pi").unwrap();
+        app.press_key("escape").unwrap();
         app.press("id:settings-close").unwrap();
         app.wait_for_gone("id:settings-nav-agents", std::time::Duration::from_secs(2))
             .unwrap();
@@ -1005,11 +1006,11 @@ fn default_model_for_new_sessions_follows_agent_and_persists() {
 
         app.press("id:settings-open").unwrap();
         app.press("id:settings-nav-agents").unwrap();
-        app.wait_for("text:Default model").unwrap();
-        app.press("id:default-model-select").unwrap();
+        app.wait_for("text:Default configuration").unwrap();
+        app.press("id:default-config-select").unwrap();
         app.wait_for("Haiku").unwrap();
         app.press("id:default-model-option-haiku").unwrap();
-        app.wait_for("Haiku").unwrap();
+        app.wait_for("Claude Code · Haiku · Default").unwrap();
         app.press("id:settings-close").unwrap();
         app.wait_for_gone("id:settings-nav-agents", std::time::Duration::from_secs(2))
             .unwrap();
@@ -1022,10 +1023,9 @@ fn default_model_for_new_sessions_follows_agent_and_persists() {
         // The model options follow the selected default agent.
         app.press("id:settings-open").unwrap();
         app.press("id:settings-nav-agents").unwrap();
-        app.wait_for("text:Default model").unwrap();
-        app.press("id:default-agent-select").unwrap();
+        app.wait_for("text:Default configuration").unwrap();
+        app.press("id:default-config-select").unwrap();
         app.press("id:default-agent-pi").unwrap();
-        app.press("id:default-model-select").unwrap();
         app.wait_for("Fake Pi Two").unwrap();
         assert!(
             app.screen().texts().iter().all(|t| *t != "Sonnet"),
@@ -1034,7 +1034,7 @@ fn default_model_for_new_sessions_follows_agent_and_persists() {
         );
         app.press("id:default-model-option-fake/fake-pi-two")
             .unwrap();
-        app.wait_for("Fake Pi Two").unwrap();
+        app.wait_for("Pi · Fake Pi Two · Default").unwrap();
         app.press("id:settings-close").unwrap();
         app.wait_for_gone("id:settings-nav-agents", std::time::Duration::from_secs(2))
             .unwrap();
@@ -1074,6 +1074,153 @@ fn default_model_for_new_sessions_follows_agent_and_persists() {
 }
 
 #[test]
+fn default_thinking_and_permission_for_new_sessions_persist() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let data_dir = std::env::temp_dir().join(format!(
+        "nsh-peno-default-thinking-permission-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&data_dir);
+    std::fs::create_dir_all(&data_dir).unwrap();
+    let project = data_dir.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    let claude_log = std::env::temp_dir().join(format!(
+        "nsh-peno-default-thinking-permission-{}.log",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_file(&claude_log);
+    configure_fake_agents();
+    unsafe {
+        std::env::remove_var("NSH_PENO_NO_STATE");
+        std::env::set_var("NSH_FAKE_CLAUDE_LOG", &claude_log);
+        std::env::remove_var("NSH_FAKE_PI_LOG");
+        std::env::remove_var("NSH_FAKE_CODEX_LOG");
+        std::env::remove_var("NSH_FAKE_ACP_LOG");
+        std::env::remove_var("NSH_FAKE_TITLE_FAIL");
+    }
+    let start = || {
+        let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+        config.viewport = Size {
+            width: px(1180.0),
+            height: px(780.0),
+        };
+        config.data_dir = Some(data_dir.clone());
+        prepare_desktop_engine_config(&mut config);
+        Headless::start(config).expect("start headless app")
+    };
+
+    {
+        let mut app = start();
+        app.on_open_dialog(vec![project.clone()]).unwrap();
+        app.wait_for("Open Folder").unwrap();
+        app.press("Open Folder").unwrap();
+        app.wait_for("New Session").unwrap();
+
+        app.press("id:settings-open").unwrap();
+        app.press("id:settings-nav-agents").unwrap();
+        app.wait_for("text:Default configuration").unwrap();
+        app.wait_for("text:Default permissions").unwrap();
+        app.press("id:default-config-select").unwrap();
+        app.press("id:model-effort-trigger-__default__").unwrap();
+        app.wait_for("id:model-effort-menu-__default__").unwrap();
+        app.wait_for("id:effort-option-high").unwrap();
+        app.press("id:effort-option-high").unwrap();
+        app.wait_for("Claude Code · Default model · High").unwrap();
+        app.press("id:default-permission-select").unwrap();
+        app.wait_for("id:default-permission-option-full-access")
+            .unwrap();
+        app.press("id:default-permission-option-full-access").unwrap();
+        app.wait_for("Full access").unwrap();
+        app.press("id:settings-close").unwrap();
+        app.wait_for_gone("id:settings-nav-agents", std::time::Duration::from_secs(2))
+            .unwrap();
+
+        // A refreshed draft uses the configured thinking level and permission mode.
+        app.press("id:workspace-new-session-0").unwrap();
+        wait_for_picker(&mut app, "Thinking: High");
+        app.wait_for("Permissions: Full access").unwrap();
+        app.type_text(input_selector(), "hello").unwrap();
+        app.submit(input_selector()).unwrap();
+        app.wait_for("Hello, I'm fake claude.").unwrap();
+    }
+    let state = read_state_pretty(&data_dir);
+    assert!(state.contains("\"default_permission_modes\""), "{state}");
+    assert!(state.contains("\"full-access\""), "{state}");
+    assert!(state.contains("\"effort\": \"high\""), "{state}");
+    let logged = std::fs::read_to_string(&claude_log).unwrap_or_default();
+    assert!(
+        logged
+            .lines()
+            .any(|line| line.contains("\"--effort\"") && line.contains("\"high\"")),
+        "default thinking should reach launch args: {logged}"
+    );
+    assert!(
+        logged.lines().any(|line| line.contains(
+            "\"--permission-mode\", \"bypassPermissions\""
+        )),
+        "default permission should reach launch args: {logged}"
+    );
+
+    {
+        let mut app = start();
+        app.wait_for("Hello").unwrap();
+        app.press("id:workspace-new-session-0").unwrap();
+        wait_for_picker(&mut app, "Thinking: High");
+        app.wait_for("Permissions: Full access").unwrap();
+        app.press("id:settings-open").unwrap();
+        app.press("id:settings-nav-agents").unwrap();
+        app.wait_for("text:Default configuration").unwrap();
+        app.press("id:default-config-select").unwrap();
+        app.wait_for("id:model-effort-trigger-__default__").unwrap();
+        app.press("id:model-effort-trigger-__default__").unwrap();
+        app.wait_for("id:model-effort-menu-__default__").unwrap();
+        app.wait_for("id:effort-option-high").unwrap();
+        app.press_key("escape").unwrap();
+        app.wait_for_gone(
+            "id:model-effort-menu-__default__",
+            std::time::Duration::from_secs(2),
+        )
+        .unwrap();
+        app.press_key("escape").unwrap();
+        app.wait_for_gone("id:session-config-panel", std::time::Duration::from_secs(2))
+            .unwrap();
+        app.press("id:default-permission-select").unwrap();
+        app.wait_for("id:default-permission-option-full-access")
+            .unwrap();
+        app.press_key("escape").unwrap();
+    }
+    let _ = std::fs::remove_dir_all(&data_dir);
+    let _ = std::fs::remove_file(&claude_log);
+}
+
+#[test]
+fn default_config_selects_model_and_thinking_together() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _project, _log) = start_app("default-config-composite");
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+
+    app.press("id:settings-open").unwrap();
+    app.press("id:settings-nav-agents").unwrap();
+    app.wait_for("text:Default configuration").unwrap();
+    app.press("id:default-config-select").unwrap();
+    app.wait_for("id:model-effort-trigger-sonnet").unwrap();
+    app.press("id:model-effort-trigger-sonnet").unwrap();
+    app.wait_for("id:model-effort-menu-sonnet").unwrap();
+    app.wait_for("id:effort-option-high").unwrap();
+    app.press("id:effort-option-high").unwrap();
+    app.wait_for("Claude Code · Sonnet · High").unwrap();
+    app.press("id:settings-close").unwrap();
+    app.wait_for_gone("id:settings-nav-agents", std::time::Duration::from_secs(2))
+        .unwrap();
+
+    app.press("id:workspace-new-session-0").unwrap();
+    wait_for_picker(&mut app, "Model: Sonnet");
+    wait_for_picker(&mut app, "Thinking: High");
+}
+
+#[test]
 fn settings_model_refresh_forces_probe_and_updates_default_models() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let (mut app, _project, _log) = start_app("model-refresh-ui");
@@ -1091,9 +1238,8 @@ fn settings_model_refresh_forces_probe_and_updates_default_models() {
     app.wait_for("id:agent-models-refresh-pi").unwrap();
     app.wait_for("id:agent-models-status-pi").unwrap();
 
-    app.press("id:default-agent-select").unwrap();
+    app.press("id:default-config-select").unwrap();
     app.press("id:default-agent-pi").unwrap();
-    app.press("id:default-model-select").unwrap();
     app.wait_for("text:fake-pi-one").unwrap();
     app.press_key("escape").unwrap();
 
@@ -1101,7 +1247,7 @@ fn settings_model_refresh_forces_probe_and_updates_default_models() {
         std::env::set_var("NSH_FAKE_PI_MODELS", "fake-pi-two");
     }
     app.press("id:agent-models-refresh-pi").unwrap();
-    app.press("id:default-model-select").unwrap();
+    app.press("id:default-config-select").unwrap();
     app.wait_for("text:fake-pi-two").unwrap();
     app.wait_for("1 models available").unwrap();
     app.press_key("escape").unwrap();
@@ -1149,14 +1295,13 @@ fn switching_agent_applies_configured_default_model() {
 
     app.press("id:settings-open").unwrap();
     app.press("id:settings-nav-agents").unwrap();
-    app.wait_for("text:Default model").unwrap();
-    app.press("id:default-agent-select").unwrap();
+    app.wait_for("text:Default configuration").unwrap();
+    app.press("id:default-config-select").unwrap();
     app.press("id:default-agent-pi").unwrap();
-    app.press("id:default-model-select").unwrap();
     app.wait_for("Fake Pi Two").unwrap();
     app.press("id:default-model-option-fake/fake-pi-two")
         .unwrap();
-    app.wait_for("Fake Pi Two").unwrap();
+    app.wait_for("Pi · Fake Pi Two · Default").unwrap();
     app.press("id:settings-close").unwrap();
     app.wait_for_gone("id:settings-nav-agents", std::time::Duration::from_secs(2))
         .unwrap();
@@ -1352,7 +1497,7 @@ fn language_switching_and_auto_persist() {
         app.press("id:language-select").unwrap();
         choose_option(&mut app, "id:language-zh");
         app.press("id:settings-nav-agents").unwrap();
-        app.wait_for("text:默认智能体").unwrap();
+        app.wait_for("text:默认配置").unwrap();
         assert!(app.screen().texts().contains(&"设置"));
         app.press("id:settings-close").unwrap();
         app.wait_for_gone("id:settings-nav-agents", std::time::Duration::from_secs(2))
@@ -1363,7 +1508,7 @@ fn language_switching_and_auto_persist() {
         app.press("id:language-select").unwrap();
         choose_option(&mut app, "id:language-en");
         app.press("id:settings-nav-agents").unwrap();
-        app.wait_for("text:Default agent").unwrap();
+        app.wait_for("text:Default configuration").unwrap();
         app.press("id:settings-close").unwrap();
         app.wait_for_gone("id:settings-nav-agents", std::time::Duration::from_secs(2))
             .unwrap();
@@ -1373,7 +1518,7 @@ fn language_switching_and_auto_persist() {
         app.press("id:language-select").unwrap();
         choose_option(&mut app, "id:language-zh");
         app.press("id:settings-nav-agents").unwrap();
-        app.wait_for("text:默认智能体").unwrap();
+        app.wait_for("text:默认配置").unwrap();
     }
     assert_eq!(storage.entries()["desktop_ui_language_v1"], "zh");
     let state = wait_for_state_text(&data_dir, "\"language\": \"zh\"");
@@ -1387,7 +1532,7 @@ fn language_switching_and_auto_persist() {
         app.press("id:language-select").unwrap();
         choose_option(&mut app, "id:language-auto");
         app.press("id:settings-nav-agents").unwrap();
-        app.wait_for("text:Default agent").unwrap();
+        app.wait_for("text:Default configuration").unwrap();
     }
     assert_eq!(storage.entries()["desktop_ui_language_v1"], "auto");
     let state = wait_for_state_text(&data_dir, "\"language\": \"auto\"");

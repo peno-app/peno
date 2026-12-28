@@ -176,14 +176,7 @@ impl Store {
             .as_deref()
             .and_then(PermissionMode::from_name)
             .filter(|mode| supported_modes.contains(mode))
-            .unwrap_or_else(|| {
-                let default = provider::provider(kind).default_permission_mode();
-                if supported_modes.contains(&default) {
-                    default
-                } else {
-                    PermissionMode::Ask
-                }
-            });
+            .unwrap_or_else(|| self.default_permission_mode_for(kind));
         let model = self.owner.run(|| SessionModel {
             id,
             meta: signal(SessionMeta {

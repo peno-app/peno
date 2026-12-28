@@ -217,6 +217,16 @@ impl Store {
         });
         if changed {
             self.save_state();
+            // A saved default effort that the newly selected model cannot run
+            // must not linger as a hidden override.
+            if let Some(effort) = self.agent_default_effort(kind) {
+                let model = self.default_model_for(kind);
+                let options = self.agent_model_effort_options(kind, model.as_ref());
+                let known = self.agent_model_effort_options_known(kind, model.as_ref());
+                if known && !options.iter().any(|option| option.id == effort) {
+                    self.update_agent_launch(kind, |config| config.effort.clear());
+                }
+            }
         }
     }
 

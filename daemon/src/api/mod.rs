@@ -6,7 +6,7 @@ pub mod engine;
 
 use serde_json::{Value, json};
 
-use crate::agent::events::ModelInfo;
+use crate::agent::events::{ModelInfo, PermissionMode};
 use crate::agent::provider::ProviderKind;
 use crate::i18n::LanguagePreference;
 use crate::state::ThemePreference;
@@ -397,6 +397,14 @@ pub fn dispatch(store: &Store, method: &str, args: Value) -> Result<Value, Strin
             let kind: ProviderKind = arg(&args, "provider")?;
             let model: Option<ModelInfo> = opt_arg(&args, "model")?;
             store.set_default_model(kind, model);
+            ok()
+        }
+        "set_default_permission_mode" => {
+            let kind: ProviderKind = arg(&args, "provider")?;
+            let mode_name: String = arg(&args, "mode")?;
+            let mode = PermissionMode::from_name(&mode_name)
+                .ok_or_else(|| format!("unknown permission mode `{mode_name}`"))?;
+            store.set_default_permission_mode(kind, mode);
             ok()
         }
         "set_agent_launch_command" => {

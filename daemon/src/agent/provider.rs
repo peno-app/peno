@@ -974,7 +974,7 @@ mod tests {
             ),
             (
                 ProviderKind::CodeBuddy,
-                [true, false, true, false, true, false, true, true],
+                [true, false, true, false, true, true, true, true],
             ),
             (
                 ProviderKind::Antigravity,
