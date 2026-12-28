@@ -78,6 +78,10 @@ pub(crate) fn tr_ago(en_unit: &'static str, zh_unit: &'static str, count: u64) -
     }
 }
 
+pub(crate) fn use_default_model() -> String {
+    tr("Use default model", "使用默认模型")
+}
+
 pub(crate) fn loading_usage() -> String {
     tr("Loading usage…", "正在读取用量…")
 }

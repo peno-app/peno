@@ -109,14 +109,31 @@ fn composer_pickers_leave_room_for_descriptions_and_scrollbar() {
 
     open_session_picker(&mut app);
     app.wait_for("id:model-option-sonnet").unwrap();
+    let rail = bounds(&app, "id:agent-section");
+    let icon = bounds(&app, "id:agent-option-claude");
+    let title = bounds(&app, "id:session-config-agent-title");
     let section = bounds(&app, "id:model-section");
-    for selector in ["id:agent-option-claude", "id:model-option-sonnet"] {
-        let row = bounds(&app, selector);
-        assert!(
-            section.right() - row.right() >= px(12.0),
-            "{selector} overlaps the scrollbar lane: {row:?} in {section:?}"
-        );
-    }
+    let row = bounds(&app, "id:model-option-sonnet");
+    assert_eq!(icon.size.width, icon.size.height);
+    assert!(rail.size.width <= px(60.0) && rail.right() <= title.origin.x);
+    assert!(title.bottom() <= section.origin.y && section.origin.x >= rail.right());
+    assert!(row.size.width >= px(280.0) && row.size.height > px(0.0));
+    assert!(section.right() - row.right() >= px(12.0));
+    assert!(
+        !app.screen()
+            .matches("id:agent-section >> text:Claude Code")
+            .unwrap()
+    );
+    let agent = app
+        .screen()
+        .accessibility(Some("id:agent-option-claude"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(agent.name, "Claude Code");
+    assert!(agent.selected);
+    app.scroll("id:agent-section", rail.size.height).unwrap();
+    assert_eq!(bounds(&app, "id:model-option-sonnet"), row);
+    assert_eq!(bounds(&app, "id:session-config-agent-title"), title);
 }
 
 #[test]
@@ -958,13 +975,19 @@ fn composer_combines_agent_model_and_thinking_into_one_picker() {
     app.wait_for("id:model-effort-menu-sonnet").unwrap();
     app.wait_for("id:effort-option-high").unwrap();
 
+    // Browsing Pi replaces only the model pane, not the session's agent.
     app.press("id:agent-option-pi").unwrap();
-    app.wait_for_gone("id:session-config-panel", std::time::Duration::from_secs(2))
+    app.wait_for("id:session-config-panel >> text:Pi").unwrap();
+    app.wait_for("id:model-option-pi:fake/fake-pi-two").unwrap();
+    app.wait_for_gone("id:model-option-sonnet", std::time::Duration::from_secs(2))
         .unwrap();
-
-    open_session_picker(&mut app);
-    app.wait_for("id:model-option-fake/fake-pi-two").unwrap();
-    choose_model_effort(&mut app, "fake/fake-pi-two", "high");
+    app.wait_for_gone(
+        "id:model-effort-menu-sonnet",
+        std::time::Duration::from_secs(2),
+    )
+    .unwrap();
+    wait_for_picker(&mut app, "Agent: Claude Code");
+    choose_model_effort(&mut app, "pi:fake/fake-pi-two", "high");
     app.wait_for("Fake Pi Two · High").unwrap();
 
     let node = app
@@ -1001,6 +1024,95 @@ fn composer_combines_agent_model_and_thinking_into_one_picker() {
     app.press_key("escape").unwrap();
     app.wait_for_gone("id:session-config-panel", std::time::Duration::from_secs(2))
         .unwrap();
+}
+
+#[test]
+fn draft_agent_rail_is_keyboard_navigable_without_switching_the_session() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _project, _log) =
+        start_app_with_os("agent-rail-keys", Some(nsh_core::platform::Os::MacOs));
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+    open_session_picker(&mut app);
+    app.wait_for("id:model-option-sonnet").unwrap();
+    // Search takes focus on open; the vertical toolbar is one Tab stop.
+    app.press_key("tab").unwrap();
+    app.press_key("down").unwrap();
+    app.press_key("enter").unwrap();
+    app.wait_for("id:model-option-pi:fake/fake-pi-two").unwrap();
+    wait_for_picker(&mut app, "Agent: Claude Code");
+    app.press_key("tab").unwrap();
+    app.press_key("enter").unwrap();
+    wait_for_picker(&mut app, "Agent: Pi");
+    wait_for_picker(&mut app, "Model: Fake Pi One");
+}
+
+#[test]
+fn draft_model_search_previews_cached_agents_and_commits_only_the_chosen_model() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _project, _log) = start_app("draft-model-search");
+    app.set_viewport(Size::new(px(880.0), px(560.0))).unwrap();
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+    wait_for_picker(&mut app, "Model: Sonnet");
+    open_session_picker(&mut app);
+    let panel = |app: &Headless| {
+        app.screen()
+            .layout("id:session-config-panel")
+            .unwrap()
+            .unwrap()
+            .bounds
+    };
+    let original = panel(&app);
+    assert!(
+        original.origin.y >= px(0.0) && original.bottom() <= px(560.0),
+        "{original:?}"
+    );
+    app.press("id:agent-option-pi").unwrap();
+    app.wait_for("id:model-option-pi:fake/fake-pi-two").unwrap();
+    assert_eq!(panel(&app), original);
+    app.press_key("escape").unwrap();
+    app.wait_for_gone("id:session-config-panel", std::time::Duration::from_secs(2))
+        .unwrap();
+    wait_for_picker(&mut app, "Agent: Claude Code");
+    wait_for_picker(&mut app, "Model: Sonnet");
+
+    open_session_picker(&mut app);
+    app.wait_for("id:model-option-sonnet").unwrap();
+    let search = "id:session-config-search";
+    app.type_text(search, "no-such-model").unwrap();
+    app.wait_for("No matching agents or models").unwrap();
+    assert_eq!(panel(&app), original);
+    app.clear(search).unwrap();
+    app.type_text(search, "FAKE-PI-TWO").unwrap();
+    app.wait_for("id:model-option-pi:fake/fake-pi-two").unwrap();
+    assert!(!app.screen().matches("id:agent-option-claude").unwrap());
+    assert!(
+        !app.screen()
+            .matches("id:model-option-pi:fake/fake-pi-model")
+            .unwrap()
+    );
+    assert!(
+        !app.screen()
+            .matches("id:session-config-use-default")
+            .unwrap()
+    );
+    wait_for_picker(&mut app, "Agent: Claude Code");
+    app.press("id:model-option-pi:fake/fake-pi-two").unwrap();
+    wait_for_picker(&mut app, "Agent: Pi");
+    wait_for_picker(&mut app, "Model: Fake Pi Two");
+    open_session_picker(&mut app);
+    app.wait_for("id:agent-option-claude").unwrap();
+    app.wait_for("id:model-option-fake/fake-pi-model").unwrap();
+    assert!(
+        app.screen()
+            .accessibility(Some("id:agent-option-pi"))
+            .unwrap()
+            .unwrap()
+            .selected
+    );
 }
 
 #[test]
@@ -1057,6 +1169,42 @@ fn model_effort_flyout_follows_hover_and_closes_after_leaving() {
 }
 
 #[test]
+fn model_effort_flyout_tracks_the_hovered_row_half_without_moving_the_trigger() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _project, _log) =
+        start_app_with_os("effort-sides", Some(nsh_core::platform::Os::MacOs));
+    // Leave enough room for the native popup on either side of the picker.
+    app.set_viewport(Size::new(px(1760.0), px(850.0))).unwrap();
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+    open_session_picker(&mut app);
+    app.wait_for("id:model-effort-trigger-sonnet").unwrap();
+    let bounds =
+        |app: &Headless, selector: &str| app.screen().layout(selector).unwrap().unwrap().bounds;
+    let panel = bounds(&app, "id:session-config-panel");
+    let menu = "id:model-effort-menu-sonnet";
+    let name = "id:model-option-sonnet >> text:Sonnet";
+    let trigger = "id:model-effort-trigger-sonnet";
+    let trigger_bounds = bounds(&app, trigger);
+    app.hover(name).unwrap();
+    app.wait_for(menu).unwrap();
+    assert_eq!(panel.origin.x - bounds(&app, menu).right(), px(6.0));
+    assert_eq!(bounds(&app, trigger), trigger_bounds);
+    app.hover(trigger).unwrap();
+    assert_eq!(bounds(&app, menu).origin.x - panel.right(), px(6.0));
+    assert_eq!(bounds(&app, trigger), trigger_bounds);
+    app.hover(name).unwrap();
+    assert!(bounds(&app, menu).right() < panel.origin.x);
+    app.press(trigger).unwrap();
+    assert!(bounds(&app, menu).origin.x > panel.right());
+    assert_eq!(bounds(&app, "id:session-config-panel"), panel);
+    app.hover("id:effort-option-high").unwrap();
+    app.press("id:effort-option-high").unwrap();
+    wait_for_picker(&mut app, "Thinking: High");
+}
+
+#[test]
 fn model_effort_click_fallback_picks_model_and_level_together() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let (mut app, _project, _log) = start_app("effort-click");
@@ -1073,6 +1221,12 @@ fn model_effort_click_fallback_picks_model_and_level_together() {
     app.wait_for("id:model-effort-menu-haiku").unwrap();
     app.wait_for("id:effort-option-low").unwrap();
     app.wait_for("id:session-config-panel").unwrap();
+    // At the default viewport the trailing button has no room on the right.
+    // The native flip must clear the agent rail rather than covering its icons.
+    let bounds = |selector: &str| app.screen().layout(selector).unwrap().unwrap().bounds;
+    let menu = bounds("id:model-effort-menu-haiku");
+    let panel = bounds("id:session-config-panel");
+    assert!(menu.right() < panel.origin.x, "{menu:?} overlaps {panel:?}");
     wait_for_picker(&mut app, "Model: Sonnet");
 
     // Choosing a level applies model and effort in one step and closes picker.
@@ -1228,7 +1382,7 @@ fn model_effort_menu_probes_tracking_provider_levels_on_demand() {
     app.press("Open Folder").unwrap();
     app.wait_for("New Session").unwrap();
     open_session_picker(&mut app);
-    app.press("id:agent-option-qoder").unwrap();
+    choose_agent_default(&mut app, "qoder");
     wait_for_picker(&mut app, "Agent: Qoder");
     open_session_picker(&mut app);
     app.wait_for("id:model-option-fake-qoder-two").unwrap();
@@ -1488,7 +1642,7 @@ fn composer_add_menu_inserts_codex_skill_tokens() {
     app.press("Open Folder").unwrap();
     app.wait_for("New Session").unwrap();
     open_session_picker(&mut app);
-    app.press("id:agent-option-codex").unwrap();
+    choose_agent_default(&mut app, "codex");
     wait_for_picker(&mut app, "Agent: Codex");
 
     app.press("id:composer-add").unwrap();

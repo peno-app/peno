@@ -23,7 +23,7 @@ fn opencode_provider_chats_switches_models_effort_and_stops() {
     app.wait_for("New Session").unwrap();
 
     open_session_picker(&mut app);
-    app.press("id:agent-option-opencode").unwrap();
+    choose_agent_default(&mut app, "opencode");
     wait_for_picker(&mut app, "Agent: OpenCode");
     app.wait_for("Permissions: Default permissions").unwrap();
 
@@ -137,7 +137,7 @@ fn opencode_permissions_are_ask_and_host_enforced_full_access() {
     app.press("Open Folder").unwrap();
     app.wait_for("New Session").unwrap();
     open_session_picker(&mut app);
-    app.press("id:agent-option-opencode").unwrap();
+    choose_agent_default(&mut app, "opencode");
     wait_for_picker(&mut app, "Agent: OpenCode");
     app.wait_for("Permissions: Default permissions").unwrap();
 
@@ -234,7 +234,7 @@ fn opencode_auth_required_shows_login_hint() {
     app.press("Open Folder").unwrap();
     app.wait_for("New Session").unwrap();
     open_session_picker(&mut app);
-    app.press("id:agent-option-opencode").unwrap();
+    choose_agent_default(&mut app, "opencode");
     app.type_text(input_selector(), "hello").unwrap();
     app.submit(input_selector()).unwrap();
     app.wait_for(
@@ -298,7 +298,7 @@ fn opencode_session_resumes_with_acp_session_load() {
         app.press("Open Folder").unwrap();
         app.wait_for("New Session").unwrap();
         open_session_picker(&mut app);
-        app.press("id:agent-option-opencode").unwrap();
+        choose_agent_default(&mut app, "opencode");
         app.type_text(input_selector(), "hello").unwrap();
         app.submit(input_selector()).unwrap();
         app.wait_for("Hello, I'm fake opencode.").unwrap();
@@ -335,7 +335,7 @@ fn opencode_questions_use_elicitation_form_values() {
     app.press("Open Folder").unwrap();
     app.wait_for("New Session").unwrap();
     open_session_picker(&mut app);
-    app.press("id:agent-option-opencode").unwrap();
+    choose_agent_default(&mut app, "opencode");
     wait_for_picker(&mut app, "Agent: OpenCode");
 
     app.type_text(input_selector(), "ask a question").unwrap();

@@ -138,7 +138,7 @@ fn manual_regenerate_title_works_for_every_provider() {
         app.press("Open Folder").unwrap();
         app.wait_for("New Session").unwrap();
         open_session_picker(&mut app);
-        app.press(&format!("id:agent-option-{tag}")).unwrap();
+        choose_agent_default(&mut app, tag);
         app.type_text(input_selector(), "hello").unwrap();
         app.submit(input_selector()).unwrap();
         app.wait_for(greeting).unwrap();

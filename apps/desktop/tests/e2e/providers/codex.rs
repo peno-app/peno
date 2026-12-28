@@ -28,7 +28,7 @@ fn codex_permission_modes_switch_and_auto_approve() {
     app.press("Open Folder").unwrap();
     app.wait_for("New Session").unwrap();
     open_session_picker(&mut app);
-    app.press("id:agent-option-codex").unwrap();
+    choose_agent_default(&mut app, "codex");
     wait_for_picker(&mut app, "Agent: Codex");
     app.wait_for("Permissions: Default permissions").unwrap();
 
@@ -107,7 +107,7 @@ fn codex_provider_chats_approves_switches_models_and_stops() {
 
     // Pick Codex in the composer before the first message.
     open_session_picker(&mut app);
-    app.press("id:agent-option-codex").unwrap();
+    choose_agent_default(&mut app, "codex");
     wait_for_picker(&mut app, "Agent: Codex");
     app.wait_for("Permissions: Default permissions").unwrap();
 
@@ -207,7 +207,7 @@ fn codex_async_questions_render_options_and_reply_as_message() {
     app.press("Open Folder").unwrap();
     app.wait_for("New Session").unwrap();
     open_session_picker(&mut app);
-    app.press("id:agent-option-codex").unwrap();
+    choose_agent_default(&mut app, "codex");
     wait_for_picker(&mut app, "Agent: Codex");
 
     app.type_text(input_selector(), "ask async question")
@@ -283,7 +283,7 @@ fn codex_session_persists_and_resumes_with_thread_resume() {
         app.press("Open Folder").unwrap();
         app.wait_for("New Session").unwrap();
         open_session_picker(&mut app);
-        app.press("id:agent-option-codex").unwrap();
+        choose_agent_default(&mut app, "codex");
         open_session_picker(&mut app);
         app.wait_for("Fake Codex Two").unwrap();
         app.press("model-option-fake-codex-two").unwrap();
@@ -342,7 +342,7 @@ fn codex_effort_is_sent_with_turn_start() {
     app.press("Open Folder").unwrap();
     app.wait_for("New Session").unwrap();
     open_session_picker(&mut app);
-    app.press("id:agent-option-codex").unwrap();
+    choose_agent_default(&mut app, "codex");
     open_session_picker(&mut app);
     app.wait_for("Fake Codex Two").unwrap();
     app.press("model-option-fake-codex-two").unwrap();
@@ -375,7 +375,7 @@ fn codex_questions_render_options_and_return_answer_arrays() {
     app.press("Open Folder").unwrap();
     app.wait_for("New Session").unwrap();
     open_session_picker(&mut app);
-    app.press("id:agent-option-codex").unwrap();
+    choose_agent_default(&mut app, "codex");
     wait_for_picker(&mut app, "Agent: Codex");
 
     app.type_text(input_selector(), "ask a question").unwrap();

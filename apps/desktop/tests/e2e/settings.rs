@@ -732,7 +732,7 @@ fn settings_shows_detected_agents_and_disabling_hides_from_composer() {
         .unwrap();
 
     open_session_picker(&mut app);
-    app.wait_for("Codex").unwrap();
+    app.wait_for("id:agent-option-codex").unwrap();
     app.wait_for_gone("id:agent-option-pi", std::time::Duration::from_secs(2))
         .unwrap();
     app.press_key("escape").unwrap();
@@ -746,7 +746,7 @@ fn settings_shows_detected_agents_and_disabling_hides_from_composer() {
     app.wait_for_gone("id:settings-nav-agents", std::time::Duration::from_secs(2))
         .unwrap();
     open_session_picker(&mut app);
-    app.press("id:agent-option-pi").unwrap();
+    choose_agent_default(&mut app, "pi");
     wait_for_picker(&mut app, "Agent: Pi");
 }
 
@@ -896,7 +896,7 @@ fn disabled_agent_persists_across_restarts() {
         let mut app = start();
         app.wait_for("New Session").unwrap();
         open_session_picker(&mut app);
-        app.wait_for("Codex").unwrap();
+        app.wait_for("id:agent-option-codex").unwrap();
         app.wait_for_gone("id:agent-option-pi", std::time::Duration::from_secs(2))
             .unwrap();
     }
@@ -1127,7 +1127,7 @@ fn switching_agent_applies_configured_default_model() {
 
     // The existing Claude session switches to Pi with Pi's configured default.
     open_session_picker(&mut app);
-    app.press("id:agent-option-pi").unwrap();
+    choose_agent_default(&mut app, "pi");
     wait_for_picker(&mut app, "Agent: Pi");
     wait_for_picker(&mut app, "Model: Fake Pi Two");
 

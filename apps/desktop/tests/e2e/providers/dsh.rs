@@ -25,7 +25,7 @@ fn dsh_provider_chats_switches_models_effort_and_probes_isolated() {
         std::env::set_var("DSH_PERMISSION_MODE", "danger-full-access");
     }
     open_session_picker(&mut app);
-    app.press("id:agent-option-dsh").unwrap();
+    choose_agent_default(&mut app, "dsh");
     wait_for_picker(&mut app, "Agent: DeepSeek Harness");
     app.wait_for("Permissions: Default permissions").unwrap();
     app.wait_until(
@@ -114,7 +114,7 @@ fn dsh_permissions_are_ask_and_host_enforced_full_access() {
     app.press("Open Folder").unwrap();
     app.wait_for("New Session").unwrap();
     open_session_picker(&mut app);
-    app.press("id:agent-option-dsh").unwrap();
+    choose_agent_default(&mut app, "dsh");
     wait_for_picker(&mut app, "Agent: DeepSeek Harness");
     app.wait_for("Permissions: Default permissions").unwrap();
 
@@ -206,7 +206,7 @@ fn dsh_auth_required_shows_login_hint() {
     app.press("Open Folder").unwrap();
     app.wait_for("New Session").unwrap();
     open_session_picker(&mut app);
-    app.press("id:agent-option-dsh").unwrap();
+    choose_agent_default(&mut app, "dsh");
     app.type_text(input_selector(), "hello").unwrap();
     app.submit(input_selector()).unwrap();
     app.wait_for(
@@ -267,7 +267,7 @@ fn dsh_restored_session_resumes_with_acp_session_resume() {
         app.press("Open Folder").unwrap();
         app.wait_for("New Session").unwrap();
         open_session_picker(&mut app);
-        app.press("id:agent-option-dsh").unwrap();
+        choose_agent_default(&mut app, "dsh");
         app.type_text(input_selector(), "hello").unwrap();
         app.submit(input_selector()).unwrap();
         app.wait_for("Hello, I'm fake dsh.").unwrap();

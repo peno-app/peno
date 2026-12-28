@@ -6,10 +6,12 @@ use crate::agent::provider::{self, ProviderKind};
 use crate::ui::controls::{
     CHEVRON_DOWN_ICON, OptionRow, QUIET_TRIGGER_FONT_SIZE, QUIET_TRIGGER_HEIGHT,
     QUIET_TRIGGER_PADDING_X, QUIET_TRIGGER_RADIUS, SelectTriggerTone, app_select, control_icon,
-    quiet_trigger, select_trigger,
+    provider_icon_view, quiet_trigger, select_trigger,
 };
 use crate::ui::labels::{permission_mode_description, permission_mode_label};
-use nsh_base::{HoverCardEvent, hover_card};
+use nsh_base::{HoverCardEvent, hover_card, toolbar};
+use nsh_core::element::{LinkedSignal, linked_signal};
+use nsh_core::geometry::Axis;
 use peno_daemon::state::effort_map_key;
 
 const CHEVRON_RIGHT_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>"#;
@@ -49,8 +51,6 @@ pub(super) fn session_config_picker(
     session: SessionModel,
     open: Signal<bool>,
 ) -> impl IntoElement {
-    let hovered_model = signal(None::<String>);
-    let query = signal(String::new());
     popover()
         .min_w(px(0.0))
         .flex_shrink(1.0)
@@ -63,9 +63,6 @@ pub(super) fn session_config_picker(
                 open.set(*next);
                 if *next {
                     store.ensure_models_loaded(session.id);
-                } else {
-                    hovered_model.set(None);
-                    query.set(String::new());
                 }
             }
         })
@@ -75,13 +72,8 @@ pub(super) fn session_config_picker(
         .margin(Points(8.0))
         .test_id("session-config-popover")
         .trigger(session_config_trigger(session, open))
-        .child(session_config_panel(
-            store,
-            session,
-            open,
-            hovered_model,
-            query,
-        ))
+        // Scope search, preview and flyouts to this opening, including /model.
+        .child(dynamic(move || session_config_panel(store, session, open)))
 }
 
 fn session_config_trigger(session: SessionModel, open: Signal<bool>) -> impl IntoElement {
@@ -130,13 +122,20 @@ fn session_config_trigger(session: SessionModel, open: Signal<bool>) -> impl Int
     quiet_trigger!(trigger, move || open.get())
 }
 
+const AGENT_RAIL_WIDTH: f32 = 54.0;
+const AGENT_RAIL_GAP: f32 = 8.0;
+const MODEL_PANE_WIDTH: f32 = 322.0;
+const MODEL_SCROLLBAR_GUTTER: f32 = 12.0;
+const PICKER_PADDING: f32 = 8.0;
+
 fn session_config_panel(
     store: Store,
     session: SessionModel,
     open: Signal<bool>,
-    hovered_model: Signal<Option<String>>,
-    query: Signal<String>,
 ) -> impl IntoElement {
+    // A quick reopen can reuse the panel during its closing transition.
+    let query = linked_signal(move || open.with(|_| String::new()));
+    let preview = linked_signal(move || open.with(|_| None::<ProviderKind>));
     let filter = computed(move || query.with(|q| q.trim().to_lowercase()));
     let provider = computed(move || session.meta.with(|m| m.provider));
     let started = computed(move || session.meta.with(|m| m.started));
@@ -172,11 +171,37 @@ fn session_config_panel(
             })
             .collect::<Vec<_>>()
     });
+    let visible = computed(move || {
+        matches.with(|kinds| {
+            preview
+                .get()
+                .filter(|k| kinds.contains(k))
+                .or_else(|| kinds.first().copied())
+        })
+    });
+    // A flyout belongs to a specific set of results, not just a model id.
+    let hovered_model = linked_signal(move || {
+        let _ = (open.get(), visible.get());
+        filter.with(|_| None::<String>)
+    });
+    let agents = element_ref();
     let results = element_ref();
+    effect(move || {
+        if open.get() {
+            agents.scroll_to_offset(px(0.0), false);
+            results.scroll_to_offset(px(0.0), false);
+        }
+    });
     view()
         .test_id("session-config-panel")
-        .w(px(322.0))
-        .p_2()
+        .w(move || {
+            px(if started.get() {
+                MODEL_PANE_WIDTH
+            } else {
+                MODEL_PANE_WIDTH + AGENT_RAIL_WIDTH + AGENT_RAIL_GAP
+            })
+        })
+        .p(px(PICKER_PADDING))
         .rounded_2xl()
         .border_curve(BorderCurve::Continuous)
         .border_1()
@@ -211,179 +236,48 @@ fn session_config_panel(
                         })
                         .placeholder(move || tr("Find agent or model", "搜索智能体或模型"))
                         .label(move || tr("Find agent or model", "搜索智能体或模型"))
-                        .value(query)
+                        .value(move || query.get())
                         .auto_correct(false)
                         .auto_capitalize(AutoCapitalize::None)
                         .on_change(move |value: &str| {
-                            hovered_model.set(None);
                             query.set(value.to_owned());
+                            agents.scroll_to_offset(px(0.0), false);
                             results.scroll_to_offset(px(0.0), false);
                         }),
                 ),
         )
         .child(
-            scroll()
-                .element_ref(&results)
+            view()
                 .w_full()
-                .max_h(move || px((window().height.0 * 0.46).clamp(156.0, 360.0)))
-                .child(
-                    // Keep row fills and hit targets clear of the overlay scrollbar.
-                    view()
-                        .test_id("model-section")
-                        .w_full()
-                        .pr_3()
-                        .child(when(
-                            move || matches.with(Vec::is_empty),
-                            move || {
-                                text(move || {
-                                    tr("No matching agents or models", "没有匹配的智能体或模型")
-                                })
-                                .p_3()
-                                .text_sm()
-                                .text_color(move || theme().muted_foreground)
-                            },
-                        ))
-                        .child(each(
-                            matches,
-                            |kind: &ProviderKind| *kind,
-                            move |kind, index| {
-                                let k = kind.get_untracked();
-                                let active = computed(move || provider.get() == k);
-                                let models = computed(move || {
-                                    let q = filter.get();
-                                    let filtered = |models: &[ModelInfo]| {
-                                        models
-                                            .iter()
-                                            .filter(|model| {
-                                                agent_matches(k, &q) || model_matches(model, &q)
-                                            })
-                                            .cloned()
-                                            .collect::<Vec<_>>()
-                                    };
-                                    if active.get() {
-                                        session.models.with(|models| filtered(models))
-                                    } else {
-                                        store.agent_models_signal().with(|catalogs| {
-                                            catalogs
-                                                .get(&k)
-                                                .map(|c| filtered(&c.models))
-                                                .unwrap_or_default()
-                                        })
-                                    }
-                                });
-                                let loading = computed(move || {
-                                    store.agent_models_signal().with(|catalogs| {
-                                        catalogs.get(&k).is_some_and(|c| c.loading)
-                                    })
-                                });
-                                view()
-                                    .w_full()
-                                    .child(when(move || index.get() > 0, picker_divider))
-                                    .child(
-                                        when(
-                                            move || !started.get(),
-                                            move || {
-                                                let group = view().w_full();
-                                                let group = if active.get_untracked() {
-                                                    group.test_id("agent-section")
-                                                } else {
-                                                    group
-                                                };
-                                                group
-                                                    .child(agent_option(store, session, kind, open))
-                                            },
-                                        )
-                                        .otherwise(
-                                            move || {
-                                                view()
-                                                    .min_h(px(38.0))
-                                                    .px_2()
-                                                    .flex_row()
-                                                    .items_center()
-                                                    .gap_2()
-                                                    .child(crate::ui::controls::provider_icon_view(
-                                                        k, 19.0,
-                                                    ))
-                                                    .child(
-                                                        text(k.display_name())
-                                                            .text_sm()
-                                                            .font_weight(FontWeight::SEMIBOLD),
-                                                    )
-                                            },
-                                        ),
-                                    )
-                                    .child(each(
-                                        models,
-                                        |model: &ModelInfo| model.key(),
-                                        move |model, _| {
-                                            model_option(
-                                                store,
-                                                session,
-                                                k,
-                                                model,
-                                                open,
-                                                hovered_model,
-                                            )
-                                        },
-                                    ))
-                                    .child(when(
-                                        move || {
-                                            models.with(Vec::is_empty)
-                                                && (active.get() || loading.get())
-                                        },
-                                        move || {
-                                            view()
-                                                .p_2()
-                                                .flex_row()
-                                                .items_center()
-                                                .gap_2()
-                                                .child(when(
-                                                    move || {
-                                                        loading.get()
-                                                            || !session.models_loaded.get()
-                                                    },
-                                                    move || {
-                                                        control_icon(
-                                                            crate::ui::theme::signal_icon(),
-                                                            18.0,
-                                                        )
-                                                    },
-                                                ))
-                                                .child(
-                                                    text(move || {
-                                                        if loading.get()
-                                                            || !session.models_loaded.get()
-                                                        {
-                                                            tr("Loading models…", "正在加载模型…")
-                                                        } else {
-                                                            tr(
-                                                                "No models available",
-                                                                "暂无可用模型",
-                                                            )
-                                                        }
-                                                    })
-                                                    .text_sm()
-                                                    .text_color(move || theme().muted_foreground),
-                                                )
-                                        },
-                                    ))
-                                    .child(when(
-                                        move || {
-                                            active.get()
-                                                && !models.with(Vec::is_empty)
-                                                && loading.get()
-                                        },
-                                        move || {
-                                            text(move || tr("Refreshing…", "正在刷新…"))
-                                                .test_id("model-refreshing")
-                                                .p_2()
-                                                .text_xs()
-                                                .text_color(move || theme().muted_foreground)
-                                        },
-                                    ))
-                            },
-                        )),
-                ),
+                .mt_1()
+                .flex_row()
+                .gap(px(AGENT_RAIL_GAP))
+                .child(when(
+                    move || !started.get(),
+                    move || {
+                        agent_rail(agents, matches, visible, move |kind| {
+                            hovered_model.set(None);
+                            preview.set(Some(kind));
+                            results.scroll_to_offset(px(0.0), false);
+                            if kind != provider.get_untracked() {
+                                store.ensure_agent_models_loaded(kind);
+                            }
+                        })
+                    },
+                ))
+                .child(view().flex_1().min_w(px(0.0)).child(dynamic(move || {
+                    let Some(kind) = visible.get() else {
+                        return text(move || {
+                            tr("No matching agents or models", "没有匹配的智能体或模型")
+                        })
+                        .p_3()
+                        .text_sm()
+                        .text_color(move || theme().muted_foreground)
+                        .into_element();
+                    };
+                    model_pane(store, session, kind, filter, open, hovered_model, results)
+                        .into_element()
+                }))),
         )
         .child(picker_divider())
         .child(
@@ -435,29 +329,199 @@ fn agent_test_id(kind: ProviderKind) -> &'static str {
     }
 }
 
-fn agent_option(
+fn draft_pane_height() -> Points {
+    // Seven icon buttons at full height; leave room above the centered composer.
+    px((window().height.0 * 0.36).clamp(156.0, 270.0))
+}
+
+fn agent_rail(
+    agents: ElementRef,
+    matches: Memo<Vec<ProviderKind>>,
+    visible: Memo<Option<ProviderKind>>,
+    browse: impl Fn(ProviderKind) + Copy + 'static,
+) -> impl IntoElement {
+    scroll()
+        .test_id("agent-section")
+        .element_ref(&agents)
+        .flex_none()
+        .w(px(AGENT_RAIL_WIDTH))
+        .h(draft_pane_height)
+        .border_r_1()
+        .border_color(move || theme().border)
+        .child(
+            toolbar()
+                .axis(Axis::Vertical)
+                .accessibility_label(move || Some(tr("Agents", "智能体").into()))
+                .py_1()
+                .pl_2()
+                .gap_1()
+                .child(each(
+                    matches,
+                    |kind: &ProviderKind| *kind,
+                    move |kind, _| {
+                        let kind = kind.get_untracked();
+                        let name = move || kind.display_name().to_owned();
+                        view()
+                            .self_start()
+                            .tooltip(
+                                tooltip()
+                                    .placement(Placement::Left)
+                                    .child(tooltip_bubble(name)),
+                            )
+                            .child(
+                                IconButton::new(
+                                    agent_test_id(kind),
+                                    name,
+                                    provider_icon_view(kind, 20.0),
+                                )
+                                .size(ControlSize::Lg)
+                                .tone(IconButtonTone::Sidebar)
+                                .selected(move || visible.get() == Some(kind))
+                                .on_press(move || browse(kind))
+                                .into_element(),
+                            )
+                    },
+                )),
+        )
+}
+
+fn model_pane(
     store: Store,
     session: SessionModel,
-    kind: ReadSignal<ProviderKind>,
+    kind: ProviderKind,
+    filter: Memo<String>,
     open: Signal<bool>,
-) -> AnyElement {
-    let initial = kind.get_untracked();
-    RowButton::new(move || initial.display_name().to_owned())
-        .test_id(agent_test_id(initial))
-        .size(ControlSize::Lg)
-        .on_press(move || {
-            if activate_provider(store, session, initial) {
-                open.set(false);
-            }
-        })
-        .child(crate::ui::controls::provider_icon_view(initial, 19.0))
+    hovered_model: LinkedSignal<Option<String>>,
+    results: ElementRef,
+) -> impl IntoElement {
+    let active = computed(move || session.meta.with(|meta| meta.provider == kind));
+    let started = session.meta.with(|meta| meta.started);
+    let models = computed(move || {
+        let q = filter.get();
+        let all = agent_matches(kind, &q);
+        let filtered = |models: &[ModelInfo]| {
+            models
+                .iter()
+                .filter(|model| all || model_matches(model, &q))
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        if active.get() {
+            session.models.with(|models| filtered(models))
+        } else {
+            store.agent_models_signal().with(|catalogs| {
+                catalogs
+                    .get(&kind)
+                    .map(|c| filtered(&c.models))
+                    .unwrap_or_default()
+            })
+        }
+    });
+    let loading = computed(move || {
+        store
+            .agent_models_signal()
+            .with(|catalogs| catalogs.get(&kind).is_some_and(|c| c.loading))
+            || (active.get() && !session.models_loaded.get())
+    });
+    view()
+        .w_full()
+        .when(!started, |pane| pane.h(draft_pane_height))
         .child(
-            text(initial.display_name())
-                .text_sm()
-                .font_weight(FontWeight::SEMIBOLD),
+            view()
+                .min_h(px(38.0))
+                .px_2()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .when(started, |header| {
+                    header.child(provider_icon_view(kind, 19.0))
+                })
+                .child(
+                    text(kind.display_name())
+                        .test_id("session-config-agent-title")
+                        .role(AccessibilityRole::Header)
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .truncate()
+                        .text_sm()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(move || theme().foreground),
+                )
+                // An agent may not publish models. Keep its configured default usable
+                // even while its listing loads, but never offer it for a model-only hit.
+                .child(when(
+                    move || !active.get() && filter.with(|q| agent_matches(kind, q)),
+                    move || {
+                        Button::new(crate::i18n::use_default_model)
+                            .test_id("session-config-use-default")
+                            .size(ControlSize::Sm)
+                            .tone(ButtonTone::Ghost)
+                            .on_press(move || {
+                                if activate_provider(store, session, kind) {
+                                    open.set(false);
+                                }
+                            })
+                            .into_element()
+                    },
+                )),
         )
-        .into_element()
-        .into_element()
+        .child(
+            scroll()
+                .element_ref(&results)
+                .test_id("model-section")
+                .w_full()
+                .when(!started, |s| s.flex_1().min_h(px(0.0)))
+                .when(started, |s| {
+                    s.max_h(move || px((window().height.0 * 0.46).clamp(156.0, 360.0) - 38.0))
+                })
+                .child(
+                    // Keep row fills and hit targets clear of the overlay scrollbar.
+                    view()
+                        .w_full()
+                        .pr(px(MODEL_SCROLLBAR_GUTTER))
+                        .child(each(
+                            models,
+                            |model: &ModelInfo| model.key(),
+                            move |model, _| {
+                                model_option(store, session, kind, model, open, hovered_model)
+                            },
+                        ))
+                        .child(when(
+                            move || models.with(Vec::is_empty),
+                            move || {
+                                view()
+                                    .p_2()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(when(loading, || {
+                                        control_icon(crate::ui::theme::signal_icon(), 18.0)
+                                    }))
+                                    .child(
+                                        text(move || {
+                                            if loading.get() {
+                                                tr("Loading models…", "正在加载模型…")
+                                            } else {
+                                                tr("No models available", "暂无可用模型")
+                                            }
+                                        })
+                                        .text_sm()
+                                        .text_color(move || theme().muted_foreground),
+                                    )
+                            },
+                        ))
+                        .child(when(
+                            move || !models.with(Vec::is_empty) && loading.get(),
+                            || {
+                                text(move || tr("Refreshing…", "正在刷新…"))
+                                    .test_id("model-refreshing")
+                                    .p_2()
+                                    .text_xs()
+                                    .text_color(move || theme().muted_foreground)
+                            },
+                        )),
+                ),
+        )
 }
 
 pub(super) fn permission_select(
@@ -745,13 +809,34 @@ fn model_effort_summary(
     }
 }
 
+// Both coordinates are local to the full model row, excluding the agent rail.
+fn effort_flyout_side(x: Points, row_width: Points) -> Placement {
+    if x < row_width * 0.5 {
+        Placement::Left
+    } else {
+        Placement::Right
+    }
+}
+
+// HoverCard anchors to the model row. Clear the picker border and keep the
+// same 6 pt gap outside the rail on the left or the scrollbar on the right.
+fn effort_flyout_offset(side: Placement, started: bool) -> Points {
+    let inset = match side {
+        Placement::Right => MODEL_SCROLLBAR_GUTTER,
+        Placement::Left if !started => AGENT_RAIL_WIDTH + AGENT_RAIL_GAP,
+        _ => 0.0,
+    };
+    px(inset + PICKER_PADDING + 1.0 + 6.0)
+}
+
 fn model_effort_trailing(
     store: Store,
     session: SessionModel,
     kind: ProviderKind,
     model: ReadSignal<ModelInfo>,
     key: &str,
-    hovered_model: Signal<Option<String>>,
+    hovered_model: LinkedSignal<Option<String>>,
+    side: Signal<Placement>,
 ) -> Option<AnyElement> {
     if matches!(
         model_effort_menu_state(store, session, kind, &model.get()),
@@ -759,8 +844,7 @@ fn model_effort_trailing(
     ) {
         return None;
     }
-    let key = key.to_owned();
-    let press_key = key.clone();
+    let press_key = key.to_owned();
     Some(
         button()
             .test_id(&format!("model-effort-trigger-{key}"))
@@ -791,6 +875,8 @@ fn model_effort_trailing(
                 if matches!(state, EffortMenuState::Unavailable) {
                     return;
                 }
+                // Keyboard and touch activation have no preceding mouse move.
+                side.set(Placement::Right);
                 hovered_model.set(Some(press_key.clone()));
                 if matches!(state, EffortMenuState::Loading) {
                     store.ensure_agent_model_efforts_loaded(kind, &current);
@@ -823,7 +909,7 @@ fn model_effort_option(
     model: ReadSignal<ModelInfo>,
     choice: ReadSignal<EffortChoice>,
     open: Signal<bool>,
-    hovered_model: Signal<Option<String>>,
+    hovered_model: LinkedSignal<Option<String>>,
 ) -> AnyElement {
     let initial = choice.get_untracked();
     let test_id = match &initial.value {
@@ -875,7 +961,7 @@ fn model_effort_menu(
     model: ReadSignal<ModelInfo>,
     key: &str,
     open: Signal<bool>,
-    hovered_model: Signal<Option<String>>,
+    hovered_model: LinkedSignal<Option<String>>,
 ) -> impl IntoElement {
     view()
         .test_id(&format!("model-effort-menu-{key}"))
@@ -973,7 +1059,7 @@ fn model_option(
     kind: ProviderKind,
     model: ReadSignal<ModelInfo>,
     open: Signal<bool>,
-    hovered_model: Signal<Option<String>>,
+    hovered_model: LinkedSignal<Option<String>>,
 ) -> AnyElement {
     let initial = model.get_untracked();
     // Models from different agents can have the same provider-local id.
@@ -982,11 +1068,29 @@ fn model_option(
     } else {
         format!("{}:{}", kind.as_str(), initial.key())
     };
+    let row_width = stored(Points::ZERO);
+    let pointer_half = stored(None::<Placement>);
+    let side = signal(Placement::Right);
+    let track_pointer = move |event: &MouseEvent| {
+        let half = effort_flyout_side(event.position.x, row_width.get());
+        // Keep a native screen-edge flip until the pointer crosses the row midpoint.
+        if pointer_half.replace(Some(half)) != Some(half) {
+            side.set(half);
+        }
+    };
     let trailing_key = key.clone();
     let row = OptionRow::new(format!("model-option-{key}"), initial.name.clone())
         .selected(move || option_is_current(session, kind, &model.get()))
         .trailing(move || {
-            model_effort_trailing(store, session, kind, model, &trailing_key, hovered_model)
+            model_effort_trailing(
+                store,
+                session,
+                kind,
+                model,
+                &trailing_key,
+                hovered_model,
+                side,
+            )
         })
         .on_press(move || {
             let chosen = model.get_untracked();
@@ -1011,16 +1115,22 @@ fn model_option(
         })
         .open_delay(move || {
             if hovered_model.with(|hovered| hovered.is_some()) {
-                0.03
+                30.0
             } else {
-                0.14
+                140.0
             }
         })
         .close_delay(280.0)
-        .placement(Placement::Left)
+        .placement(side)
         .align(Align::Start)
-        .offset(Points(6.0))
+        .offset(move || effort_flyout_offset(side.get(), session.meta.with(|meta| meta.started)))
         .margin(Points(8.0))
+        .on_position(move |event: &HoverCardEvent| {
+            // If NSH flips at a screen edge, adjust the gap for the actual side.
+            if let HoverCardEvent::Position(placement, ..) = event {
+                side.set(*placement);
+            }
+        })
         .on_open_change(move |event: &HoverCardEvent| {
             if let HoverCardEvent::OpenChange(next, _) = event {
                 if *next {
@@ -1032,14 +1142,24 @@ fn model_option(
                             store.ensure_agent_model_efforts_loaded(kind, &current);
                         }
                     }
-                } else if hovered_model
-                    .with_untracked(|hovered| hovered.as_deref() == Some(close_key.as_str()))
-                {
+                } else if hovered_model.get_untracked().as_deref() == Some(close_key.as_str()) {
                     hovered_model.set(None);
                 }
             }
         })
-        .trigger(view().w_full().child(row_element))
+        .trigger(
+            view()
+                .w_full()
+                .on_layout(move |frame: &Bounds<Points>| {
+                    row_width.replace(frame.size.width);
+                })
+                .on_mouse_enter(move |event: &MouseEvent| {
+                    pointer_half.replace(None);
+                    track_pointer(event);
+                })
+                .on_mouse_move(track_pointer)
+                .child(row_element),
+        )
         .child(model_effort_menu(
             store,
             session,
@@ -1084,5 +1204,26 @@ fn current_model_label(session: SessionModel) -> String {
             .map(model_display_name)
             .unwrap_or_else(|| model_display_name(current)),
         None => tr("Default", "默认").to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn effort_flyout_splits_at_the_model_row_midpoint() {
+        for width in [292.0, 241.0] {
+            let middle = px(width * 0.5);
+            assert_eq!(
+                effort_flyout_side(middle - px(1.0), px(width)),
+                Placement::Left
+            );
+            assert_eq!(effort_flyout_side(middle, px(width)), Placement::Right);
+            assert_eq!(
+                effort_flyout_side(middle + px(1.0), px(width)),
+                Placement::Right
+            );
+        }
     }
 }

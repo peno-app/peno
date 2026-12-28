@@ -30,7 +30,7 @@ fn pi_provider_chats_runs_tools_and_stops() {
 
     // Pick Pi in the composer before the first message.
     open_session_picker(&mut app);
-    app.press("id:agent-option-pi").unwrap();
+    choose_agent_default(&mut app, "pi");
     wait_for_picker(&mut app, "Agent: Pi");
     assert!(
         app.screen()
@@ -134,7 +134,7 @@ fn pi_only_the_final_answer_gets_a_copy_action() {
     app.press("Open Folder").unwrap();
     app.wait_for("New Session").unwrap();
     open_session_picker(&mut app);
-    app.press("id:agent-option-pi").unwrap();
+    choose_agent_default(&mut app, "pi");
     app.type_text(input_selector(), "commentary write note.txt")
         .unwrap();
     app.submit(input_selector()).unwrap();
@@ -224,7 +224,7 @@ fn pi_session_persists_and_resumes_with_session_flag() {
         app.press("Open Folder").unwrap();
         app.wait_for("New Session").unwrap();
         open_session_picker(&mut app);
-        app.press("id:agent-option-pi").unwrap();
+        choose_agent_default(&mut app, "pi");
         open_session_picker(&mut app);
         app.wait_for("Fake Pi Two").unwrap();
         app.press("model-option-fake/fake-pi-two").unwrap();
@@ -284,7 +284,7 @@ fn pi_thinking_level_switches_live() {
     app.press("Open Folder").unwrap();
     app.wait_for("New Session").unwrap();
     open_session_picker(&mut app);
-    app.press("id:agent-option-pi").unwrap();
+    choose_agent_default(&mut app, "pi");
     app.type_text(input_selector(), "hello").unwrap();
     app.submit(input_selector()).unwrap();
     app.wait_for("Hello, I'm fake pi.").unwrap();

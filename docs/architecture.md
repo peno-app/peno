@@ -354,10 +354,15 @@ background re-validation; `refresh_agents` clears failure holds and re-validates
 listed models. A probe that lists nothing keeps the previous listing on display and holds off
 retries for 30 seconds.
 
-The composer's combined picker lists agents and models together; each model row's trailing
-affordance and hover flyout choose that model's thinking level. A level applies model and effort
-together through `set_session_model_effort` (or updates effort alone when the model is already
-active). Effort levels are remembered per model in the session (`effort_by_model`, keyed by
+In a desktop draft, the composer's picker previews one agent at a time. An icon rail and the
+agent's titled model list scroll independently. Search filters agents and their cached models;
+explicitly browsing an agent can request its catalog without changing the session. Choosing a
+model, thinking level or the agent's default commits the provider. Once the session starts, only
+its own model list remains. Each model row's trailing affordance and hover flyout choose that
+model's thinking level. The flyout prefers the hovered half of the model row, or the right for
+the trailing button, and flips to fit the screen. The row's chevron always points right.
+A level applies model and effort together through `set_session_model_effort` (or updates
+effort alone when the model is already active). Effort levels are remembered per model in the session (`effort_by_model`, keyed by
 `<provider>:<model key>`, with `null` recording an explicit Default), persisted with the
 non-draft session in `state.json` and restored across restarts. Models whose effort configuration
 follows the active model (Qoder, Command Code, OpenCode, DeepSeek Harness, fx) are probed lazily

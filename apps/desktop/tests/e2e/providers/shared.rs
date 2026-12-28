@@ -58,13 +58,13 @@ fn switching_agent_selects_its_default_model() {
 
     // ACP reports its current model; switching selects it before any pick.
     open_session_picker(&mut app);
-    app.press("id:agent-option-qoder").unwrap();
+    choose_agent_default(&mut app, "qoder");
     wait_for_picker(&mut app, "Agent: Qoder");
     wait_for_picker(&mut app, "Model: Fake Qoder Two · 1.50x");
 
     // Claude's `default` listing row resolves to the listed model it runs.
     open_session_picker(&mut app);
-    app.press("id:agent-option-claude").unwrap();
+    choose_agent_default(&mut app, "claude");
     wait_for_picker(&mut app, "Agent: Claude Code");
     wait_for_picker(&mut app, "Model: Sonnet");
 
@@ -76,7 +76,7 @@ fn switching_agent_selects_its_default_model() {
 
     // Pi's state reports its active model when the list has no default flag.
     open_session_picker(&mut app);
-    app.press("id:agent-option-pi").unwrap();
+    choose_agent_default(&mut app, "pi");
     wait_for_picker(&mut app, "Agent: Pi");
     wait_for_picker(&mut app, "Model: Fake Pi One");
 }

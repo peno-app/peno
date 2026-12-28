@@ -21,7 +21,7 @@ fn command_code_provider_chats_switches_models_approves_tools_and_stops() {
     app.wait_for("New Session").unwrap();
 
     open_session_picker(&mut app);
-    app.press("id:agent-option-commandcode").unwrap();
+    choose_agent_default(&mut app, "commandcode");
     wait_for_picker(&mut app, "Agent: Command Code");
     app.wait_for("Permissions: Default permissions").unwrap();
 
@@ -111,7 +111,7 @@ fn command_code_provider_chats_switches_models_approves_tools_and_stops() {
     app.press("id:workspace-new-session-0").unwrap();
     app.wait_for("New Session").unwrap();
     open_session_picker(&mut app);
-    app.press("id:agent-option-commandcode").unwrap();
+    choose_agent_default(&mut app, "commandcode");
     app.type_text(input_selector(), "please write note.txt")
         .unwrap();
     app.submit(input_selector()).unwrap();
@@ -148,7 +148,7 @@ fn command_code_permission_modes_switch_through_session_set_mode() {
     app.press("Open Folder").unwrap();
     app.wait_for("New Session").unwrap();
     open_session_picker(&mut app);
-    app.press("id:agent-option-commandcode").unwrap();
+    choose_agent_default(&mut app, "commandcode");
     wait_for_picker(&mut app, "Agent: Command Code");
     app.wait_for("Permissions: Default permissions").unwrap();
 
@@ -257,7 +257,7 @@ fn command_code_auth_required_shows_login_hint() {
     app.press("Open Folder").unwrap();
     app.wait_for("New Session").unwrap();
     open_session_picker(&mut app);
-    app.press("id:agent-option-commandcode").unwrap();
+    choose_agent_default(&mut app, "commandcode");
     app.type_text(input_selector(), "hello").unwrap();
     app.submit(input_selector()).unwrap();
     app.wait_for(
@@ -325,7 +325,7 @@ fn command_code_session_resumes_with_acp_session_load() {
         app.press("Open Folder").unwrap();
         app.wait_for("New Session").unwrap();
         open_session_picker(&mut app);
-        app.press("id:agent-option-commandcode").unwrap();
+        choose_agent_default(&mut app, "commandcode");
         app.type_text(input_selector(), "hello").unwrap();
         app.submit(input_selector()).unwrap();
         app.wait_for("Hello, I'm fake command code.").unwrap();

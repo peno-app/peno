@@ -31,7 +31,7 @@ fn fx_provider_chats_switches_models_effort_and_probes_cleanly() {
         std::env::set_var("FX_EFFORT", "high");
     }
     open_session_picker(&mut app);
-    app.press("id:agent-option-fx").unwrap();
+    choose_agent_default(&mut app, "fx");
     wait_for_picker(&mut app, "Agent: fx");
     app.wait_for("Permissions: Default permissions").unwrap();
     app.wait_until(
@@ -165,7 +165,7 @@ fn fx_permissions_use_native_modes_and_approval_options() {
     app.press("Open Folder").unwrap();
     app.wait_for("New Session").unwrap();
     open_session_picker(&mut app);
-    app.press("id:agent-option-fx").unwrap();
+    choose_agent_default(&mut app, "fx");
     wait_for_picker(&mut app, "Agent: fx");
     app.wait_for("Permissions: Default permissions").unwrap();
 
@@ -309,7 +309,7 @@ fn fx_auth_required_shows_login_hint() {
     app.press("Open Folder").unwrap();
     app.wait_for("New Session").unwrap();
     open_session_picker(&mut app);
-    app.press("id:agent-option-fx").unwrap();
+    choose_agent_default(&mut app, "fx");
     app.type_text(input_selector(), "hello").unwrap();
     app.submit(input_selector()).unwrap();
     app.wait_for(
@@ -375,7 +375,7 @@ fn fx_restores_history_through_session_load_and_cli_json() {
         app.press("Open Folder").unwrap();
         app.wait_for("New Session").unwrap();
         open_session_picker(&mut app);
-        app.press("id:agent-option-fx").unwrap();
+        choose_agent_default(&mut app, "fx");
         wait_for_picker(&mut app, "Agent: fx");
         assert!(
             !home.join(".fx/fake-sessions").exists(),

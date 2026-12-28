@@ -21,7 +21,7 @@ fn codebuddy_provider_chats_switches_models_approves_legacy_tools_and_stops() {
     app.wait_for("New Session").unwrap();
 
     open_session_picker(&mut app);
-    app.press("id:agent-option-codebuddy").unwrap();
+    choose_agent_default(&mut app, "codebuddy");
     wait_for_picker(&mut app, "Agent: CodeBuddy");
     app.wait_for("Permissions: Default permissions").unwrap();
 
@@ -89,7 +89,7 @@ fn codebuddy_provider_chats_switches_models_approves_legacy_tools_and_stops() {
     app.press("id:workspace-new-session-0").unwrap();
     app.wait_for("New Session").unwrap();
     open_session_picker(&mut app);
-    app.press("id:agent-option-codebuddy").unwrap();
+    choose_agent_default(&mut app, "codebuddy");
     app.type_text(input_selector(), "please write note.txt")
         .unwrap();
     app.submit(input_selector()).unwrap();
@@ -137,7 +137,7 @@ fn codebuddy_questions_use_question_channel_and_multi_select() {
     app.press("Open Folder").unwrap();
     app.wait_for("New Session").unwrap();
     open_session_picker(&mut app);
-    app.press("id:agent-option-codebuddy").unwrap();
+    choose_agent_default(&mut app, "codebuddy");
     wait_for_picker(&mut app, "Agent: CodeBuddy");
 
     app.type_text(input_selector(), "ask multiple questions")
@@ -215,7 +215,7 @@ fn codebuddy_permission_modes_switch_natively() {
     app.press("Open Folder").unwrap();
     app.wait_for("New Session").unwrap();
     open_session_picker(&mut app);
-    app.press("id:agent-option-codebuddy").unwrap();
+    choose_agent_default(&mut app, "codebuddy");
     wait_for_picker(&mut app, "Agent: CodeBuddy");
     app.wait_for("Permissions: Default permissions").unwrap();
 
@@ -351,7 +351,7 @@ fn codebuddy_session_resumes_with_acp_session_load() {
         app.press("Open Folder").unwrap();
         app.wait_for("New Session").unwrap();
         open_session_picker(&mut app);
-        app.press("id:agent-option-codebuddy").unwrap();
+        choose_agent_default(&mut app, "codebuddy");
         open_session_picker(&mut app);
         app.wait_for("Fake CB Two").unwrap();
         app.press("model-option-fake-cb-two").unwrap();

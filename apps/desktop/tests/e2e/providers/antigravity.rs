@@ -20,7 +20,7 @@ fn antigravity_permission_modes_switch_natively() {
     app.press("Open Folder").unwrap();
     app.wait_for("New Session").unwrap();
     open_session_picker(&mut app);
-    app.press("id:agent-option-antigravity").unwrap();
+    choose_agent_default(&mut app, "antigravity");
     wait_for_picker(&mut app, "Agent: Antigravity");
     app.wait_for("Permissions: Default permissions").unwrap();
 
@@ -105,7 +105,7 @@ fn antigravity_provider_chats_switches_models_approves_tools_and_stops() {
     app.wait_for("New Session").unwrap();
 
     open_session_picker(&mut app);
-    app.press("id:agent-option-antigravity").unwrap();
+    choose_agent_default(&mut app, "antigravity");
     wait_for_picker(&mut app, "Agent: Antigravity");
     app.wait_for("Permissions: Default permissions").unwrap();
 
@@ -178,7 +178,7 @@ fn antigravity_provider_chats_switches_models_approves_tools_and_stops() {
     app.press("id:workspace-new-session-0").unwrap();
     app.wait_for("New Session").unwrap();
     open_session_picker(&mut app);
-    app.press("id:agent-option-antigravity").unwrap();
+    choose_agent_default(&mut app, "antigravity");
     app.type_text(input_selector(), "please write note.txt")
         .unwrap();
     app.submit(input_selector()).unwrap();
@@ -258,7 +258,7 @@ fn antigravity_session_resumes_with_acp_session_load() {
         app.press("Open Folder").unwrap();
         app.wait_for("New Session").unwrap();
         open_session_picker(&mut app);
-        app.press("id:agent-option-antigravity").unwrap();
+        choose_agent_default(&mut app, "antigravity");
         open_session_picker(&mut app);
         app.wait_for("Fake Agy Two").unwrap();
         app.press("model-option-fake-agy-two").unwrap();
@@ -318,7 +318,7 @@ fn antigravity_questions_use_elicitation_form_const_values() {
     app.press("Open Folder").unwrap();
     app.wait_for("New Session").unwrap();
     open_session_picker(&mut app);
-    app.press("id:agent-option-antigravity").unwrap();
+    choose_agent_default(&mut app, "antigravity");
     wait_for_picker(&mut app, "Agent: Antigravity");
 
     app.type_text(input_selector(), "ask a question").unwrap();

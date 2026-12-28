@@ -20,7 +20,7 @@ fn qoder_effort_uses_set_config_option() {
     app.press("Open Folder").unwrap();
     app.wait_for("New Session").unwrap();
     open_session_picker(&mut app);
-    app.press("id:agent-option-qoder").unwrap();
+    choose_agent_default(&mut app, "qoder");
     app.type_text(input_selector(), "hello").unwrap();
     app.submit(input_selector()).unwrap();
     app.wait_for("Hello, I'm fake qoder.").unwrap();
@@ -49,7 +49,7 @@ fn qoder_effort_follows_model_capabilities_and_restores_selection() {
     app.press("Open Folder").unwrap();
     app.wait_for("New Session").unwrap();
     open_session_picker(&mut app);
-    app.press("id:agent-option-qoder").unwrap();
+    choose_agent_default(&mut app, "qoder");
     app.type_text(input_selector(), "hello").unwrap();
     app.submit(input_selector()).unwrap();
     app.wait_for("Hello, I'm fake qoder.").unwrap();
@@ -123,7 +123,7 @@ fn qoder_provider_chats_switches_models_approves_tools_and_stops() {
     app.wait_for("New Session").unwrap();
 
     open_session_picker(&mut app);
-    app.press("id:agent-option-qoder").unwrap();
+    choose_agent_default(&mut app, "qoder");
     wait_for_picker(&mut app, "Agent: Qoder");
 
     // Models come from ACP session/new; switching before the first message is
@@ -221,7 +221,7 @@ fn qoder_questions_use_elicitation_form_options() {
     app.press("Open Folder").unwrap();
     app.wait_for("New Session").unwrap();
     open_session_picker(&mut app);
-    app.press("id:agent-option-qoder").unwrap();
+    choose_agent_default(&mut app, "qoder");
     wait_for_picker(&mut app, "Agent: Qoder");
 
     app.type_text(input_selector(), "ask a question").unwrap();
@@ -266,7 +266,7 @@ fn qoder_permission_modes_switch_natively() {
     app.press("Open Folder").unwrap();
     app.wait_for("New Session").unwrap();
     open_session_picker(&mut app);
-    app.press("id:agent-option-qoder").unwrap();
+    choose_agent_default(&mut app, "qoder");
     wait_for_picker(&mut app, "Agent: Qoder");
     app.wait_for("Permissions: Default permissions").unwrap();
 
@@ -364,7 +364,7 @@ fn qoder_permission_mode_rejection_rolls_back() {
     app.press("Open Folder").unwrap();
     app.wait_for("New Session").unwrap();
     open_session_picker(&mut app);
-    app.press("id:agent-option-qoder").unwrap();
+    choose_agent_default(&mut app, "qoder");
     wait_for_picker(&mut app, "Agent: Qoder");
     app.type_text(input_selector(), "hello").unwrap();
     app.submit(input_selector()).unwrap();
@@ -438,7 +438,7 @@ fn qoder_session_resumes_with_acp_session_load() {
         app.press("Open Folder").unwrap();
         app.wait_for("New Session").unwrap();
         open_session_picker(&mut app);
-        app.press("id:agent-option-qoder").unwrap();
+        choose_agent_default(&mut app, "qoder");
         open_session_picker(&mut app);
         app.wait_for("Fake Qoder Two").unwrap();
         app.press("model-option-fake-qoder-two").unwrap();

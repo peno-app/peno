@@ -221,6 +221,12 @@ pub(super) fn open_session_picker(app: &mut Headless) {
     app.press("id:session-config-picker").unwrap();
 }
 
+/// Browse another agent, then commit its configured default without overriding it.
+pub(super) fn choose_agent_default(app: &mut Headless, agent: &str) {
+    app.press(&format!("id:agent-option-{agent}")).unwrap();
+    choose_option(app, "id:session-config-use-default");
+}
+
 /// Hover a model row and wait for its thinking-level flyout to open.
 pub(super) fn open_model_effort_menu(app: &mut Headless, model_key: &str) {
     app.hover(&format!("id:model-option-{model_key}")).unwrap();

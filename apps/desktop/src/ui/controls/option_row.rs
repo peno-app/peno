@@ -117,7 +117,17 @@ impl OptionRow {
             .duration(super::feedback_ms)
             .active(|s| s.opacity(BUTTON_ACTIVE_OPACITY));
         if let Some(on_press) = self.on_press {
-            row = row.on_press(move || on_press());
+            let state = selected_check.clone();
+            let label = title.clone();
+            row = row
+                .role(AccessibilityRole::Button)
+                .label(move || label.clone())
+                .accessibility_state(move || AccessibilityState {
+                    selected: state(),
+                    ..Default::default()
+                })
+                .focus_visible(|s| s.outline(px(2.0)).outline_color(move || theme().ring))
+                .on_press(move || on_press());
         }
         if let Some(leading) = self.leading {
             row = row.child(leading);
