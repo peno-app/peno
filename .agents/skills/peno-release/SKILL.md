@@ -16,8 +16,8 @@ Neither waits for the other. iOS TestFlight/App Store releases use the separate 
 
 Desktop release (`vX.Y.Z`):
 
-- macOS arm64: `Peno-<version>-macos-aarch64.tar.gz` (updater archive), `Peno-<version>-macos-arm64.zip`
-- macOS x64: `Peno-<version>-macos-x86_64.tar.gz` (updater archive), `Peno-<version>-macos-x64.zip`
+- macOS arm64: `Peno-<version>-macos-aarch64.zip` (clean zip, used for download and update)
+- macOS x64: `Peno-<version>-macos-x86_64.zip` (clean zip, used for download and update)
 - Windows x64: `Peno-<version>-windows-x86_64.zip` (updater archive with `Peno.exe` and `peno-daemon.exe`)
 - Linux x64: `Peno-<version>-linux-x86_64.tar.gz` (updater archive with the GTK 4 runner and `peno-daemon`)
 - Desktop update feed: `latest.json`, `latest.json.sig`, `SHA256SUMS` (id `app.peno.desktop`, platforms `macos-aarch64`, `macos-x86_64`, `windows-x86_64`, `linux-x86_64`)
@@ -58,7 +58,7 @@ export PENO_MACOS_SIGN="Developer ID Application: <Name> (<TEAM_ID>)"
 scripts/release-macos-local vX.Y.Z --upload-only
 ```
 
-This runs `scripts/package-macos-release ... arm64 --notarize` and `... x64 --notarize`, signs with the Developer ID identity, submits through `asc notarization submit --wait`, staples/validates each `.app`, and uploads all four macOS assets to the draft.
+This runs `scripts/package-macos-release ... arm64 --notarize` and `... x64 --notarize`, signs with the Developer ID identity, submits through `asc notarization submit --wait`, staples/validates each `.app`, and uploads both macOS zips to the draft. The zips are written with `ditto --norsrc` (no AppleDouble `._` entries) so the updater's zip extraction keeps the code signature and notarization ticket valid.
 
 3. Publish and verify the desktop draft (or pass `--key <path-to-ignored-update-secret>` to `release-macos-local` instead of step 3, which calls `publish-release` directly):
 
@@ -67,7 +67,7 @@ gh workflow run release.yml --ref vX.Y.Z -f publish_only=true
 scripts/verify-release vX.Y.Z
 ```
 
-`verify-release` needs `gh`, `python3`, and `node`. It checks all macOS/Windows/Linux archives, checksums, desktop manifest signature against `apps/desktop/nsh.json`, and updater config inside the packaged apps. `macOS` codesign verification runs only on macOS.
+`verify-release` needs `gh`, `python3`, and `node`. It checks all macOS/Windows/Linux archives, checksums, desktop manifest signature against `apps/desktop/nsh.json`, and updater config inside the packaged apps. macOS zip checks also reject AppleDouble entries and verify codesign on macOS.
 
 ## Normal Android release
 
@@ -131,9 +131,9 @@ Re-publishing the same version requires explicit confirmation: delete the old Re
 
 ## Local scripts
 
-- `scripts/package-macos-release <version> <build> <out> [arm64|x64] [--notarize]`: build the matching Rust daemon target, package macOS, inject/sign the daemon, optionally notarize/validate via `asc`, and write the updater archive plus download zip. Uses `PENO_MACOS_SIGN` (default `-` ad hoc).
-- `scripts/release-macos-local <tag> --key <file>`: build and notarize both macOS architectures, upload the four assets to the desktop draft, then run `scripts/publish-release`.
-- `scripts/release-macos-local <tag> --upload-only`: upload the macOS assets only; publish with `gh workflow run release.yml --ref <tag> -f publish_only=true`.
+- `scripts/package-macos-release <version> <build> <out> [arm64|x64] [--notarize]`: build the matching Rust daemon target, package macOS, inject/sign the daemon, optionally notarize/validate via `asc`, and write one clean zip (`Peno-<version>-macos-aarch64.zip` or `macos-x86_64.zip`). Uses `PENO_MACOS_SIGN` (default `-` ad hoc).
+- `scripts/release-macos-local <tag> --key <file>`: build and notarize both macOS architectures, upload both macOS zips to the desktop draft, then run `scripts/publish-release`.
+- `scripts/release-macos-local <tag> --upload-only`: upload the macOS zips only; publish with `gh workflow run release.yml --ref <tag> -f publish_only=true`.
 - `scripts/package-windows-release <version> <build> <out>`: build the Windows daemon, package Windows x64 with `nsh package --target windows`, inject `peno-daemon.exe`, and create the updater zip. Runs on the Windows CI job; needs no secrets.
 - `scripts/package-linux-release <version> <build> <out>`: build the Linux x86_64 daemon, package Linux with `nsh package --target linux` (GTK 4), inject `peno-daemon`, and create the `Peno-<version>-linux-x86_64.tar.gz` updater archive. Runs on the Linux CI job (`ubuntu-24.04` with `libgtk-4-dev`).
 - `scripts/publish-release <tag> --key <file>`: sign the desktop `latest.json`, write `SHA256SUMS`, publish the desktop draft Release, and verify it. Requires macOS arm64/x64, Windows x64 and Linux x64 assets.

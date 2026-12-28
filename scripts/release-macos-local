@@ -111,15 +111,13 @@ for arch in arm64 x64; do
     "$root/scripts/package-macos-release" "$version" "$build" "$work/out" "$arch" --notarize
 done
 
-archive_arm64="$work/out/Peno-${version}-macos-aarch64.tar.gz"
-zip_arm64="$work/out/Peno-${version}-macos-arm64.zip"
-archive_x64="$work/out/Peno-${version}-macos-x86_64.tar.gz"
-zip_x64="$work/out/Peno-${version}-macos-x64.zip"
-for asset in "$archive_arm64" "$zip_arm64" "$archive_x64" "$zip_x64"; do
+zip_arm64="$work/out/Peno-${version}-macos-aarch64.zip"
+zip_x64="$work/out/Peno-${version}-macos-x86_64.zip"
+for asset in "$zip_arm64" "$zip_x64"; do
     [[ -f "$asset" ]] || fail "missing local macOS asset: $asset"
 done
 
-gh release upload "$tag" "$archive_arm64" "$zip_arm64" "$archive_x64" "$zip_x64" --clobber
+gh release upload "$tag" "$zip_arm64" "$zip_x64" --clobber
 
 if [[ "$upload_only" -eq 1 ]]; then
     echo "uploaded macOS arm64/x64 assets to draft $tag; publish with:"
