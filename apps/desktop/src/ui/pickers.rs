@@ -6,7 +6,7 @@
 //! behavior stay in one place.
 
 use nsh_base::theme;
-use nsh_base::{HoverCardEvent, PopoverEvent, button, hover_card, popover, tooltip, toolbar};
+use nsh_base::{HoverCardEvent, PopoverEvent, button, hover_card, popover, toolbar, tooltip};
 use nsh_core::element::{LinkedSignal, input, linked_signal};
 use nsh_core::geometry::Axis;
 use nsh_core::prelude::*;
@@ -259,7 +259,7 @@ fn model_option_row(
         row = row.badge_with_test_id(id, multiplier);
     }
     if let Some(trailing) = trailing {
-        row = row.trailing(move || trailing());
+        row = row.trailing(trailing);
     }
     row
 }
@@ -290,9 +290,21 @@ pub(crate) fn agent_model_picker<S: AgentModelSource>(
                 }
             }
         })
-        .placement(if popover_below { Placement::Bottom } else { Placement::Top })
-        .align(if popover_below { Align::Start } else { Align::End })
-        .offset(if popover_below { Points(4.0) } else { Points(8.0) })
+        .placement(if popover_below {
+            Placement::Bottom
+        } else {
+            Placement::Top
+        })
+        .align(if popover_below {
+            Align::Start
+        } else {
+            Align::End
+        })
+        .offset(if popover_below {
+            Points(4.0)
+        } else {
+            Points(8.0)
+        })
         .margin(Points(8.0))
         .test_id("session-config-popover")
         .trigger(trigger)
@@ -318,8 +330,7 @@ fn agent_matches(kind: ProviderKind, query: &str) -> bool {
 }
 
 fn model_matches(model: &ModelInfo, query: &str) -> bool {
-    model_title(model).to_lowercase().contains(query)
-        || model.key().to_lowercase().contains(query)
+    model_title(model).to_lowercase().contains(query) || model.key().to_lowercase().contains(query)
 }
 
 fn draft_pane_height() -> Points {
@@ -362,9 +373,8 @@ fn combined_panel<S: AgentModelSource>(
                 if agent_matches(k, &q) {
                     return true;
                 }
-                let has_match = |models: &[ModelInfo]| {
-                    models.iter().any(|model| model_matches(model, &q))
-                };
+                let has_match =
+                    |models: &[ModelInfo]| models.iter().any(|model| model_matches(model, &q));
                 if k == kind {
                     has_match(&source.models_for(k))
                 } else {
@@ -437,9 +447,7 @@ fn combined_panel<S: AgentModelSource>(
                         .placeholder_color(move || {
                             nsh_core::element::color(theme().muted_foreground)
                         })
-                        .placeholder(
-                            move || tr("Find agent or model", "搜索智能体或模型"),
-                        )
+                        .placeholder(move || tr("Find agent or model", "搜索智能体或模型"))
                         .label(move || tr("Find agent or model", "搜索智能体或模型"))
                         .value(move || query.get())
                         .auto_correct(false)
@@ -517,114 +525,112 @@ fn combined_panel<S: AgentModelSource>(
                     .into_element()
                 }))),
         )
-        .child(when(move || show_footer, move || {
-            view()
-                .w_full()
-                .child(picker_divider())
-                .child({
+        .child(when(
+            move || show_footer,
+            move || {
+                view().w_full().child(picker_divider()).child({
                     let loading = computed(move || {
-                source
-                    .store()
-                    .agent_model_catalog(provider.get())
-                    .loading
-            });
-            let refresh_label = move || {
-                if loading.get() {
-                    tr("Refreshing models…", "正在刷新模型…").to_owned()
-                } else {
-                    tr("Refresh models", "刷新模型").to_owned()
-                }
-            };
-            view()
-                .w_full()
-                .px_2()
-                .flex_row()
-                .items_center()
-                .gap_2()
-                .child(
-                    text(move || {
-                        let catalog = source.store().agent_model_catalog(provider.get());
-                        if catalog.loading {
+                        source.store().agent_model_catalog(provider.get()).loading
+                    });
+                    let refresh_label = move || {
+                        if loading.get() {
                             tr("Refreshing models…", "正在刷新模型…").to_owned()
-                        } else if catalog.last_error.is_some() {
-                            tr("Refresh failed", "刷新失败").to_owned()
-                        } else if catalog.loaded {
-                            format!("{} {}", catalog.models.len(), tr("models", "个模型"))
                         } else {
-                            String::new()
+                            tr("Refresh models", "刷新模型").to_owned()
                         }
-                    })
-                    .test_id("session-config-models-status")
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_xs()
-                    .text_color(move || {
-                        if source
-                            .store()
-                            .agent_model_catalog(provider.get())
-                            .last_error
-                            .is_some()
-                        {
-                            theme().destructive
-                        } else {
-                            theme().muted_foreground
-                        }
-                    }),
-                )
-                .child(
+                    };
                     view()
-                        .flex_none()
-                        .tooltip(
-                            tooltip()
-                                .placement(Placement::Top)
-                                .offset(Points(6.0))
-                                .child(tooltip_bubble(refresh_label)),
-                        )
+                        .w_full()
+                        .px_2()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
                         .child(
-                            IconButton::new(
-                                "session-config-refresh-models",
-                                refresh_label,
-                                spinning_refresh_icon(move || loading.get(), 15.0),
-                            )
-                            .size(ControlSize::Md)
-                            .tone(IconButtonTone::Default)
-                            .disabled(move || loading.get())
-                            .on_press(move || {
-                                source
+                            text(move || {
+                                let catalog = source.store().agent_model_catalog(provider.get());
+                                if catalog.loading {
+                                    tr("Refreshing models…", "正在刷新模型…").to_owned()
+                                } else if catalog.last_error.is_some() {
+                                    tr("Refresh failed", "刷新失败").to_owned()
+                                } else if catalog.loaded {
+                                    format!("{} {}", catalog.models.len(), tr("models", "个模型"))
+                                } else {
+                                    String::new()
+                                }
+                            })
+                            .test_id("session-config-models-status")
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_xs()
+                            .text_color(move || {
+                                if source
                                     .store()
-                                    .refresh_agent_models(provider.get_untracked())
-                            })
-                            .into_element(),
-                        ),
-                )
-                .child({
-                    let manage_label = move || tr("Manage agents…", "管理智能体…").to_owned();
-                    view()
-                        .flex_none()
-                        .tooltip(
-                            tooltip()
-                                .placement(Placement::Top)
-                                .offset(Points(6.0))
-                                .child(tooltip_bubble(manage_label)),
+                                    .agent_model_catalog(provider.get())
+                                    .last_error
+                                    .is_some()
+                                {
+                                    theme().destructive
+                                } else {
+                                    theme().muted_foreground
+                                }
+                            }),
                         )
                         .child(
-                            IconButton::new(
-                                "session-config-manage-agents",
-                                manage_label,
-                                control_icon(MANAGE_AGENTS_ICON, 15.0),
-                            )
-                            .size(ControlSize::Md)
-                            .tone(IconButtonTone::Default)
-                            .on_press(move || {
-                                open.set(false);
-                                source.store().open_settings_at(SettingsTab::Agents);
-                            })
-                            .into_element(),
+                            view()
+                                .flex_none()
+                                .tooltip(
+                                    tooltip()
+                                        .placement(Placement::Top)
+                                        .offset(Points(6.0))
+                                        .child(tooltip_bubble(refresh_label)),
+                                )
+                                .child(
+                                    IconButton::new(
+                                        "session-config-refresh-models",
+                                        refresh_label,
+                                        spinning_refresh_icon(move || loading.get(), 15.0),
+                                    )
+                                    .size(ControlSize::Md)
+                                    .tone(IconButtonTone::Default)
+                                    .disabled(move || loading.get())
+                                    .on_press(move || {
+                                        source
+                                            .store()
+                                            .refresh_agent_models(provider.get_untracked())
+                                    })
+                                    .into_element(),
+                                ),
                         )
-                    })
+                        .child({
+                            let manage_label =
+                                move || tr("Manage agents…", "管理智能体…").to_owned();
+                            view()
+                                .flex_none()
+                                .tooltip(
+                                    tooltip()
+                                        .placement(Placement::Top)
+                                        .offset(Points(6.0))
+                                        .child(tooltip_bubble(manage_label)),
+                                )
+                                .child(
+                                    IconButton::new(
+                                        "session-config-manage-agents",
+                                        manage_label,
+                                        control_icon(MANAGE_AGENTS_ICON, 15.0),
+                                    )
+                                    .size(ControlSize::Md)
+                                    .tone(IconButtonTone::Default)
+                                    .on_press(move || {
+                                        open.set(false);
+                                        source.store().open_settings_at(SettingsTab::Agents);
+                                    })
+                                    .into_element(),
+                                )
+                        })
                 })
-        }))
+            },
+        ))
 }
 
 fn agent_rail<S: AgentModelSource>(
@@ -680,6 +686,7 @@ fn agent_rail<S: AgentModelSource>(
         )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn model_pane<S: AgentModelSource>(
     source: S,
     kind: ProviderKind,
@@ -731,7 +738,9 @@ fn model_pane<S: AgentModelSource>(
                         .text_color(move || theme().foreground),
                 )
                 .child(when(
-                    move || show_use_default && !active.get() && filter.with(|q| agent_matches(kind, q)),
+                    move || {
+                        show_use_default && !active.get() && filter.with(|q| agent_matches(kind, q))
+                    },
                     move || {
                         Button::new(crate::i18n::use_default_model)
                             .test_id("session-config-use-default")
@@ -759,41 +768,28 @@ fn model_pane<S: AgentModelSource>(
                     view()
                         .w_full()
                         .pr(px(MODEL_SCROLLBAR_GUTTER))
-                        .child(when(
-                            move || has_default_model,
-                            {
-                                let default_model_id = default_model_id.clone();
-                                move || {
-                                    let id = default_model_id.clone().unwrap_or_default();
-                                    combined_default_model_option(
-                                        source,
-                                        kind,
-                                        open,
-                                        hovered_model,
-                                        id,
-                                    )
-                                }
-                            },
-                        ))
-                        .child(each(
-                            models,
-                            |model: &ModelInfo| model.key(),
-                            {
-                                let model_prefix = model_prefix.clone();
-                                let multiplier_prefix = multiplier_prefix.clone();
-                                move |model, _| {
-                                    combined_model_option(
-                                        source,
-                                        kind,
-                                        model,
-                                        open,
-                                        hovered_model,
-                                        model_prefix.clone(),
-                                        multiplier_prefix.clone(),
-                                    )
-                                }
-                            },
-                        ))
+                        .child(when(move || has_default_model, {
+                            let default_model_id = default_model_id.clone();
+                            move || {
+                                let id = default_model_id.clone().unwrap_or_default();
+                                combined_default_model_option(source, kind, open, hovered_model, id)
+                            }
+                        }))
+                        .child(each(models, |model: &ModelInfo| model.key(), {
+                            let model_prefix = model_prefix.clone();
+                            let multiplier_prefix = multiplier_prefix.clone();
+                            move |model, _| {
+                                combined_model_option(
+                                    source,
+                                    kind,
+                                    model,
+                                    open,
+                                    hovered_model,
+                                    model_prefix.clone(),
+                                    multiplier_prefix.clone(),
+                                )
+                            }
+                        }))
                         .child(when(
                             move || models.with(Vec::is_empty),
                             move || {
@@ -1051,6 +1047,7 @@ where
         }))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn combined_option_row<S, G>(
     source: S,
     kind: ProviderKind,
@@ -1085,17 +1082,10 @@ where
         badge_id,
         selected,
         Some(Box::new(move || {
-            model_effort_trailing(
-                source,
-                kind,
-                model,
-                &trailing_key,
-                hovered_model,
-                side,
-            )
+            model_effort_trailing(source, kind, model, &trailing_key, hovered_model, side)
         })),
     )
-    .on_press(move || on_press());
+    .on_press(on_press);
     let row_element = row.into_element();
     if !source.effort_available(kind, initial) {
         return row_element;
@@ -1265,9 +1255,15 @@ mod tests {
     fn effort_flyout_splits_at_the_model_row_midpoint() {
         for width in [292.0, 241.0] {
             let middle = px(width * 0.5);
-            assert_eq!(effort_flyout_side(middle - px(1.0), px(width)), Placement::Left);
+            assert_eq!(
+                effort_flyout_side(middle - px(1.0), px(width)),
+                Placement::Left
+            );
             assert_eq!(effort_flyout_side(middle, px(width)), Placement::Right);
-            assert_eq!(effort_flyout_side(middle + px(1.0), px(width)), Placement::Right);
+            assert_eq!(
+                effort_flyout_side(middle + px(1.0), px(width)),
+                Placement::Right
+            );
         }
     }
 }

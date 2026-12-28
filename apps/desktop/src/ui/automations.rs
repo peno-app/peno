@@ -17,12 +17,12 @@ use super::theme as ui_theme;
 use super::usage::panel;
 use crate::agent::events::{ModelInfo, PermissionMode};
 use crate::agent::provider::{self, ProviderKind};
-use crate::ui::pickers::{AgentModelSource, PickerFieldIds, PickerPresentation};
 use crate::i18n::tr;
 use crate::state::{
     Automation, AutomationId, AutomationInput, AutomationRun, AutomationRunStatus,
     AutomationRunTrigger, SchedulePreset, Store, classify_cron, local_timezone, next_occurrence_ms,
 };
+use crate::ui::pickers::{AgentModelSource, PickerFieldIds, PickerPresentation};
 
 const PLUS_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>"#;
 const SCHEDULE_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8a9 9 0 1 1 0 8M4 3v5h5m3-1v5l3 2"/></svg>"#;

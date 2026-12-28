@@ -39,9 +39,12 @@ impl AgentModelSource for SessionModelSource {
         if self.agent() == kind {
             self.session.models.with(|models| models.clone())
         } else {
-            self.store
-                .agent_models_signal()
-                .with(|catalogs| catalogs.get(&kind).map(|c| c.models.clone()).unwrap_or_default())
+            self.store.agent_models_signal().with(|catalogs| {
+                catalogs
+                    .get(&kind)
+                    .map(|c| c.models.clone())
+                    .unwrap_or_default()
+            })
         }
     }
 
@@ -97,22 +100,11 @@ impl AgentModelSource for SessionModelSource {
         model_effort_summary(self.store, self.session, kind, model)
     }
 
-    fn effort_selected(
-        self,
-        kind: ProviderKind,
-        model: &ModelInfo,
-        value: Option<&str>,
-    ) -> bool {
-        selected_effort_for_model(self.store, self.session, kind, model)
-            == value.map(str::to_owned)
+    fn effort_selected(self, kind: ProviderKind, model: &ModelInfo, value: Option<&str>) -> bool {
+        selected_effort_for_model(self.store, self.session, kind, model) == value.map(str::to_owned)
     }
 
-    fn choose_effort(
-        self,
-        kind: ProviderKind,
-        model: &ModelInfo,
-        value: Option<String>,
-    ) -> bool {
+    fn choose_effort(self, kind: ProviderKind, model: &ModelInfo, value: Option<String>) -> bool {
         if !activate_provider(self.store, self.session, kind) {
             return false;
         }
@@ -204,7 +196,6 @@ fn session_config_trigger(session: SessionModel, open: Signal<bool>) -> impl Int
     quiet_trigger!(trigger, move || open.get())
 }
 
-
 fn activate_provider(store: Store, session: SessionModel, kind: ProviderKind) -> bool {
     if session.meta.with_untracked(|meta| meta.provider == kind) {
         return true;
@@ -215,7 +206,6 @@ fn activate_provider(store: Store, session: SessionModel, kind: ProviderKind) ->
     store.set_session_provider(session.id, kind);
     session.meta.with_untracked(|meta| meta.provider == kind)
 }
-
 
 pub(super) fn permission_select(
     store: Store,
@@ -318,7 +308,6 @@ fn permission_option(session: SessionModel, mode: PermissionMode) -> AnyElement 
     .selected(move || session.meta.with(|meta| meta.permission_mode == mode))
     .into_element()
 }
-
 
 fn selected_effort_label(state: &EffortState) -> String {
     match &state.selected {
@@ -539,4 +528,3 @@ fn current_model_label(session: SessionModel) -> String {
         None => tr("Default", "默认").to_owned(),
     }
 }
-
