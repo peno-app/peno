@@ -32,24 +32,29 @@ open-source setup rules are in `docs/ios-release.md`.
 
 1. Confirm the release commit is on latest `main` and the working tree changes
    are intentional.
-2. Check the app metadata and public store assets:
+2. Export signing and upload credentials outside the checkout, then run the
+   read-only preflight script:
    ```sh
-   cd apps/mobile
-   nsh publish doctor ios
-   ../../scripts/verify-ios-release --help
+   export PENO_IOS_SIGN="Apple Distribution: <Account Name> (<TEAM_ID>)"
+   export PENO_IOS_PROFILE="$HOME/.my-signing/AppStore.mobileprovision"
+   export NSH_APP_STORE_ISSUER_ID=...
+   export NSH_APP_STORE_KEY_ID=...
+   export NSH_APP_STORE_PRIVATE_KEY="$HOME/.appstoreconnect/private_keys/AuthKey_<key-id>.p8"
+
+   scripts/check-ios-release
    ```
-3. Ensure signing material is available without exposing it:
+   It checks git main freshness/cleanliness, signing identity and profile,
+   `nsh publish doctor ios`, the next available ASC build number, `asc validate`,
+   and App Privacy publication. Use `--ipa <path>` to verify an existing IPA,
+   `--skip-asc` for local-only checks, `--allow-dirty` to allow local changes,
+   and `--no-fetch` to skip fetching `origin/main`. It never uploads or mutates
+   App Store Connect.
+3. If you need the individual checks manually:
    ```sh
    security unlock-keychain "$PENO_IOS_KEYCHAIN"   # if a dedicated keychain is used
    security find-identity -v -p codesigning | grep "Apple Distribution"
    security cms -D -i "$PENO_IOS_PROFILE" | plutil -p - | grep -E 'application-identifier|ExpirationDate'
-   ```
-4. Export upload credentials (from outside the repo). Never write values into
-   the shell transcript or a file in the checkout:
-   ```sh
-   export NSH_APP_STORE_ISSUER_ID=...
-   export NSH_APP_STORE_KEY_ID=...
-   export NSH_APP_STORE_PRIVATE_KEY="$HOME/.appstoreconnect/private_keys/AuthKey_<key-id>.p8"
+   cd apps/mobile && nsh publish doctor ios
    ```
 
 ## Build and verify

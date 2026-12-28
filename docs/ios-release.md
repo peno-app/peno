@@ -104,9 +104,44 @@ Increment `build` in `apps/mobile/nsh.json` (or pass `--build`) for every
 upload. App Store Connect rejects a build number that was already uploaded for
 the same version.
 
+## Release preflight
+
+Run the read-only preflight before building a release:
+
+```sh
+export PENO_IOS_SIGN="Apple Distribution: <Account Name> (<TEAM_ID>)"
+export PENO_IOS_PROFILE="$HOME/.my-signing/AppStore.mobileprovision"
+
+export NSH_APP_STORE_ISSUER_ID=<issuer-id>
+export NSH_APP_STORE_KEY_ID=<key-id>
+export NSH_APP_STORE_PRIVATE_KEY="$HOME/.appstoreconnect/private_keys/AuthKey_<key-id>.p8"
+
+scripts/check-ios-release
+```
+
+It checks:
+
+- current branch is `main`, contains the latest `origin/main`, and the working
+  tree is clean (fetch with `--no-fetch` to skip a network check, or allow local
+  changes with `--allow-dirty`)
+- `PENO_IOS_SIGN` is an Apple Distribution identity and `PENO_IOS_PROFILE` is an
+  unexpired App Store profile covering `app.peno.mobile` with
+  `get-task-allow = false`
+- `nsh publish doctor ios` passes
+- `nsh.json` `build` is at least the next available build number for the
+  version (`--build`/`--version` override the manifest)
+- `asc validate --app 6852986116` has no blocking issues
+- App Privacy is published
+
+Options: `--ipa <path>` also verifies a local IPA with
+`scripts/verify-ios-release`; `--skip-asc` runs local git/signing checks only;
+`--allow-non-main` allows a release branch; `--allow-dirty` permits local
+changes. The script only reads state; it never uploads, submits, or expires
+builds.
+
 ## Upload to TestFlight
 
-Before uploading, check the configuration:
+Before uploading, you can also check the configuration directly:
 
 ```sh
 cd apps/mobile
@@ -283,5 +318,6 @@ APNs is intentionally disabled in the current release:
 - `scripts/package-ios-release`: signed IPA packaging wrapper
 - `scripts/verify-ios-release`: local IPA verification
 - `scripts/publish-ios-testflight`: upload, processing wait, test notes, and optional Beta App Review submission
+- `scripts/check-ios-release`: read-only git, signing, build number, App Store validation, and App Privacy preflight
 - `.agents/skills/ios-testflight-release/SKILL.md`: agent workflow and pitfalls
 - [development.md](development.md): simulator and desktop development setup

@@ -1,0 +1,288 @@
+#!/usr/bin/env bash
+# Read-only preflight for an iOS TestFlight / App Store release.
+# Checks git state, signing identity/profile, App Store Connect configuration,
+# the next build number, App Store validation, and App Privacy publication.
+#
+# Usage: scripts/check-ios-release [options]
+set -euo pipefail
+
+fail() {
+    echo "error: $*" >&2
+    exit 1
+}
+
+usage() {
+    cat >&2 <<'EOF'
+usage: scripts/check-ios-release [options]
+
+Options:
+  --entry <dir>        App directory with nsh.json (default: apps/mobile)
+  --app-id <id>        App Store Connect app id (default: store.ios.appId)
+  --version <v>        Marketing version to check (default: nsh.json version)
+  --build <n>          Build number to check (default: nsh.json build)
+  --ipa <path>         Also verify this local IPA with verify-ios-release
+  --no-fetch           Do not fetch origin/main before checking git state
+  --allow-dirty        Allow a dirty working tree
+  --allow-non-main     Allow running from a branch other than main
+  --skip-asc           Skip nsh publish doctor / asc / App Privacy checks
+  -h, --help           Show this help
+EOF
+    exit 2
+}
+
+entry=
+app_id=
+version=
+build=
+ipa=
+no_fetch=0
+allow_dirty=0
+allow_non_main=0
+skip_asc=0
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --entry)
+            [[ $# -ge 2 ]] || usage
+            entry=$2
+            shift 2
+            ;;
+        --app-id)
+            [[ $# -ge 2 ]] || usage
+            app_id=$2
+            shift 2
+            ;;
+        --version)
+            [[ $# -ge 2 ]] || usage
+            version=$2
+            shift 2
+            ;;
+        --build)
+            [[ $# -ge 2 ]] || usage
+            build=$2
+            shift 2
+            ;;
+        --ipa)
+            [[ $# -ge 2 ]] || usage
+            ipa=$2
+            shift 2
+            ;;
+        --no-fetch)
+            no_fetch=1
+            shift
+            ;;
+        --allow-dirty)
+            allow_dirty=1
+            shift
+            ;;
+        --allow-non-main)
+            allow_non_main=1
+            shift
+            ;;
+        --skip-asc)
+            skip_asc=1
+            shift
+            ;;
+        -h|--help)
+            usage
+            ;;
+        -*)
+            fail "unknown option: $1"
+            ;;
+        *)
+            fail "unexpected argument: $1"
+            ;;
+    esac
+done
+
+[[ "$(uname -s)" == "Darwin" ]] || fail "iOS release preflight runs on macOS only"
+for tool in python3 nsh security codesign; do
+    command -v "$tool" >/dev/null 2>&1 || fail "required command not found: $tool"
+done
+
+root=$(unset CDPATH; cd -- "$(dirname -- "$0")/.." && pwd)
+if [[ -z "$entry" ]]; then
+    entry="$root/apps/mobile"
+fi
+entry=$(unset CDPATH; cd -- "$entry" && pwd)
+manifest="$entry/nsh.json"
+[[ -f "$manifest" ]] || fail "nsh.json not found: $manifest"
+
+read -r manifest_id manifest_version manifest_build manifest_app_id <<<"$(python3 - "$manifest" <<'PY'
+import json
+import sys
+data = json.load(open(sys.argv[1]))
+store_ios = (data.get("store") or {}).get("ios") or {}
+print(
+    data["id"],
+    data["version"],
+    data["build"],
+    store_ios.get("appId", "-"),
+)
+PY
+)" || fail "cannot read $manifest"
+app_id=${app_id:-$manifest_app_id}
+version=${version:-$manifest_version}
+build=${build:-$manifest_build}
+[[ "$app_id" != "-" && -n "$app_id" ]] || fail "set --app-id or store.ios.appId in nsh.json"
+[[ "$build" =~ ^[0-9]+$ ]] || fail "build must be a non-negative integer (got: $build)"
+
+echo "== Git state"
+if git -C "$root" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    branch=$(git -C "$root" rev-parse --abbrev-ref HEAD)
+    if [[ "$branch" != "main" && "$allow_non_main" -eq 0 ]]; then
+        fail "current branch is '$branch'; release from main or pass --allow-non-main"
+    fi
+    if [[ "$allow_dirty" -eq 0 && -n "$(git -C "$root" status --porcelain)" ]]; then
+        fail "working tree is dirty; commit or stash changes, or pass --allow-dirty"
+    fi
+    if [[ "$no_fetch" -eq 0 ]]; then
+        git -C "$root" fetch --quiet origin main \
+            || fail "cannot fetch origin/main (use --no-fetch for an offline check)"
+    fi
+    if git -C "$root" rev-parse --verify -q origin/main >/dev/null; then
+        if ! git -C "$root" merge-base --is-ancestor origin/main HEAD; then
+            fail "HEAD does not contain the latest origin/main"
+        fi
+        if [[ "$(git -C "$root" rev-parse HEAD)" != "$(git -C "$root" rev-parse origin/main)" ]]; then
+            echo "note: HEAD is ahead of origin/main (remember to push before releasing)"
+        fi
+        echo "ok    branch: $branch"
+    else
+        echo "note: origin/main is not available locally; skipping main freshness check"
+    fi
+else
+    echo "note: not a git checkout; skipping git checks"
+fi
+
+echo "== Signing"
+sign=${PENO_IOS_SIGN:-}
+profile=${PENO_IOS_PROFILE:-}
+[[ -n "$sign" ]] || fail "set PENO_IOS_SIGN to an Apple Distribution identity"
+[[ "$sign" == Apple\ Distribution:* ]] || fail "PENO_IOS_SIGN must be an Apple Distribution identity (got: $sign)"
+[[ -n "$profile" ]] || fail "set PENO_IOS_PROFILE to an App Store .mobileprovision file"
+[[ -f "$profile" ]] || fail "provisioning profile not found: $profile"
+identities=$(security find-identity -v -p codesigning 2>/dev/null) \
+    || fail "cannot list code-signing identities"
+grep -Fq "\"$sign\"" <<<"$identities" || fail "signing identity not found: $sign"
+
+python3 - "$profile" "$manifest_id" "$sign" <<'PY' || fail "provisioning profile check failed"
+import fnmatch
+import plistlib
+import subprocess
+import sys
+from datetime import datetime, timezone
+
+profile_path, bundle_id, identity = sys.argv[1:]
+decoded = subprocess.run(
+    ["security", "cms", "-D", "-i", profile_path],
+    check=True,
+    capture_output=True,
+).stdout
+profile = plistlib.loads(decoded)
+ent = profile.get("Entitlements") or {}
+app_id = ent.get("application-identifier", "")
+assert app_id, "provisioning profile has no application-identifier"
+team, _, pattern = app_id.partition(".")
+assert pattern and fnmatch.fnmatchcase(bundle_id, pattern), (
+    f"profile {app_id!r} does not cover bundle id {bundle_id!r}"
+)
+assert not profile.get("get-task-allow", False), (
+    "profile is a development profile; use an App Store distribution profile"
+)
+expiration = profile.get("ExpirationDate")
+assert isinstance(expiration, datetime), "profile has no ExpirationDate"
+if expiration.tzinfo is None:
+    expiration = expiration.replace(tzinfo=timezone.utc)
+assert expiration > datetime.now(timezone.utc), f"profile expired at {expiration.isoformat()}"
+if team not in identity:
+    print(f"warning: signing identity does not mention profile team {team}", file=sys.stderr)
+print(f"ok    profile: {profile.get('Name', '?')} (expires {expiration.date().isoformat()})")
+PY
+
+if [[ -n "$ipa" ]]; then
+    [[ -f "$ipa" ]] || fail "IPA not found: $ipa"
+    "$root/scripts/verify-ios-release" "$ipa" \
+        --version "$version" --build "$build" --app-id "$manifest_id" --entry "$entry"
+fi
+
+if [[ "$skip_asc" -eq 0 ]]; then
+    for tool in asc; do
+        command -v "$tool" >/dev/null 2>&1 || fail "required command not found: $tool"
+    done
+
+    echo "== App Store Connect configuration"
+    doctor_out=$(mktemp "${TMPDIR:-/tmp}/peno-doctor.XXXXXX")
+    trap 'rm -f "$doctor_out"' EXIT
+    if ! (cd "$entry" && nsh publish doctor ios) >"$doctor_out" 2>&1; then
+        cat "$doctor_out" >&2
+        fail "nsh publish doctor ios failed"
+    fi
+    cat "$doctor_out"
+    echo "ok    nsh publish doctor ios"
+
+    echo "== Build number"
+    next_json=$(asc builds next-build-number --app "$app_id" \
+        --version "$version" --platform IOS --output json 2>/dev/null) \
+        || fail "cannot read the next build number from App Store Connect"
+    next_build=$(python3 -c '
+import json, sys
+raw = sys.stdin.read()
+start = raw.find("{")
+if start < 0:
+    raise SystemExit("no JSON from asc builds next-build-number")
+print(json.loads(raw[start:]).get("nextBuildNumber") or 1)
+' <<<"$next_json") || fail "cannot parse next build number"
+    if (( build < next_build )); then
+        fail "build $build is stale for version $version; next available build number is $next_build. Bump nsh.json build or pass --build $next_build"
+    fi
+    echo "ok    $version build $build (next available: $next_build)"
+
+    echo "== App Store validation"
+    validate_out=$(mktemp "${TMPDIR:-/tmp}/peno-validate.XXXXXX")
+    validate_err=$(mktemp "${TMPDIR:-/tmp}/peno-validate-err.XXXXXX")
+    trap 'rm -f "$doctor_out" "$validate_out" "$validate_err"' EXIT
+    if asc validate --app "$app_id" --output json >"$validate_out" 2>"$validate_err"; then
+        validate_status=0
+    else
+        validate_status=$?
+    fi
+    python3 - "$validate_out" "$validate_status" <<'PY' || { cat "$validate_err" >&2; fail "App Store validation has blocking issues"; }
+import json
+import sys
+from pathlib import Path
+
+raw = Path(sys.argv[1]).read_text()
+start = raw.find("{")
+if start < 0:
+    print("asc validate produced no JSON result", file=sys.stderr)
+    raise SystemExit(1)
+data = json.loads(raw[start:])
+summary = data.get("summary") or {}
+print("      summary:", json.dumps(summary, sort_keys=True))
+if int(summary.get("blocking", summary.get("errors", 0))) > 0 or int(sys.argv[2]) != 0:
+    for step in (data.get("remediation") or {}).get("steps", []):
+        if step.get("blocking"):
+            print(f"      - {step.get('message')}", file=sys.stderr)
+    raise SystemExit(1)
+PY
+    echo "ok    App Store validation"
+
+    echo "== App Privacy"
+    privacy_json=$(asc web privacy pull --app "$app_id" --output json 2>/dev/null) \
+        || fail "cannot read App Privacy state with asc"
+    published=$(python3 -c '
+import json, sys
+raw = sys.stdin.read()
+start = raw.find("{")
+if start < 0:
+    raise SystemExit("no JSON from asc web privacy pull")
+state = (json.loads(raw[start:]).get("publishState") or {})
+print("true" if state.get("published") is True else "false")
+' <<<"$privacy_json") || fail "cannot parse App Privacy state"
+    [[ "$published" == "true" ]] \
+        || fail "App Privacy is not published; run asc web privacy apply/publish (see docs/ios-release.md)"
+    echo "ok    App Privacy published"
+fi
+
+echo "iOS release preflight passed."
