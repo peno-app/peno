@@ -1271,3 +1271,24 @@ async fn engine_flushes_pending_state_when_handle_drops() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn engine_change_feed_wakes_remote_subscribers_after_mutations() {
+    let dir = temp_dir("change-feed");
+    let log = dir.join("fake.log");
+    let _env = configure_fakes(&dir, &log).await;
+    let engine = EngineHandle::spawn(dir.clone()).unwrap();
+    let mut changes = engine.subscribe_changes();
+    engine
+        .call("set_sidebar_width".into(), json!({ "width": 333.0 }))
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_millis(500), changes.changed())
+        .await
+        .expect("mutation should notify remote views")
+        .unwrap();
+    let revision = *changes.borrow_and_update();
+    assert!(revision >= 1);
+    drop(engine);
+    let _ = std::fs::remove_dir_all(&dir);
+}

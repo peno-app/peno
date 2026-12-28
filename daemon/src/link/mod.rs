@@ -1551,8 +1551,12 @@ async fn link_task(
         let mut last_phone_id = 0u64;
         let mut last_view = Some(subscription.view);
         let mut last_usage: Option<View> = None;
-        let mut ticker = tokio::time::interval(Duration::from_millis(160));
-        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut changes = engine.subscribe_changes();
+        let mut pending_push = false;
+        let mut push_ticker = tokio::time::interval(Duration::from_millis(160));
+        push_ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut usage_ticker = tokio::time::interval(Duration::from_secs(5));
+        usage_ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let end = loop {
             tokio::select! {
                 biased;
@@ -1646,7 +1650,13 @@ async fn link_task(
                         }
                     }
                 },
-                _ = ticker.tick() => {
+                changed = changes.changed() => {
+                    if changed.is_err() { return; }
+                    // Coalesce bursts into at most one push per 160ms frame.
+                    pending_push = true;
+                },
+                _ = push_ticker.tick(), if pending_push => {
+                    pending_push = false;
                     let view = engine.mobile_snapshot(link_id).await.ok().flatten();
                     if let Some(view) = view
                         && last_view.as_ref() != Some(&view)
@@ -1657,6 +1667,17 @@ async fn link_task(
                         }
                         last_view = Some(update.view);
                     }
+                    if let Ok(usage) = engine.mobile_usage_view().await
+                        && last_usage.as_ref() != Some(&usage)
+                    {
+                        let update = Update { reply: 0, view: usage };
+                        if let Err(err) = send_update(&mut link, &update).await {
+                            break LinkEnd::Failed(err);
+                        }
+                        last_usage = Some(update.view);
+                    }
+                },
+                _ = usage_ticker.tick() => {
                     if let Ok(usage) = engine.mobile_usage_view().await
                         && last_usage.as_ref() != Some(&usage)
                     {

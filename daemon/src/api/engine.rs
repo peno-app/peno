@@ -74,6 +74,7 @@ struct BlockingDone {
 pub struct EngineHandle {
     tx: mpsc::UnboundedSender<EngineCommand>,
     snapshots: watch::Receiver<Option<Arc<StateSnapshot>>>,
+    changes: watch::Receiver<u64>,
 }
 
 impl EngineHandle {
@@ -81,6 +82,7 @@ impl EngineHandle {
         let (tx, mut rx) = mpsc::unbounded_channel();
         let (blocking_tx, mut blocking_rx) = mpsc::unbounded_channel::<BlockingDone>();
         let (snap_tx, snap_rx) = watch::channel(None);
+        let (change_tx, change_rx) = watch::channel(0_u64);
         std::thread::Builder::new()
             .name("peno-engine".to_owned())
             .spawn(move || {
@@ -106,6 +108,8 @@ impl EngineHandle {
                     let initial = Arc::new(store.snapshot());
                     let _ = snap_tx.send(Some(initial));
                     crate::compat::take_dirty();
+                    let mut last_dirty_generation = crate::compat::dirty_generation();
+                    let mut dirty_revision = 0_u64;
                     let mut mobile: HashMap<u64, SharedWorkspace> = HashMap::new();
                     let mut ticker = tokio::time::interval(Duration::from_millis(16));
                     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -143,6 +147,12 @@ impl EngineHandle {
                             _ = catalog_tick.tick() => store.revalidate_agent_catalogs(),
                             _ = ticker.tick() => {
                                 store.flush_pending_save_if_due();
+                                let generation = crate::compat::dirty_generation();
+                                if generation != last_dirty_generation {
+                                    last_dirty_generation = generation;
+                                    dirty_revision = dirty_revision.wrapping_add(1);
+                                    let _ = change_tx.send(dirty_revision);
+                                }
                                 publish_dirty_if_subscribed(&store, &snap_tx);
                             }
                         }
@@ -154,11 +164,18 @@ impl EngineHandle {
         Ok(Self {
             tx,
             snapshots: snap_rx,
+            changes: change_rx,
         })
     }
 
     pub fn subscribe(&self) -> watch::Receiver<Option<Arc<StateSnapshot>>> {
         self.snapshots.clone()
+    }
+
+    /// Wake-up signal for remote views: bumps once per engine tick that
+    /// observed a state mutation, never while the daemon is idle.
+    pub fn subscribe_changes(&self) -> watch::Receiver<u64> {
+        self.changes.clone()
     }
 
     pub(crate) async fn closed(&self) {

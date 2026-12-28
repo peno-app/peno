@@ -30,6 +30,7 @@ struct CellArena {
 thread_local! {
     static CELLS: RefCell<CellArena> = RefCell::new(CellArena::default());
     static DIRTY: Cell<bool> = const { Cell::new(false) };
+    static DIRTY_GENERATION: Cell<u64> = const { Cell::new(0) };
     static DATA_DIR: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
 }
 
@@ -43,10 +44,17 @@ pub fn data_dir() -> Option<PathBuf> {
 
 pub fn mark_dirty() {
     DIRTY.with(|dirty| dirty.set(true));
+    DIRTY_GENERATION.with(|generation| generation.set(generation.get().wrapping_add(1)));
 }
 
 pub fn take_dirty() -> bool {
     DIRTY.with(|dirty| dirty.replace(false))
+}
+
+/// Monotonic count of state mutations, used to wake remote push tasks without
+/// polling the engine when nothing changed.
+pub fn dirty_generation() -> u64 {
+    DIRTY_GENERATION.with(|generation| generation.get())
 }
 
 pub fn mark_dirty_now() {
