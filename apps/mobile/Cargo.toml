@@ -30,5 +30,5 @@ objc2-ui-kit = { version = "0.3.2", default-features = false, features = ["std",
 
 [dev-dependencies]
 qrcode = "0.15"
-nsh-engine = { version = "0.11", default-features = false }
+nsh-engine = { version = "0.11", default-features = false, features = ["updater"] }
 nsh-testing = { version = "0.11", default-features = false }
