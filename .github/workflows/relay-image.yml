@@ -23,6 +23,8 @@ concurrency:
   group: relay-image-${{ github.event_name == 'workflow_dispatch' && format('dispatch-{0}', inputs.version) || github.ref }}
   cancel-in-progress: false
 
+permissions: {}
+
 env:
   REGISTRY: ghcr.io
   PLATFORMS: linux/amd64,linux/arm64
@@ -31,6 +33,8 @@ jobs:
   setup:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
     outputs:
       version: ${{ steps.values.outputs.version }}
       image: ${{ steps.values.outputs.image }}

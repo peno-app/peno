@@ -1,15 +1,16 @@
 ---
 name: peno-release
-description: 'Cut, recover and verify Peno releases for macOS arm64 and Android: trigger the Release workflow for a vX.Y.Z tag, handle cancelled macOS runner jobs, complete a draft release with local macOS artifacts, and verify published assets. Use when releasing, retagging, or checking a Peno release.'
+description: 'Cut, recover and verify Peno releases for macOS arm64, Windows x64 and Android: trigger the Release workflow for a vX.Y.Z tag, handle cancelled macOS runner jobs, complete a draft release with local macOS artifacts, and verify published assets. Use when releasing, retagging, or checking a Peno release.'
 ---
 
 # Peno release
 
-Peno publishes one GitHub Release per `vX.Y.Z` tag with macOS arm64 desktop assets, an Android APK, and the signed NSH update manifest. The `Release` workflow builds and publishes; the scripts cover verification and a macOS-only fallback when GitHub's macOS runners are unavailable.
+Peno publishes one GitHub Release per `vX.Y.Z` tag with macOS arm64 and Windows x64 desktop assets, an Android APK, and the signed NSH update manifest. The `Release` workflow builds and publishes; the scripts cover verification and a macOS-only fallback when GitHub's macOS runners are unavailable (the Windows job must still finish or its archive must already be uploaded).
 
 ## Platforms and artifacts
 
 - macOS arm64: `Peno-<version>-macos-aarch64.tar.gz` (updater archive), `Peno-<version>-macos-arm64.zip`
+- Windows x64: `Peno-<version>-windows-x86_64.zip` (updater archive with `Peno.exe` and `peno-daemon.exe`)
 - Android: `peno-mobile-<version>-android.apk`
 - Update feed: `latest.json`, `latest.json.sig`, `SHA256SUMS`
 
@@ -62,13 +63,15 @@ scripts/release-macos-local vX.Y.Z --upload-only
 gh workflow run release.yml --ref vX.Y.Z -f publish_only=true
 ```
 
-`publish_only=true` skips the macOS and Android jobs and runs only `prepare` and `publish` against the existing draft; it also recovers a cancelled or failed `publish` job without rebuilding.
+`publish_only=true` skips the macOS, Windows and Android jobs and runs only `prepare` and `publish` against the existing draft; it also recovers a cancelled or failed `publish` job without rebuilding.
 
 - Build or signing failure: fix the cause, commit, push, and run CI. Re-publishing the same version requires explicit confirmation: delete the old Release and tag (`gh release delete vX.Y.Z --yes --cleanup-tag`), then create and push the tag again. Never move a published tag as a routine retry.
 
 ## Local scripts
 
 - `scripts/package-macos-release <version> <build> <out>`: build the daemon, package macOS arm64, inject and re-sign the daemon, and create both archives. Shared by CI and the local fallback; needs no secrets.
+- `scripts/package-windows-release <version> <build> <out>`: build the Windows daemon, package Windows x64 with `nsh package --target windows`, inject `peno-daemon.exe`, and create the updater zip. Runs on the Windows CI job; needs no secrets.
+- `scripts/release-macos-local` and `dry_run=true`: the Release workflow accepts `gh workflow run release.yml --ref <branch> -f dry_run=true` to build macOS and Windows assets as workflow artifacts without opening or publishing a release.
 - `scripts/publish-release <tag> --key <file>`: sign `latest.json`, write `SHA256SUMS`, publish the draft Release, and verify it. Shared by the CI `publish` job and the local fallback.
 - `scripts/release-macos-local <tag> --key <file>`: complete a draft Release by building macOS artifacts locally, then reusing `scripts/publish-release` with the draft Android APK. Add `--upload-only` (instead of `--key`) to upload the macOS assets without publishing.
-- `scripts/verify-release <tag>`: read-only verification of published macOS and Android assets.
+- `scripts/verify-release <tag>`: read-only verification of published macOS, Windows and Android assets.

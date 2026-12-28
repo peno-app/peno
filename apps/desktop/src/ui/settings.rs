@@ -16,8 +16,8 @@ use nsh_core::prelude::*;
 
 use super::controls::{
     Button, ButtonTone, ControlSize, FIELD_HEIGHT, FIELD_RADIUS, IconButton, IconButtonTone,
-    OptionRow, SHIELD_ICON, SelectSize, SelectTriggerTone, app_select, control_icon,
-    feedback_ms, provider_icon_view, select_trigger, spinning_refresh_icon, switch_control,
+    OptionRow, SHIELD_ICON, SelectSize, SelectTriggerTone, app_select, control_icon, feedback_ms,
+    provider_icon_view, select_trigger, spinning_refresh_icon, switch_control,
 };
 use super::labels::{effort_label, permission_mode_description, permission_mode_label};
 use super::theme as palette;

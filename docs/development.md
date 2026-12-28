@@ -87,12 +87,21 @@ scripts/release-macos-local v1.2.3 --upload-only
 gh workflow run release.yml --ref v1.2.3 -f publish_only=true
 ```
 
-`publish_only=true` skips the macOS and Android jobs and only publishes the existing draft; it also
-recovers a failed or cancelled `publish` job without rebuilding.
+`publish_only=true` skips the macOS, Windows and Android jobs and only publishes the existing
+draft; it also recovers a failed or cancelled `publish` job without rebuilding.
 
-Both local scripts are project tooling; `scripts/package-macos-release` is the shared macOS
-packaging step and `scripts/publish-release` is the shared manifest-signing and publishing step,
-used by both CI and the local fallback. Never print or commit secret values.
+To test the desktop packaging on a branch without creating or publishing a release, run the
+Release workflow with `dry_run=true`; it builds the macOS and Windows assets and uploads them as
+workflow artifacts:
+
+```sh
+gh workflow run release.yml --ref <branch> -f dry_run=true
+```
+
+The project scripts are shared tooling; `scripts/package-macos-release` is the shared macOS
+packaging step, `scripts/package-windows-release` the Windows x64 packaging step (Windows runner
+only), and `scripts/publish-release` is the shared manifest-signing and publishing step, used by
+both CI and the local fallback. Never print or commit secret values.
 
 For iOS TestFlight and App Store releases, signing setup, screenshots, and App Store Connect
 metadata, see [ios-release.md](ios-release.md).

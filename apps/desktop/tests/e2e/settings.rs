@@ -1130,7 +1130,8 @@ fn default_thinking_and_permission_for_new_sessions_persist() {
         app.press("id:default-permission-select").unwrap();
         app.wait_for("id:default-permission-option-full-access")
             .unwrap();
-        app.press("id:default-permission-option-full-access").unwrap();
+        app.press("id:default-permission-option-full-access")
+            .unwrap();
         app.wait_for("Full access").unwrap();
         app.press("id:settings-close").unwrap();
         app.wait_for_gone("id:settings-nav-agents", std::time::Duration::from_secs(2))
@@ -1156,9 +1157,9 @@ fn default_thinking_and_permission_for_new_sessions_persist() {
         "default thinking should reach launch args: {logged}"
     );
     assert!(
-        logged.lines().any(|line| line.contains(
-            "\"--permission-mode\", \"bypassPermissions\""
-        )),
+        logged
+            .lines()
+            .any(|line| line.contains("\"--permission-mode\", \"bypassPermissions\"")),
         "default permission should reach launch args: {logged}"
     );
 

@@ -1070,11 +1070,12 @@ See the [integration tests](../tests/README.md) for local verification and the
   `nsh package` bakes them into `Contents/Resources/nsh/assets/nsh-updater.json` together with the
   version and build number.
 - The `Release` workflow (`.github/workflows/release.yml`) builds the ad-hoc signed macOS app on a
-  `vX.Y.Z` tag, uploads `Peno-<version>-macos-aarch64.tar.gz` and `Peno-<version>-macos-arm64.zip`
-  to a draft Release alongside the release-keystore-signed Android APK, then runs
-  `scripts/publish-release` to sign `latest.json` with `NSH_UPDATE_KEY` (`latest.json.sig`), write
-  `SHA256SUMS`, publish the Release and verify the assets. The pinned Android signer fingerprint
-  lives in `scripts/apk-release-cert.sha256`.
+  `vX.Y.Z` tag alongside the Windows x64 archive, uploads `Peno-<version>-macos-aarch64.tar.gz`,
+  `Peno-<version>-macos-arm64.zip` and `Peno-<version>-windows-x86_64.zip` to a draft Release
+  together with the release-keystore-signed Android APK, then runs `scripts/publish-release` to
+  sign `latest.json` with `NSH_UPDATE_KEY` (`latest.json.sig`), write `SHA256SUMS`, publish the
+  Release and verify the assets. The pinned Android signer fingerprint lives in
+  `scripts/apk-release-cert.sha256`.
 - `apps/desktop/src/update.rs` discovers the packaged config, checks the latest GitHub Release
   manifest, verifies its Ed25519 signature against the public key and compares versions. Packaged
   builds check quietly on launch and on demand from Settings → About. Installing
@@ -1083,7 +1084,7 @@ See the [integration tests](../tests/README.md) for local verification and the
 - Dev builds and tests have no packaged updater config, so the Updates card reports that checks are
   available only in packaged builds. Updates are refused while sessions are running, and the app
   must live in a writable directory.
-- Self-updates currently target macOS arm64 only; the Android APK is distributed from the same
+- Self-updates target macOS arm64 and Windows x64; the Android APK is distributed from the same
   Release without in-app updates.
 
 ## NSH usage boundaries

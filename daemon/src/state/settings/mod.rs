@@ -26,9 +26,7 @@ impl Store {
         self.inner.with(|i| i.default_models)
     }
 
-    pub fn default_permission_modes_signal(
-        &self,
-    ) -> Signal<HashMap<ProviderKind, PermissionMode>> {
+    pub fn default_permission_modes_signal(&self) -> Signal<HashMap<ProviderKind, PermissionMode>> {
         self.inner.with(|i| i.default_permission_modes)
     }
 

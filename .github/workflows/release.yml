@@ -1,8 +1,9 @@
-# Builds the macOS desktop app and the Android APK for a `vX.Y.Z` tag, then
-# publishes the release with the signed NSH update manifest (`latest.json`).
+# Builds the macOS and Windows desktop apps and the Android APK for a `vX.Y.Z`
+# tag, then publishes the release with the signed NSH update manifest (`latest.json`).
 # Run `workflow_dispatch` on a tag ref (`gh workflow run release.yml --ref v1.2.3`).
 # With `publish_only=true`, skip the builds and only publish assets already
-# uploaded to the draft release.
+# uploaded to the draft release. With `dry_run=true`, build the desktop assets
+# and upload them as workflow artifacts without touching any release.
 
 name: Release
 
@@ -13,6 +14,10 @@ on:
     inputs:
       publish_only:
         description: "Publish assets already uploaded to the draft release (skip macOS and Android builds)"
+        type: boolean
+        default: false
+      dry_run:
+        description: "Build macOS and Windows assets as workflow artifacts without creating or publishing a release"
         type: boolean
         default: false
 
@@ -49,8 +54,17 @@ jobs:
           TAG: ${{ github.ref_name }}
           REF_TYPE: ${{ github.ref_type }}
           PUBLISH_ONLY: ${{ inputs.publish_only }}
+          DRY_RUN: ${{ inputs.dry_run }}
         run: |
           set -euo pipefail
+          if [[ "$DRY_RUN" == "true" ]]; then
+            version=$(python3 -c 'import json; print(json.load(open("apps/desktop/nsh.json"))["version"])')
+            build=$(python3 -c 'import json; print(json.load(open("apps/desktop/nsh.json"))["build"])')
+            echo "version=$version" >> "$GITHUB_OUTPUT"
+            echo "build=$build" >> "$GITHUB_OUTPUT"
+            echo "Dry run: packaging version $version ($build) without opening a release"
+            exit 0
+          fi
           if [[ "$REF_TYPE" != "tag" || ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             echo "::error::Release runs on a non-prerelease tag like v1.2.3. For workflow_dispatch, run it on a tag ref (gh workflow run release.yml --ref v1.2.3)."
             exit 1
@@ -101,7 +115,16 @@ jobs:
           version: ${{ steps.nsh-version.outputs.version }}
       - name: Package macOS app
         run: scripts/package-macos-release "$VERSION" "$BUILD" "$RUNNER_TEMP/out"
+      - name: Upload macOS artifacts
+        if: ${{ inputs.dry_run }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: Peno-${{ needs.prepare.outputs.version }}-macos
+          path: |
+            ${{ runner.temp }}/out/Peno-${{ needs.prepare.outputs.version }}-macos-aarch64.tar.gz
+            ${{ runner.temp }}/out/Peno-${{ needs.prepare.outputs.version }}-macos-arm64.zip
       - name: Upload macOS assets to draft
+        if: ${{ !inputs.dry_run }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -112,9 +135,57 @@ jobs:
             "$out/Peno-${VERSION}-macos-arm64.zip" \
             --clobber
 
-  android:
+  windows:
     needs: prepare
     if: ${{ !inputs.publish_only }}
+    runs-on: windows-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ github.ref_name }}
+      VERSION: ${{ needs.prepare.outputs.version }}
+      BUILD: ${{ needs.prepare.outputs.build }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            daemon -> target
+            apps/desktop -> target
+          shared-key: windows-release
+          save-if: false
+      - name: Read NSH version
+        run: echo "version=$(tr -d '[:space:]' < .nsh_version)" >> "$GITHUB_OUTPUT"
+        id: nsh-version
+      - name: Set up NSH
+        uses: native-shell/setup-nsh@1c198b17b9d7af36855917cf8c1934652c70e54c # v1.0.0
+        with:
+          version: ${{ steps.nsh-version.outputs.version }}
+      - name: Package Windows app
+        run: scripts/package-windows-release "$VERSION" "$BUILD" "$RUNNER_TEMP/out"
+      - name: Upload Windows artifact
+        if: ${{ inputs.dry_run }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: Peno-${{ needs.prepare.outputs.version }}-windows
+          path: ${{ runner.temp }}/out/Peno-${{ needs.prepare.outputs.version }}-windows-x86_64.zip
+      - name: Upload Windows asset to draft
+        if: ${{ !inputs.dry_run }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release upload "$TAG" "$RUNNER_TEMP/out/Peno-${VERSION}-windows-x86_64.zip" --clobber
+
+  android:
+    needs: prepare
+    if: ${{ !inputs.publish_only && !inputs.dry_run }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     permissions:
@@ -229,8 +300,8 @@ jobs:
           gh release upload "$TAG" "$RUNNER_TEMP/out/peno-mobile-${VERSION}-android.apk" --clobber
 
   publish:
-    needs: [prepare, macos, android]
-    if: ${{ !cancelled() && needs.prepare.result == 'success' && (inputs.publish_only || (needs.macos.result == 'success' && needs.android.result == 'success')) }}
+    needs: [prepare, macos, windows, android]
+    if: ${{ !cancelled() && !inputs.dry_run && needs.prepare.result == 'success' && (inputs.publish_only || (needs.macos.result == 'success' && needs.windows.result == 'success' && needs.android.result == 'success')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

@@ -7,11 +7,9 @@ use crate::agent::provider::{self, LaunchConfig};
 use crate::state::{InstallError, InstallPhase, can_install};
 
 mod install;
+use crate::ui::pickers::{AgentModelSource, EffortMenuState, PickerFieldIds, PickerPresentation};
 use install::{guide_button, install_action, install_feedback, install_spinner};
 use nsh_base::collapsible;
-use crate::ui::pickers::{
-    AgentModelSource, EffortMenuState, PickerFieldIds, PickerPresentation,
-};
 
 const CHEVRON_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>"#;
 const REFRESH_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10a9 9 0 0 0-15-5L3 8m0-5v5h5m-5 6a9 9 0 0 0 15 5l3-3m0 5v-5h-5"/></svg>"#;
@@ -195,16 +193,12 @@ impl AgentModelSource for DefaultsSource {
         }
     }
 
-    fn effort_selected(
-        self,
-        kind: ProviderKind,
-        model: &ModelInfo,
-        value: Option<&str>,
-    ) -> bool {
+    fn effort_selected(self, kind: ProviderKind, model: &ModelInfo, value: Option<&str>) -> bool {
         let stored = self.store.agent_default_effort(kind);
         let effective = match self.effort_menu_state(kind, model) {
-            EffortMenuState::Ready { options, .. } => stored
-                .filter(|id| options.iter().any(|option| option.id == *id)),
+            EffortMenuState::Ready { options, .. } => {
+                stored.filter(|id| options.iter().any(|option| option.id == *id))
+            }
             _ => stored,
         };
         effective.as_deref() == value
@@ -216,17 +210,11 @@ impl AgentModelSource for DefaultsSource {
             EffortMenuState::Loading
         ) && let Some(target) = defaults_effort_model(self.store, kind, model)
         {
-            self.store
-                .ensure_agent_model_efforts_loaded(kind, &target);
+            self.store.ensure_agent_model_efforts_loaded(kind, &target);
         }
     }
 
-    fn choose_effort(
-        self,
-        kind: ProviderKind,
-        model: &ModelInfo,
-        value: Option<String>,
-    ) -> bool {
+    fn choose_effort(self, kind: ProviderKind, model: &ModelInfo, value: Option<String>) -> bool {
         let store = self.store;
         if self.agent() != kind {
             store.set_default_agent(kind);
@@ -242,11 +230,7 @@ impl AgentModelSource for DefaultsSource {
     }
 }
 
-fn defaults_effort_model(
-    store: Store,
-    kind: ProviderKind,
-    model: &ModelInfo,
-) -> Option<ModelInfo> {
+fn defaults_effort_model(store: Store, kind: ProviderKind, model: &ModelInfo) -> Option<ModelInfo> {
     if !model.id.is_empty() {
         return Some(model.clone());
     }
@@ -380,8 +364,7 @@ fn default_config_select(
                     view()
                         .text_color(move || theme().muted_foreground)
                         .child(dynamic(move || {
-                            provider_icon_view(store.effective_default_agent(), 17.0)
-                                .into_element()
+                            provider_icon_view(store.effective_default_agent(), 17.0).into_element()
                         }))
                 },
             )
