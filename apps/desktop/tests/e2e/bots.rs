@@ -154,7 +154,10 @@ fn bot_tab_keeps_search_and_chat_separate_from_project_sessions() -> Result<(), 
     app.type_text("id:bot-name", "Scout")?;
     app.type_text("id:bot-summary", "Watch CI")?;
     app.press("id:bot-save")?;
+    // Saving publishes the directory row before the separate open_bot RPC finishes.
+    app.wait_for_gone("id:bot-settings", Duration::from_secs(5))?;
     app.wait_for("id:bot-row-1")?;
+    app.wait_for(input_selector())?;
     app.type_text(input_selector(), "Bot draft")?;
     app.type_text("id:sidebar-search", "Project")?;
     app.wait_for("No matches")?;
@@ -165,7 +168,8 @@ fn bot_tab_keeps_search_and_chat_separate_from_project_sessions() -> Result<(), 
 
     app.press("id:sessions-open")?;
     app.wait_for("id:workspaces-section")?;
-    assert!(!app.shows("id:bot-row-1"));
+    app.wait_for(input_selector())?;
+    assert!(!app.screen().matches("id:bot-row-1")?);
     assert_eq!(
         app.screen().input_field_text("id:sidebar-search")?,
         Some("Project")
@@ -177,6 +181,7 @@ fn bot_tab_keeps_search_and_chat_separate_from_project_sessions() -> Result<(), 
     app.press("id:usage-open")?;
     app.press("id:bots-open")?;
     app.wait_for("id:bot-row-1")?;
+    app.wait_for(input_selector())?;
     assert!(!app.shows("id:usage-window"));
     assert_eq!(
         app.screen().input_field_text("id:sidebar-search")?,
@@ -444,7 +449,10 @@ fn reopening_a_project_after_a_standalone_bot_selects_the_project() -> Result<()
     open_new_bot(&mut app);
     app.type_text("id:bot-name", "Solo")?;
     app.press("id:bot-save")?;
+    // Saving publishes the directory row before the separate open_bot RPC finishes.
+    app.wait_for_gone("id:bot-settings", Duration::from_secs(5))?;
     app.wait_for("id:bot-row-1")?;
+    app.wait_for(input_selector())?;
     app.press("id:sessions-open")?;
     app.wait_for("id:workspace-welcome")?;
     app.on_open_dialog(vec![project.clone()])?;
@@ -452,6 +460,7 @@ fn reopening_a_project_after_a_standalone_bot_selects_the_project() -> Result<()
     app.wait_for("id:main-pane >> text:project")?;
     app.press("id:bots-open")?;
     app.wait_for("id:bot-row-1")?;
+    app.wait_for(input_selector())?;
     app.on_open_dialog(vec![project])?;
     app.press_key("cmd+o")?;
     app.wait_for("id:sidebar >> text:Sessions")?;
