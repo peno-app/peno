@@ -6,6 +6,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use peno_protocol::app::View;
+use serde::Serialize;
+use serde_json::Value;
 use tokio::io::BufReader;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{broadcast, mpsc, watch};
@@ -15,9 +17,80 @@ use crate::link::direct::{DirectHub, configured_port, spawn_lan_manager};
 use crate::link::{Channels, Control};
 use crate::local::{
     BUILD_ID, DesktopMessage, DeviceInfo, DeviceState, Endpoint, MAX_IPC_LINE_BYTES, ServerMessage,
-    endpoint_path, random_token, read_bounded_line, send_line, write_endpoint,
+    endpoint_path, random_token, read_bounded_line, write_endpoint,
 };
 use crate::state;
+use crate::state::snapshot::StateSnapshot;
+
+/// Outbound local-client frame. Snapshots stay in `Arc` form until written so
+/// per-frame delivery never deep-clones the state tree; the borrowed wire
+/// wrappers below serialize exactly like `ServerMessage::State`/`CallResult`.
+enum ServerOut {
+    Wire(Box<ServerMessage>),
+    State(Arc<StateSnapshot>),
+    CallResult {
+        id: u64,
+        result: Result<Value, String>,
+        snapshot: Arc<StateSnapshot>,
+    },
+}
+
+impl From<ServerMessage> for ServerOut {
+    fn from(message: ServerMessage) -> Self {
+        Self::Wire(Box::new(message))
+    }
+}
+
+#[derive(Serialize)]
+struct StateFrameRef<'a> {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    snapshot: &'a StateSnapshot,
+}
+
+#[derive(Serialize)]
+struct CallResultFrameRef<'a> {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    id: u64,
+    result: &'a Result<Value, String>,
+    snapshot: &'a StateSnapshot,
+}
+
+async fn write_out<W: tokio::io::AsyncWriteExt + Unpin>(
+    writer: &mut W,
+    message: &ServerOut,
+) -> std::io::Result<()> {
+    match message {
+        ServerOut::Wire(message) => crate::local::send_line(writer, message.as_ref()).await,
+        ServerOut::State(snapshot) => {
+            crate::local::send_line(
+                writer,
+                &StateFrameRef {
+                    kind: "state",
+                    snapshot,
+                },
+            )
+            .await
+        }
+        ServerOut::CallResult {
+            id,
+            result,
+            snapshot,
+        } => {
+            crate::local::send_line(
+                writer,
+                &CallResultFrameRef {
+                    kind: "call_result",
+                    id: *id,
+                    result,
+                    snapshot,
+                },
+            )
+            .await
+        }
+    }
+}
 
 #[derive(Clone)]
 struct Shared {
@@ -194,19 +267,22 @@ async fn handle_connection(
     // Non-snapshot messages use a bounded channel and are never silently dropped.
     // Snapshots go through a watch slot so pending State frames coalesce to the
     // newest snapshot instead of queueing unboundedly for a slow client.
-    let (out_tx, mut out_rx) = mpsc::channel::<ServerMessage>(64);
+    let (out_tx, mut out_rx) = mpsc::channel::<ServerOut>(64);
     let (state_out_tx, mut state_out_rx) =
         watch::channel::<Option<Arc<crate::state::snapshot::StateSnapshot>>>(None);
     out_tx
-        .send(welcome)
+        .send(welcome.into())
         .await
         .map_err(|_| "writer closed".to_owned())?;
     let mut devices_rx = shared.devices.clone();
     let initial_devices = devices_rx.borrow_and_update().clone();
     out_tx
-        .send(ServerMessage::Devices {
-            devices: initial_devices,
-        })
+        .send(
+            ServerMessage::Devices {
+                devices: initial_devices,
+            }
+            .into(),
+        )
         .await
         .map_err(|_| "writer closed".to_owned())?;
     let write_task = tokio::spawn(async move {
@@ -216,7 +292,7 @@ async fn handle_connection(
                 biased;
                 message = out_rx.recv() => {
                     let Some(message) = message else { break; };
-                    if let Err(error) = send_line(&mut writer, &message).await {
+                    if let Err(error) = write_out(&mut writer, &message).await {
                         eprintln!("peno-daemon: failed to write local frame: {error}");
                         break;
                     }
@@ -228,11 +304,7 @@ async fn handle_connection(
                     }
                     let snapshot = state_out_rx.borrow_and_update().clone();
                     if let Some(snapshot) = snapshot
-                        && let Err(error) = send_line(
-                            &mut writer,
-                            &ServerMessage::State { snapshot: (*snapshot).clone() },
-                        )
-                        .await
+                        && let Err(error) = write_out(&mut writer, &ServerOut::State(snapshot)).await
                     {
                         eprintln!("peno-daemon: failed to write local frame: {error}");
                         break;
@@ -295,9 +367,8 @@ async fn handle_connection(
                             });
                         }
                         let result = reply.result;
-                        let snapshot = (*reply.snapshot).clone();
                         if out_tx
-                            .send(ServerMessage::CallResult { id, result, snapshot })
+                            .send(ServerOut::CallResult { id, result, snapshot: reply.snapshot })
                             .await
                             .is_err()
                         {
@@ -331,7 +402,7 @@ async fn handle_connection(
             changed = devices_rx.changed() => {
                 if changed.is_err() { continue; }
                 let devices = devices_rx.borrow_and_update().clone();
-                if out_tx.send(ServerMessage::Devices { devices }).await.is_err() { break; }
+                if out_tx.send(ServerMessage::Devices { devices }.into()).await.is_err() { break; }
             }
             changed = snaps.changed(), if subscribed => {
                 if changed.is_err() { break; }
@@ -344,7 +415,7 @@ async fn handle_connection(
             }
             event = link_rx.recv() => match event {
                 Ok(message) => {
-                    if out_tx.send(message).await.is_err() { break; }
+                    if out_tx.send(message.into()).await.is_err() { break; }
                 }
                 Err(broadcast::error::RecvError::Lagged(_)) => {}
                 Err(broadcast::error::RecvError::Closed) => break,
@@ -403,6 +474,42 @@ fn sync_environment_path(vars: &mut std::collections::HashMap<String, String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn borrowed_snapshot_frames_keep_the_server_message_wire_shape() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let snapshot = Arc::new(crate::state::Store::new().snapshot());
+                let borrowed = StateFrameRef {
+                    kind: "state",
+                    snapshot: &snapshot,
+                };
+                let leaked = ServerMessage::State {
+                    snapshot: (*snapshot).clone(),
+                };
+                assert_eq!(
+                    serde_json::to_value(&borrowed).unwrap(),
+                    serde_json::to_value(&leaked).unwrap()
+                );
+                let result: Result<Value, String> = Ok(serde_json::json!({"ok": true}));
+                let borrowed = CallResultFrameRef {
+                    kind: "call_result",
+                    id: 7,
+                    result: &result,
+                    snapshot: &snapshot,
+                };
+                let leaked = ServerMessage::CallResult {
+                    id: 7,
+                    result: result.clone(),
+                    snapshot: (*snapshot).clone(),
+                };
+                assert_eq!(
+                    serde_json::to_value(&borrowed).unwrap(),
+                    serde_json::to_value(&leaked).unwrap()
+                );
+            })
+            .await;
+    }
 
     #[cfg(windows)]
     #[test]

@@ -124,13 +124,13 @@ impl EngineHandle {
                             }
                             Some((generation, update)) = quota_rx.recv() => {
                                 quota.receive(&store, generation, update);
-                                publish_if_dirty(&store, &snap_tx);
+                                publish_dirty_if_subscribed(&store, &snap_tx);
                             }
                             _ = keep_awake_tick.tick() => keep_awake.tick(),
                             _ = quota_tick.tick() => quota.tick(&store),
                             _ = catalog_tick.tick() => store.revalidate_agent_catalogs(),
                             _ = ticker.tick() => {
-                                publish_if_dirty(&store, &snap_tx);
+                                publish_dirty_if_subscribed(&store, &snap_tx);
                             }
                         }
                     }
@@ -247,6 +247,17 @@ fn publish_if_dirty(
     let snapshot = Arc::new(store.snapshot());
     let _ = snap_tx.send(Some(snapshot.clone()));
     snapshot
+}
+
+/// Background ticks publish desktop snapshots only while at least one local
+/// client is subscribed. With the desktop app closed (phone-only remote use),
+/// building the full state tree every tick is wasted work; keep the dirty flag
+/// until a subscriber asks for the current snapshot instead.
+fn publish_dirty_if_subscribed(store: &Store, snap_tx: &watch::Sender<Option<Arc<StateSnapshot>>>) {
+    if snap_tx.receiver_count() == 0 {
+        return;
+    }
+    publish_if_dirty(store, snap_tx);
 }
 
 enum QuotaUpdate {
@@ -426,7 +437,7 @@ fn handle_command(
                 quota.pump(store);
             }
             if !matches!(view, View::Error { .. }) {
-                publish_if_dirty(store, snap_tx);
+                publish_dirty_if_subscribed(store, snap_tx);
             }
             let _ = reply.send(MobileReply { view });
         }
@@ -613,6 +624,39 @@ mod tests {
                     !crate::compat::take_dirty(),
                     "settings_open must not dirty snapshot"
                 );
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn background_snapshot_publish_skips_builds_without_subscribers() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let store = Store::new();
+                crate::compat::take_dirty();
+                let initial = Arc::new(store.snapshot());
+                let (snap_tx, snap_rx) = watch::channel(Some(initial.clone()));
+                drop(snap_rx);
+
+                store.sidebar_width_signal().set(321.0);
+                publish_dirty_if_subscribed(&store, &snap_tx);
+                assert!(
+                    crate::compat::take_dirty(),
+                    "dirty state stays pending while nobody subscribes"
+                );
+                let stale = snap_tx.borrow().clone().unwrap();
+                assert!(Arc::ptr_eq(&stale, &initial));
+
+                // Restore the pending dirty flag consumed by the assertion above,
+                // then verify a subscriber wakes the next tick with a fresh snapshot.
+                store.sidebar_width_signal().update(|_| {});
+                let mut snap_rx = snap_tx.subscribe();
+                publish_dirty_if_subscribed(&store, &snap_tx);
+                assert!(!crate::compat::take_dirty());
+                assert!(snap_rx.has_changed().unwrap());
+                let fresh = snap_rx.borrow_and_update().clone().unwrap();
+                assert!(!Arc::ptr_eq(&fresh, &initial));
+                assert_eq!(fresh.sidebar_width, 321.0);
             })
             .await;
     }
