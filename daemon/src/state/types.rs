@@ -462,6 +462,15 @@ pub struct ItemSlot {
     pub created_at_ms: Option<u64>,
 }
 
+impl ItemSlot {
+    pub(crate) fn dispose(self) {
+        self.data.dispose();
+        self.open.dispose();
+        self.fold.dispose();
+        self.finished_at.dispose();
+    }
+}
+
 impl PartialEq for ItemSlot {
     fn eq(&self, other: &Self) -> bool {
         self.data == other.data
@@ -543,6 +552,31 @@ pub struct SessionModel {
     pub queue: Signal<Vec<QueuedPrompt>>,
     /// The user stopped the active turn while prompts were queued.
     pub queue_paused: Signal<bool>,
+}
+
+impl SessionModel {
+    pub(crate) fn dispose(self) {
+        let slots = self.items.with_untracked(|slots| slots.clone());
+        for slot in slots {
+            slot.dispose();
+        }
+        self.meta.dispose();
+        self.items.dispose();
+        self.permission.dispose();
+        self.attention.dispose();
+        self.models.dispose();
+        self.models_loaded.dispose();
+        self.permission_modes.dispose();
+        self.draft.dispose();
+        self.slash_commands.dispose();
+        self.stats.dispose();
+        self.effort.dispose();
+        self.effort_by_model.dispose();
+        self.title_pending.dispose();
+        self.active_output.dispose();
+        self.queue.dispose();
+        self.queue_paused.dispose();
+    }
 }
 
 impl PartialEq for SessionModel {
@@ -658,6 +692,18 @@ pub struct WorkspaceModel {
     pub name: Signal<Option<SharedString>>,
     /// Whether the workspace's session list is collapsed.
     pub collapsed: Signal<bool>,
+}
+
+impl WorkspaceModel {
+    pub(crate) fn dispose(self) {
+        self.path.dispose();
+        self.sessions.dispose();
+        self.active.dispose();
+        self.git.dispose();
+        self.icon.dispose();
+        self.name.dispose();
+        self.collapsed.dispose();
+    }
 }
 
 /// A message queued until the provider's session is ready.

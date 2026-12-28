@@ -16,8 +16,19 @@ use std::time::Duration;
 
 type CellHandle = Rc<RefCell<Box<dyn Any>>>;
 
+struct CellSlot {
+    generation: u32,
+    cell: Option<CellHandle>,
+}
+
+#[derive(Default)]
+struct CellArena {
+    slots: Vec<CellSlot>,
+    free: Vec<usize>,
+}
+
 thread_local! {
-    static CELLS: RefCell<Vec<CellHandle>> = const { RefCell::new(Vec::new()) };
+    static CELLS: RefCell<CellArena> = RefCell::new(CellArena::default());
     static DIRTY: Cell<bool> = const { Cell::new(false) };
     static DATA_DIR: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
 }
@@ -42,17 +53,60 @@ pub fn mark_dirty_now() {
     mark_dirty();
 }
 
-fn push_cell(value: Box<dyn Any>) -> usize {
-    let cell: Rc<RefCell<Box<dyn Any>>> = Rc::new(RefCell::new(value));
+fn push_cell(value: Box<dyn Any>) -> (usize, u32) {
+    let cell: CellHandle = Rc::new(RefCell::new(value));
     CELLS.with(|cells| {
-        let mut cells = cells.borrow_mut();
-        cells.push(cell);
-        cells.len() - 1
+        let mut arena = cells.borrow_mut();
+        let index = if let Some(index) = arena.free.pop() {
+            index
+        } else {
+            arena.slots.push(CellSlot {
+                generation: 0,
+                cell: None,
+            });
+            arena.slots.len() - 1
+        };
+        let slot = &mut arena.slots[index];
+        slot.generation = slot.generation.wrapping_add(1);
+        if slot.generation == 0 {
+            slot.generation = 1;
+        }
+        slot.cell = Some(cell);
+        (index, slot.generation)
     })
 }
 
-fn get_cell(index: usize) -> Rc<RefCell<Box<dyn Any>>> {
-    CELLS.with(|cells| cells.borrow()[index].clone())
+fn get_cell(index: usize, generation: u32) -> CellHandle {
+    CELLS.with(|cells| {
+        let arena = cells.borrow();
+        let slot = arena
+            .slots
+            .get(index)
+            .unwrap_or_else(|| panic!("signal {index} has no arena slot"));
+        assert_eq!(
+            slot.generation, generation,
+            "signal {index} was used after it was released"
+        );
+        slot.cell
+            .as_ref()
+            .unwrap_or_else(|| panic!("signal {index} was released"))
+            .clone()
+    })
+}
+
+fn release_cell(index: usize, generation: u32) {
+    CELLS.with(|cells| {
+        let mut arena = cells.borrow_mut();
+        let Some(slot) = arena.slots.get_mut(index) else {
+            return;
+        };
+        if slot.generation != generation {
+            return;
+        }
+        if slot.cell.take().is_some() {
+            arena.free.push(index);
+        }
+    })
 }
 
 #[derive(Debug)]
@@ -116,6 +170,7 @@ impl fmt::Display for SharedString {
 
 pub struct Signal<T> {
     index: usize,
+    generation: u32,
     _marker: PhantomData<fn() -> T>,
 }
 
@@ -127,7 +182,7 @@ impl<T> Clone for Signal<T> {
 impl<T> Copy for Signal<T> {}
 impl<T> PartialEq for Signal<T> {
     fn eq(&self, other: &Self) -> bool {
-        self.index == other.index
+        self.index == other.index && self.generation == other.generation
     }
 }
 impl<T> Eq for Signal<T> {}
@@ -138,15 +193,19 @@ impl<T> fmt::Debug for Signal<T> {
 }
 
 pub fn signal<T: PartialEq + 'static>(value: T) -> Signal<T> {
+    let (index, generation) = push_cell(Box::new(value));
     Signal {
-        index: push_cell(Box::new(value)),
+        index,
+        generation,
         _marker: PhantomData,
     }
 }
 
 pub fn signal_with<T: 'static>(value: T, _never: SignalEquals) -> Signal<T> {
+    let (index, generation) = push_cell(Box::new(value));
     Signal {
-        index: push_cell(Box::new(value)),
+        index,
+        generation,
         _marker: PhantomData,
     }
 }
@@ -157,7 +216,7 @@ pub enum SignalEquals {
 
 impl<T: 'static> Signal<T> {
     pub fn with<R>(&self, f: impl FnOnce(&T) -> R) -> R {
-        let cell = get_cell(self.index);
+        let cell = get_cell(self.index, self.generation);
         let borrow = cell.borrow();
         let value = borrow.downcast_ref::<T>().expect("a signal holds its type");
         f(value)
@@ -196,7 +255,7 @@ impl<T: 'static> Signal<T> {
     /// Update the cell without marking snapshots dirty (UI-only signals such as
     /// the live clock or dialog visibility).
     pub fn set_silent(&self, value: T) {
-        let cell = get_cell(self.index);
+        let cell = get_cell(self.index, self.generation);
         let mut borrow = cell.borrow_mut();
         let slot = borrow.downcast_mut::<T>().expect("a signal holds its type");
         *slot = value;
@@ -211,17 +270,24 @@ impl<T: 'static> Signal<T> {
     where
         T: Clone,
     {
-        let cell = get_cell(self.index);
+        let cell = get_cell(self.index, self.generation);
         let mut borrow = cell.borrow_mut();
         let slot = borrow.downcast_mut::<T>().expect("a signal holds its type");
         f(slot);
         drop(borrow);
         mark_dirty();
     }
+
+    /// Drop this cell's value and return its arena slot for reuse. Call only
+    /// once the owning model is removed and no live code holds a copy.
+    pub(crate) fn dispose(self) {
+        release_cell(self.index, self.generation);
+    }
 }
 
 pub struct Stored<T: 'static> {
     index: usize,
+    generation: u32,
     _marker: PhantomData<fn() -> T>,
 }
 
@@ -233,15 +299,17 @@ impl<T> Clone for Stored<T> {
 impl<T> Copy for Stored<T> {}
 
 pub fn stored<T: 'static>(value: T) -> Stored<T> {
+    let (index, generation) = push_cell(Box::new(RefCell::new(value)));
     Stored {
-        index: push_cell(Box::new(RefCell::new(value))),
+        index,
+        generation,
         _marker: PhantomData,
     }
 }
 
 impl<T: 'static> Stored<T> {
     pub fn with<R>(&self, f: impl FnOnce(&mut T) -> R) -> R {
-        let cell = get_cell(self.index);
+        let cell = get_cell(self.index, self.generation);
         let mut borrow = cell.borrow_mut();
         let inner = borrow
             .downcast_mut::<RefCell<T>>()
@@ -348,8 +416,44 @@ pub mod prelude {
 }
 
 #[cfg(test)]
+pub(crate) fn arena_live_cells() -> usize {
+    CELLS.with(|cells| {
+        let arena = cells.borrow();
+        arena.slots.len() - arena.free.len()
+    })
+}
+
+#[cfg(test)]
+pub(crate) fn arena_slot_count() -> usize {
+    CELLS.with(|cells| cells.borrow().slots.len())
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn disposed_signals_release_memory_and_reuse_arena_slots() {
+        let live = arena_live_cells();
+        let slots = arena_slot_count();
+        let stale = signal(vec![7_u8; 64 * 1024]);
+        assert_eq!(arena_live_cells(), live + 1);
+        stale.dispose();
+        assert_eq!(arena_live_cells(), live);
+        assert_eq!(arena_slot_count(), slots + 1);
+
+        // The released slot is reused without growing the arena, and the old
+        // handle (generation mismatch) is rejected instead of reading new data.
+        let fresh = signal(42_u32);
+        assert_eq!(arena_live_cells(), live + 1);
+        assert_eq!(arena_slot_count(), slots + 1);
+        assert!(
+            std::panic::catch_unwind(|| stale.get_untracked()).is_err(),
+            "stale handle must not observe the reused slot"
+        );
+        fresh.dispose();
+        assert_eq!(arena_live_cells(), live);
+    }
 
     #[test]
     fn set_silent_updates_value_without_marking_dirty() {

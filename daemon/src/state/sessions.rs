@@ -287,12 +287,21 @@ impl Store {
             AutomationRunStatus::Failed,
             Some(tr("The session was deleted.", "会话已删除。")),
         );
+        let removed = workspace.sessions.with_untracked(|list| {
+            list.iter()
+                .filter(|entry| entry.id == id)
+                .map(|entry| entry.model)
+                .collect::<Vec<_>>()
+        });
         workspace
             .sessions
             .update(|list| list.retain(|entry| entry.id != id));
         self.inner.with(|i| {
             i.runtime.remove(&id);
         });
+        for model in removed {
+            model.dispose();
+        }
     }
 
     /// Drop empty draft sessions from a workspace, keeping `keep` when given.
@@ -301,27 +310,31 @@ impl Store {
         workspace: WorkspaceModel,
         keep: Option<SessionId>,
     ) {
-        let stale: Vec<SessionId> = workspace.sessions.with_untracked(|list| {
+        let stale: Vec<(SessionId, SessionModel)> = workspace.sessions.with_untracked(|list| {
             list.iter()
                 .filter(|entry| {
                     Some(entry.id) != keep
                         && entry.model.meta.get_untracked().draft
                         && entry.model.draft.get_untracked().is_empty()
                 })
-                .map(|entry| entry.id)
+                .map(|entry| (entry.id, entry.model))
                 .collect()
         });
         if stale.is_empty() {
             return;
         }
+        let stale_ids: Vec<SessionId> = stale.iter().map(|(id, _)| *id).collect();
         workspace
             .sessions
-            .update(|list| list.retain(|entry| !stale.contains(&entry.id)));
+            .update(|list| list.retain(|entry| !stale_ids.contains(&entry.id)));
         self.inner.with(|i| {
-            for id in stale {
-                i.runtime.remove(&id);
+            for id in &stale_ids {
+                i.runtime.remove(id);
             }
         });
+        for (_, model) in stale {
+            model.dispose();
+        }
     }
 
     /// Discard the active draft of a workspace being left when its composer is empty.
@@ -1129,6 +1142,30 @@ mod tests {
                     "draft session not wiped"
                 );
                 assert!(remaining_ids.contains(&selected_a.id));
+            })
+            .await;
+    }
+    #[tokio::test(flavor = "current_thread")]
+    async fn deleting_session_releases_its_signal_cells() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let dir = tempfile::tempdir().unwrap();
+                crate::compat::set_data_dir(None);
+                let store = Store::new();
+                assert!(store.add_workspace(dir.path().to_path_buf()));
+                let workspace = store.workspaces_signal().get_untracked()[0];
+                let id = workspace
+                    .active
+                    .get_untracked()
+                    .expect("workspace draft session");
+                let live_with_session = crate::compat::arena_live_cells();
+                store.remove_session_entry(workspace, id);
+                let live_after = crate::compat::arena_live_cells();
+                assert_eq!(
+                    live_with_session - live_after,
+                    16,
+                    "all session model signals must return to the arena"
+                );
             })
             .await;
     }
