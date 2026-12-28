@@ -1348,7 +1348,6 @@ async fn bind_directory(engine: &EngineHandle, link_id: u64) -> Result<View, Fai
     engine
         .mobile_subscribe(link_id)
         .await
-        .map_err(|_| Failure::Transport)?
         .ok_or(Failure::Protocol)
 }
 
@@ -1635,7 +1634,7 @@ async fn link_task(
                                 break LinkEnd::Failed(Failure::Protocol);
                             }
                             last_phone_id = query.id;
-                            let Ok(reply) = engine.mobile_command(link_id, query.command).await else { break LinkEnd::Failed(Failure::Transport) };
+                            let Some(reply) = engine.mobile_command(link_id, query.command).await else { break LinkEnd::Failed(Failure::Transport) };
                             let update = Update { reply: query.id, view: reply.view };
                             if let Err(err) = send_update(&mut link, &update).await {
                                 break LinkEnd::Failed(err);
@@ -1657,7 +1656,7 @@ async fn link_task(
                 },
                 _ = push_ticker.tick(), if pending_push => {
                     pending_push = false;
-                    let view = engine.mobile_snapshot(link_id).await.ok().flatten();
+                    let view = engine.mobile_snapshot(link_id).await;
                     if let Some(view) = view
                         && last_view.as_ref() != Some(&view)
                     {
@@ -1770,7 +1769,7 @@ async fn wait_disconnected(
     let deadline = tokio::time::Instant::now() + retry.delay;
     loop {
         if has_relay
-            && let Some(view) = engine.mobile_snapshot(link_id).await.ok().flatten()
+            && let Some(view) = engine.mobile_snapshot(link_id).await
             && let Some(key) = approval_key(&view)
             && retry.last_pushed.as_ref() != Some(&key)
         {

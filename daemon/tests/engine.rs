@@ -256,7 +256,7 @@ async fn workspace_directory_contains_all_session_pages_across_reconnects() {
     let desktop = engine.latest().await.unwrap();
     let first = &desktop.workspaces[0];
     let second = &desktop.workspaces[1];
-    let resumed_directory = engine.mobile_subscribe(1).await.unwrap().unwrap();
+    let resumed_directory = engine.mobile_subscribe(1).await.unwrap();
     assert!(matches!(resumed_directory, View::Workspaces { active, .. } if active == first.id));
     let available = engine
         .mobile_command(
@@ -278,7 +278,7 @@ async fn workspace_directory_contains_all_session_pages_across_reconnects() {
         .result
         .unwrap();
 
-    let subscription = engine.mobile_subscribe(1).await.unwrap().unwrap();
+    let subscription = engine.mobile_subscribe(1).await.unwrap();
     let View::Workspaces {
         active, workspaces, ..
     } = subscription
@@ -326,7 +326,7 @@ async fn workspace_directory_contains_all_session_pages_across_reconnects() {
         .unwrap();
     let Some(View::Workspaces {
         workspaces, active, ..
-    }) = engine.mobile_snapshot(1).await.unwrap()
+    }) = engine.mobile_snapshot(1).await
     else {
         panic!("expected a live directory");
     };
@@ -429,7 +429,7 @@ async fn mobile_commands_dispatch_against_daemon_without_desktop() {
             session: row,
             controls,
             ..
-        }) = engine.mobile_snapshot(1).await.unwrap()
+        }) = engine.mobile_snapshot(1).await
         else {
             panic!("expected a conversation in {mode}");
         };
@@ -450,7 +450,7 @@ async fn mobile_commands_dispatch_against_daemon_without_desktop() {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(6);
     let mut replies = String::new();
     while tokio::time::Instant::now() < deadline {
-        let view = engine.mobile_snapshot(1).await.ok().flatten();
+        let view = engine.mobile_snapshot(1).await;
         if let Some(View::Conversation { messages, .. }) = view {
             replies = messages
                 .iter()
@@ -574,7 +574,7 @@ async fn mobile_previews_unopened_history_without_populating_the_desktop_timelin
     ]}]});
     std::fs::write(dir.join("state.json"), state.to_string()).unwrap();
     let engine = EngineHandle::spawn(dir.clone()).unwrap();
-    engine.mobile_subscribe(1).await.unwrap().unwrap();
+    engine.mobile_subscribe(1).await.unwrap();
     assert!(matches!(
         engine
             .mobile_command(1, PhoneCommand::List {})
@@ -585,8 +585,7 @@ async fn mobile_previews_unopened_history_without_populating_the_desktop_timelin
     ));
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
-            let Some(View::Sessions { sessions, .. }) = engine.mobile_snapshot(1).await.unwrap()
-            else {
+            let Some(View::Sessions { sessions, .. }) = engine.mobile_snapshot(1).await else {
                 panic!("expected session list");
             };
             if let Some(preview) = &sessions[0].last_message {
