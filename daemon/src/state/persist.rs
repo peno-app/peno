@@ -203,6 +203,9 @@ pub enum PersistedSession {
         /// Whether this is the bot's Home chat.
         #[serde(default, skip_serializing_if = "is_false")]
         bot_home: bool,
+        /// Cached one-line preview of the latest message for phone lists.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        preview: Option<String>,
     },
 }
 
@@ -226,6 +229,7 @@ impl PersistedSession {
             automation_id: None,
             bot_id: None,
             bot_home: false,
+            preview: None,
         }
     }
 
@@ -446,6 +450,23 @@ impl PersistedSession {
         match self {
             PersistedSession::Legacy(_) => false,
             PersistedSession::Detailed { bot_home, .. } => *bot_home,
+        }
+    }
+
+    pub fn with_preview(mut self, preview: Option<String>) -> Self {
+        if let PersistedSession::Detailed {
+            preview: current, ..
+        } = &mut self
+        {
+            *current = preview;
+        }
+        self
+    }
+
+    pub fn preview(&self) -> Option<&str> {
+        match self {
+            PersistedSession::Legacy(_) => None,
+            PersistedSession::Detailed { preview, .. } => preview.as_deref(),
         }
     }
 
@@ -838,6 +859,7 @@ impl Store {
                                                     .with_automation_id(meta.automation_id)
                                                     .with_bot_id(meta.bot_id)
                                                     .with_bot_home(meta.bot_home)
+                                                    .with_preview(meta.last_message_preview.clone())
                                             })
                                         })
                                     })
@@ -1031,7 +1053,8 @@ mod tests {
                             ("claude:haiku".into(), None),
                         ]))
                         .with_permission_mode(Some("full-access".into()))
-                        .with_context_usage(Some(12_500), Some(200_000)),
+                        .with_context_usage(Some(12_500), Some(200_000))
+                        .with_preview(Some("Latest update".into())),
                     PersistedSession::new("pi", "s2"),
                 ],
                 icon: Some("builtin:rocket".into()),
@@ -1120,6 +1143,10 @@ mod tests {
         .unwrap();
         let legacy = load_from(&dir);
         assert_eq!(legacy.workspaces[0].sessions.len(), 1);
+        assert_eq!(
+            state.workspaces[0].sessions[0].preview(),
+            Some("Latest update")
+        );
         assert!(legacy.disabled_agents.is_empty());
         assert_eq!(legacy.auto_title_summary, None);
         assert_eq!(legacy.follow_up_behavior, None);

@@ -381,6 +381,9 @@ pub struct SessionMeta {
     pub bot_id: Option<u64>,
     /// Whether this is the bot's Home chat (otherwise an extra bot chat).
     pub bot_home: bool,
+    /// Cached one-line preview of the latest user/assistant message, persisted
+    /// so phone session lists do not have to parse whole transcripts.
+    pub last_message_preview: Option<String>,
 }
 
 /// Item data used for rendering (one signal per item).
@@ -408,6 +411,18 @@ pub enum ItemData {
         tone: NoticeTone,
     },
     TurnResult(TurnSummary),
+}
+
+/// Compact preview text for list rows, shared by persistence and mobile views.
+pub fn item_preview(data: &ItemData) -> Option<String> {
+    let text = match data {
+        ItemData::User { text, attachments } if text.trim().is_empty() => {
+            attachments.first()?.name.rsplit(['/', '\\']).next()?
+        }
+        ItemData::User { text, .. } | ItemData::Assistant { text, .. } => text,
+        _ => return None,
+    };
+    peno_chat_presentation::message_preview(text)
 }
 
 impl ItemData {
@@ -617,6 +632,7 @@ pub(crate) struct RestoredSession {
     pub(super) automation_id: Option<u64>,
     pub(super) bot_id: Option<u64>,
     pub(super) bot_home: bool,
+    pub(super) preview: Option<String>,
 }
 
 impl PartialEq for WorkspaceModel {

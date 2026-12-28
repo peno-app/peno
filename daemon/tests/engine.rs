@@ -662,6 +662,12 @@ async fn daemon_persists_sessions_and_restores_them_after_restart() {
         parsed["workspaces"][0]["sessions"][0]["title"], "Hello",
         "{state}"
     );
+    assert!(
+        parsed["workspaces"][0]["sessions"][0]["preview"]
+            .as_str()
+            .is_some_and(|preview| !preview.is_empty()),
+        "finished turns persist a lightweight list preview: {state}"
+    );
 
     let restarted = EngineHandle::spawn(dir.clone()).unwrap();
     let snapshot = restarted.latest().await.expect("restarted snapshot");

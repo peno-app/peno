@@ -263,6 +263,7 @@ fn restored_session(session: persist::PersistedSession) -> RestoredSession {
         automation_id: session.automation_id(),
         bot_id: session.bot_id(),
         bot_home: session.bot_home(),
+        preview: session.preview().map(str::to_owned),
     }
 }
 
