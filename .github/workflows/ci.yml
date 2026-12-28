@@ -106,7 +106,7 @@ jobs:
           "$RUNNER_TEMP/relayd" -config "$work/config.json" > "$work/relayd.log" 2>&1 &
           relay_pid=$!
           trap 'kill "$relay_pid" 2>/dev/null || true' EXIT
-          for i in $(seq 1 50); do
+          for _ in $(seq 1 50); do
             if (exec 3<>/dev/tcp/127.0.0.1/8080) 2>/dev/null; then break; fi
             sleep 0.2
           done
@@ -241,7 +241,7 @@ jobs:
           "$RUNNER_TEMP/relayd" -config "$work/config.json" > "$work/relayd.log" 2>&1 &
           relay_pid=$!
           trap 'kill "$relay_pid" 2>/dev/null || true' EXIT
-          for i in $(seq 1 50); do
+          for _ in $(seq 1 50); do
             if (exec 3<>/dev/tcp/127.0.0.1/8080) 2>/dev/null; then break; fi
             sleep 0.2
           done
