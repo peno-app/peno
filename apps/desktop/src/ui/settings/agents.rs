@@ -655,6 +655,7 @@ fn launch_panel(
             move || available() && !store.agent_launch_effort_options(kind).is_empty(),
             move || field(LaunchField::Effort),
         ))
+        .child(model_catalog_row(store, kind, available))
         .child(when(
             move || !available(),
             move || {
@@ -703,6 +704,77 @@ fn launch_panel(
                     ))
             },
         ))
+}
+
+fn model_catalog_row(
+    store: Store,
+    kind: ProviderKind,
+    available: impl Fn() -> bool + Copy + 'static,
+) -> impl IntoElement {
+    let key = kind.as_str();
+    let catalog = move || store.agent_model_catalog(kind);
+    let status = move || {
+        let entry = catalog();
+        if entry.loading {
+            tr("Refreshing models…", "正在刷新模型…").to_owned()
+        } else if let Some(error) = entry.last_error.as_deref() {
+            format!(
+                "{} · {}: {error}",
+                tr("Refresh failed", "刷新失败"),
+                entry.models.len()
+            )
+        } else if entry.loaded {
+            format!(
+                "{} {}",
+                entry.models.len(),
+                tr("models available", "个可用模型")
+            )
+        } else {
+            tr("Models not loaded", "模型尚未加载").to_owned()
+        }
+    };
+    view()
+        .w_full()
+        .flex_row()
+        .items_center()
+        .gap_3()
+        .child(
+            text(move || tr("Model catalog", "模型列表"))
+                .w_32()
+                .text_sm()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(move || theme().foreground),
+        )
+        .child(
+            text(status)
+                .test_id(&format!("agent-models-status-{key}"))
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_sm()
+                .text_color(move || {
+                    if catalog().last_error.is_some() {
+                        theme().destructive
+                    } else {
+                        theme().muted_foreground
+                    }
+                }),
+        )
+        .child(when(available, move || {
+            Button::tr("Refresh models", "刷新模型")
+                .tone(ButtonTone::Ghost)
+                .test_id(format!("agent-models-refresh-{key}"))
+                .disabled(move || catalog().loading)
+                .accessibility_label(move || {
+                    format!(
+                        "{} {}",
+                        tr("Refresh models", "刷新模型"),
+                        kind.display_name()
+                    )
+                })
+                .on_press(move || store.refresh_agent_models(kind))
+                .into_element()
+        }))
 }
 
 fn effort_select<F: Fn() -> String + Copy + 'static>(

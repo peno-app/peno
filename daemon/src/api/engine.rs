@@ -107,6 +107,14 @@ impl EngineHandle {
                     let mut quota_tick = tokio::time::interval(Duration::from_secs(1));
                     quota_tick
                         .set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                    // Re-check cached model catalogs periodically so long-lived daemons
+                    // notice TTL expiry and local provider config changes without a picker.
+                    let mut catalog_tick = tokio::time::interval_at(
+                        tokio::time::Instant::now() + Duration::from_secs(60),
+                        Duration::from_secs(60),
+                    );
+                    catalog_tick
+                        .set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
                     loop {
                         tokio::select! {
                             biased;
@@ -120,6 +128,7 @@ impl EngineHandle {
                             }
                             _ = keep_awake_tick.tick() => keep_awake.tick(),
                             _ = quota_tick.tick() => quota.tick(&store),
+                            _ = catalog_tick.tick() => store.revalidate_agent_catalogs(),
                             _ = ticker.tick() => {
                                 publish_if_dirty(&store, &snap_tx);
                             }

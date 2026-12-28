@@ -281,15 +281,61 @@ fn session_config_panel(
         )
         .child(picker_divider())
         .child(
-            Button::tr("Manage agents…", "管理智能体…")
-                .test_id("session-config-manage-agents")
-                .size(ControlSize::Md)
-                .tone(ButtonTone::Ghost)
-                .on_press(move || {
-                    open.set(false);
-                    store.open_settings_at(crate::state::SettingsTab::Agents);
-                })
-                .into_element(),
+            view()
+                .w_full()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .child(
+                    text(move || {
+                        let catalog = store.agent_model_catalog(provider.get());
+                        if catalog.loading {
+                            tr("Refreshing models…", "正在刷新模型…").to_owned()
+                        } else if catalog.last_error.is_some() {
+                            tr("Refresh failed", "刷新失败").to_owned()
+                        } else if catalog.loaded {
+                            format!("{} {}", catalog.models.len(), tr("models", "个模型"))
+                        } else {
+                            String::new()
+                        }
+                    })
+                    .test_id("session-config-models-status")
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_xs()
+                    .text_color(move || {
+                        if store
+                            .agent_model_catalog(provider.get())
+                            .last_error
+                            .is_some()
+                        {
+                            theme().destructive
+                        } else {
+                            theme().muted_foreground
+                        }
+                    }),
+                )
+                .child(
+                    Button::tr("Refresh models", "刷新模型")
+                        .test_id("session-config-refresh-models")
+                        .size(ControlSize::Md)
+                        .tone(ButtonTone::Ghost)
+                        .disabled(move || store.agent_model_catalog(provider.get()).loading)
+                        .on_press(move || store.refresh_agent_models(provider.get_untracked()))
+                        .into_element(),
+                )
+                .child(
+                    Button::tr("Manage agents…", "管理智能体…")
+                        .test_id("session-config-manage-agents")
+                        .size(ControlSize::Md)
+                        .tone(ButtonTone::Ghost)
+                        .on_press(move || {
+                            open.set(false);
+                            store.open_settings_at(crate::state::SettingsTab::Agents);
+                        })
+                        .into_element(),
+                ),
         )
 }
 

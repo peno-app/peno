@@ -86,6 +86,7 @@ fn sheet_menu(
     open: Signal<bool>,
     trigger: impl IntoElement,
     items: impl IntoElement,
+    on_open: impl Fn() + 'static,
 ) -> nsh_base::MenuElement {
     menu()
         .test_id(id)
@@ -93,6 +94,9 @@ fn sheet_menu(
         .on_open_change(move |event: &nsh_base::MenuEvent| {
             if let nsh_base::MenuEvent::OpenChange(next, _) = event {
                 open.set(*next);
+                if *next {
+                    on_open();
+                }
             }
         })
         .presentation(MenuPresentation::Sheet)
@@ -183,6 +187,7 @@ impl Chat {
         glyph: &'static str,
         value: impl Fn() -> String + Copy + 'static,
         items: impl IntoElement,
+        on_open: impl Fn() + 'static,
     ) -> impl IntoElement {
         let open = signal(false);
         let trigger = row_control(&format!("chat-{key}-trigger"))
@@ -230,6 +235,7 @@ impl Chat {
                 open,
                 trigger,
                 items,
+                on_open,
             ))
             .child(view().ml(px(60.)).mr_2().h(px(1.)).bg(BORDER))
     }
@@ -252,36 +258,74 @@ impl Chat {
                                     .unwrap_or_else(|| tr("Default", "默认").to_owned())
                             })
                         },
-                        each(
-                            move || self.controls.with(|c| c.models.clone()),
-                            |model: &ModelOption| (model.provider.clone(), model.id.clone()),
-                            move |model, _| {
-                                let initial = model.get_untracked();
-                                choice_item(
-                                    format!("chat-model-{}", initial.id),
-                                    move || {
-                                        model.with(|m| {
-                                            self.controls.with(|c| {
-                                                c.model.as_ref().is_some_and(|chosen| {
-                                                    chosen.id == m.id
-                                                        && chosen.provider == m.provider
+                        view()
+                            .w_full()
+                            .child(each(
+                                move || self.controls.with(|c| c.models.clone()),
+                                |model: &ModelOption| (model.provider.clone(), model.id.clone()),
+                                move |model, _| {
+                                    let initial = model.get_untracked();
+                                    choice_item(
+                                        format!("chat-model-{}", initial.id),
+                                        move || {
+                                            model.with(|m| {
+                                                self.controls.with(|c| {
+                                                    c.model.as_ref().is_some_and(|chosen| {
+                                                        chosen.id == m.id
+                                                            && chosen.provider == m.provider
+                                                    })
                                                 })
                                             })
-                                        })
-                                    },
-                                    move || model.get().name,
-                                    if initial.id == "default" {
-                                        Some(
-                                            tr("Use the agent’s default", "使用智能体默认模型")
-                                                .into(),
-                                        )
-                                    } else {
-                                        initial.provider
-                                    },
-                                    move || self.set_model(model.get_untracked()),
-                                )
-                            },
-                        ),
+                                        },
+                                        move || model.get().name,
+                                        if initial.id == "default" {
+                                            Some(
+                                                tr("Use the agent’s default", "使用智能体默认模型")
+                                                    .into(),
+                                            )
+                                        } else {
+                                            initial.provider
+                                        },
+                                        move || self.set_model(model.get_untracked()),
+                                    )
+                                },
+                            ))
+                            .child(
+                                menu_item()
+                                    .test_id("chat-model-refresh")
+                                    .on_select(move || {
+                                        if let Some(session) = self.current.get_untracked() {
+                                            self.request(Command::RefreshModels {
+                                                session: session.id,
+                                                force: true,
+                                            });
+                                        }
+                                    })
+                                    .w_full()
+                                    .min_h(px(56.))
+                                    .mb(px(9.))
+                                    .px_4()
+                                    .py_2()
+                                    .rounded(px(14.))
+                                    .flex_row()
+                                    .items_center()
+                                    .hover(|s| s.bg(QUIET))
+                                    .active(|s| s.bg(OUTLINE))
+                                    .child(
+                                        text(|| tr("Refresh models", "刷新模型"))
+                                            .text_base()
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(INK),
+                                    ),
+                            ),
+                        move || {
+                            if let Some(session) = self.current.get_untracked() {
+                                self.request(Command::RefreshModels {
+                                    session: session.id,
+                                    force: false,
+                                });
+                            }
+                        },
                     )
                 },
             ))
@@ -344,6 +388,7 @@ impl Chat {
                                     )
                                 },
                             )),
+                        || {},
                     )
                 },
             ))
@@ -369,6 +414,7 @@ impl Chat {
                                 )
                             },
                         ),
+                        || {},
                     )
                 },
             ))
@@ -440,6 +486,7 @@ impl Chat {
                         self.delete_session()
                     }),
                 ),
+            || {},
         )
     }
 
@@ -642,6 +689,7 @@ mod tests {
                             .cloned()
                     }
                     Command::SetEffort { session: 7, effort } => c.effort = effort,
+                    Command::RefreshModels { session: 7, .. } => {}
                     _ => panic!("unexpected command"),
                 });
                 chat.pending.set(false);
@@ -649,6 +697,70 @@ mod tests {
         });
         chat.sheet_open.set(true);
         view().flex_1().child(chat.conversation())
+    }
+
+    #[test]
+    fn model_picker_requests_catalog_on_open_and_explicit_refresh() -> Result<(), String> {
+        #[component]
+        fn ModelRefreshFixture() -> impl IntoElement {
+            let chat = Chat::new(signal(vec![Route::Home]));
+            chat.phase.set(Phase::Online);
+            chat.capabilities.update(|c| c.controls = true);
+            chat.current.set(Some(Session {
+                id: 7,
+                title: "Demo".into(),
+                agent: "Claude".into(),
+                agent_id: Some("claude".into()),
+                last_message: None,
+                status: Status::Idle,
+                writable: true,
+                pinned: false,
+                updated_at_ms: None,
+            }));
+            chat.controls.set(SessionControls {
+                model: Some(ModelOption {
+                    id: "sonnet".into(),
+                    name: "Claude Sonnet".into(),
+                    provider: None,
+                }),
+                models: vec![ModelOption {
+                    id: "sonnet".into(),
+                    name: "Claude Sonnet".into(),
+                    provider: None,
+                }],
+                effort: None,
+                effort_options: vec![],
+                allow_default_effort: false,
+                permission_mode: "ask".into(),
+                permission_modes: vec!["ask".into()],
+            });
+            let (tx, mut rx) = mpsc::channel(4);
+            chat.commands.replace(Some(tx));
+            let sent = signal(String::new());
+            spawn(async move {
+                while let Some(command) = rx.recv().await {
+                    if let Command::RefreshModels { session, force } = command {
+                        sent.set(format!("{session}:{force}"));
+                    }
+                    chat.pending.set(false);
+                }
+            });
+            chat.sheet_open.set(true);
+            view()
+                .flex_1()
+                .child(chat.conversation())
+                .child(text(move || sent.get()).test_id("sent-refresh"))
+        }
+        let mut config = EngineConfig::new(nsh_testing::windowed_root::<ModelRefreshFixture>());
+        config.environment.reduce_motion = true;
+        let mut app = Headless::start(config).unwrap();
+        app.wait_for("id:chat-model-trigger")?;
+        app.press("id:chat-model-trigger")?;
+        app.wait_for("id:chat-model-refresh")?;
+        app.wait_for("text:7:false")?;
+        app.press("id:chat-model-refresh")?;
+        app.wait_for("text:7:true")?;
+        Ok(())
     }
 
     #[test]

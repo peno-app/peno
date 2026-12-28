@@ -343,16 +343,29 @@ bare version and unrelated tools may share the name. Listings reported by live s
 processes write back to the shared catalog. New and restored sessions seed from the catalog
 immediately; sessions that already listed their own live catalog keep it.
 
-The cache is persisted in `state.json` under `agent_model_catalogs` and treated as fresh for six
-hours while its input stamp (detected binary path, launch command, arguments, environment) and CLI
-version match. New and switched sessions select that agent's configured default model from Settings,
-else the provider-reported default model in the catalog (ACP current model, the model Claude's
-`default` row resolves to, Codex `isDefault`, Pi's active state model); when none is known they keep
-the provider default. Cached catalogs carry a schema revision so entries stored before new default
-metadata exist are re-probed once. Changing launch overrides or the CLI version triggers a debounced
-background re-validation; `refresh_agents` clears failure holds and re-validates without dropping
-listed models. A probe that lists nothing keeps the previous listing on display and holds off
-retries for 30 seconds.
+The cache is persisted in `state.json` under `agent_model_catalogs`. Freshness is provider-aware:
+dynamic catalogs (`Pi`, `Codex`, `OpenCode`) expire after 15 minutes, `CommandCode` and
+`Antigravity` after one hour, and stable local CLIs after six hours. The input stamp is a sha256
+digest over the detected binary path, launch command/arguments/environment (so secrets never enter
+`state.json` or snapshots), and relevant provider config files/directories (for example Pi's
+`~/.pi/agent/models.json` and extensions, Codex config/models cache, OpenCode config, and Claude
+settings); it also tracks CLI version. New and switched sessions select that agent's configured
+default model from Settings, else the provider-reported default model in the catalog (ACP current
+model, the model Claude's `default` row resolves to, Codex `isDefault`, Pi's active state model);
+when none is known they keep the provider default. Cached catalogs carry a schema revision so
+entries stored before new default metadata exist are re-probed once. Changing launch overrides or
+the CLI version triggers a debounced background re-validation; the daemon also re-validates cached
+catalogs once a minute so long-lived instances notice TTL expiry and config-file changes without a
+picker opening. Each probe carries a generation and its starting stamp: results from a superseded
+probe or from a configuration that changed mid-probe are discarded, and live session listings
+advance the generation so an older probe cannot overwrite them.
+
+A probe that lists nothing keeps the previous listing on display, records its error, and backs off
+exponentially from 30 seconds up to 15 minutes; a later success, configuration change, or explicit
+refresh clears the backoff. `refresh_agent_models { provider, force }` (desktop Settings/picker
+Refresh models, and the phone `refresh_models` command) forces a probe and bypasses TTL/backoff,
+updating shared-catalog sessions including their live lists. Picker open uses the non-forced path:
+cached models show immediately and only stale/changed providers probe in the background.
 
 In a desktop draft, the composer's picker previews one agent at a time. An icon rail and the
 agent's titled model list scroll independently. Search filters agents and their cached models;

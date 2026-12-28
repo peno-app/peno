@@ -1076,6 +1076,44 @@ fn default_model_for_new_sessions_follows_agent_and_persists() {
 }
 
 #[test]
+fn settings_model_refresh_forces_probe_and_updates_default_models() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _project, _log) = start_app("model-refresh-ui");
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+    unsafe {
+        std::env::set_var("NSH_FAKE_PI_MODELS", "fake-pi-one");
+    }
+
+    app.press("id:settings-open").unwrap();
+    app.press("id:settings-nav-agents").unwrap();
+    app.wait_for("Local Agents").unwrap();
+    app.press("id:agent-launch-pi").unwrap();
+    app.wait_for("id:agent-models-refresh-pi").unwrap();
+    app.wait_for("id:agent-models-status-pi").unwrap();
+
+    app.press("id:default-agent-select").unwrap();
+    app.press("id:default-agent-pi").unwrap();
+    app.press("id:default-model-select").unwrap();
+    app.wait_for("text:fake-pi-one").unwrap();
+    app.press_key("escape").unwrap();
+
+    unsafe {
+        std::env::set_var("NSH_FAKE_PI_MODELS", "fake-pi-two");
+    }
+    app.press("id:agent-models-refresh-pi").unwrap();
+    app.press("id:default-model-select").unwrap();
+    app.wait_for("text:fake-pi-two").unwrap();
+    app.wait_for("1 models available").unwrap();
+    app.press_key("escape").unwrap();
+
+    unsafe {
+        std::env::remove_var("NSH_FAKE_PI_MODELS");
+    }
+}
+
+#[test]
 fn switching_agent_applies_configured_default_model() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let data_dir = std::env::temp_dir().join(format!(

@@ -1,7 +1,7 @@
 //! Short-lived provider process probe for the shared model catalog.
 
 use super::super::super::*;
-use super::{LiveEfforts, MODEL_CATALOG_FAILURE_HOLD_MS};
+use super::{CatalogProbeToken, LiveEfforts};
 
 fn probe_extra_args(prov: &'static dyn Provider) -> (Vec<String>, Option<tempfile::TempDir>) {
     let Ok(dir) = tempfile::tempdir() else {
@@ -20,6 +20,16 @@ impl Store {
     /// that has not listed its own catalog. Fresh cached catalogs are reused
     /// without spawning anything.
     pub fn ensure_agent_models_loaded(&self, kind: ProviderKind) {
+        self.ensure_agent_models_loaded_inner(kind, false);
+    }
+
+    /// Explicitly refresh a provider's catalog. With `force`, bypass TTL and
+    /// failure backoff, and supersede any probe already in flight.
+    pub fn refresh_agent_models(&self, kind: ProviderKind, force: bool) {
+        self.ensure_agent_models_loaded_inner(kind, force);
+    }
+
+    fn ensure_agent_models_loaded_inner(&self, kind: ProviderKind, force: bool) {
         let launch = self.agent_launch_config(kind);
         let installed = self.agents_signal().with_untracked(|list| {
             list.iter()
@@ -33,21 +43,35 @@ impl Store {
         let version = self.agent_cli_version(kind);
         let now = super::helpers::now_unix_millis();
         let catalog = self.agent_model_catalog(kind);
-        if catalog.loading {
-            return;
+        if !force {
+            if catalog.loading {
+                return;
+            }
+            if Self::catalog_is_fresh(kind, &catalog, &base, version.as_deref(), now) {
+                return;
+            }
+            if catalog.next_retry_at.is_some_and(|retry| now < retry) {
+                return;
+            }
         }
-        if Self::catalog_is_fresh(&catalog, &base, version.as_deref(), now) {
-            return;
-        }
-        if catalog
-            .failed_at
-            .is_some_and(|failed| now.saturating_sub(failed) < MODEL_CATALOG_FAILURE_HOLD_MS)
-        {
-            return;
-        }
+        let mut generation = 0;
         self.agent_models_signal().update(|catalogs| {
-            catalogs.entry(kind).or_default().loading = true;
+            let entry = catalogs.entry(kind).or_default();
+            entry.probe_generation = entry.probe_generation.saturating_add(1);
+            entry.loading = true;
+            entry.last_attempt_at = Some(now);
+            if force {
+                entry.next_retry_at = None;
+                entry.failed_at = None;
+            }
+            generation = entry.probe_generation;
         });
+        let token = CatalogProbeToken {
+            generation,
+            base,
+            cli_version: version,
+            force,
+        };
         let cwd = self.probe_cwd();
         let prov = provider::provider(kind);
         let proxy = self.proxy_config();
@@ -89,7 +113,7 @@ impl Store {
                 let (models, efforts) = background(probe_catalog(kind, prov, handle, events, cwd))
                     .await
                     .unwrap_or_default();
-                store.apply_catalog_probe(kind, models, efforts);
+                store.apply_catalog_probe(kind, token, models, efforts);
             });
         });
     }

@@ -143,6 +143,7 @@ export type Command =
   | { type: "set_model"; session: number; id: string; provider?: string | null }
   | { type: "set_effort"; session: number; effort?: string | null }
   | { type: "set_permission_mode"; session: number; mode: string }
+  | { type: "refresh_models"; session: number; force?: boolean }
   | { type: "quotas" }
   | { type: "refresh_quotas"; provider?: string };
 

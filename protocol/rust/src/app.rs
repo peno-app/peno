@@ -90,6 +90,12 @@ pub enum Command {
         #[serde(default)]
         effort: Option<String>,
     },
+    /// Re-check the open session's model catalog; `force` bypasses TTL/backoff.
+    RefreshModels {
+        session: u64,
+        #[serde(default)]
+        force: bool,
+    },
     SetPermissionMode {
         session: u64,
         mode: String,

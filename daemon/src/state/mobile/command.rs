@@ -334,6 +334,14 @@ impl SharedWorkspace {
                 };
                 store.set_session_model(model.id, chosen);
             }
+            Command::RefreshModels { session, force } => {
+                let Some(model) = member(workspace, session).filter(|_| self.open == Some(session))
+                else {
+                    return MISSING;
+                };
+                let kind = model.meta.get_untracked().provider;
+                store.refresh_agent_models(kind, force);
+            }
             Command::SetEffort { session, effort } => {
                 let Some(model) = member(workspace, session).filter(|_| self.open == Some(session))
                 else {

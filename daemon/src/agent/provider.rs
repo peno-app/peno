@@ -269,6 +269,29 @@ impl ProviderKind {
             .find(|kind| kind.as_str() == name)
     }
 
+    /// How long a listed catalog is trusted before another probe is due.
+    /// Dynamic agents list models from external configs/accounts/services, so
+    /// they need a shorter window than static local CLI catalogs.
+    pub fn model_catalog_ttl_ms(self) -> u64 {
+        match self {
+            ProviderKind::Pi | ProviderKind::Codex | ProviderKind::OpenCode => 15 * 60 * 1000,
+            ProviderKind::CommandCode | ProviderKind::Antigravity => 60 * 60 * 1000,
+            ProviderKind::Claude
+            | ProviderKind::Qoder
+            | ProviderKind::CodeBuddy
+            | ProviderKind::Dsh
+            | ProviderKind::Fx => 6 * 60 * 60 * 1000,
+        }
+    }
+
+    /// Exponential backoff after a failed/empty catalog probe, capped at 15m.
+    pub fn catalog_failure_delay_ms(self, consecutive_failures: u32) -> u64 {
+        const BASE_MS: u64 = 30 * 1000;
+        const MAX_MS: u64 = 15 * 60 * 1000;
+        let exponent = consecutive_failures.saturating_sub(1).min(10);
+        BASE_MS.saturating_mul(1u64 << exponent).min(MAX_MS)
+    }
+
     /// Launch and handshake capability flags for this provider kind.
     pub fn capabilities(self) -> ProviderCapabilities {
         match self {
@@ -1296,6 +1319,36 @@ mod tests {
         assert_eq!(
             value(&overridden.env, "HTTP_PROXY").as_deref(),
             Some("http://127.0.0.1:7890")
+        );
+    }
+
+    #[test]
+    fn model_catalog_policy_differs_for_dynamic_providers() {
+        assert_eq!(
+            ProviderKind::Pi.model_catalog_ttl_ms(),
+            15 * 60 * 1000,
+            "Pi lists can change through models.json/extensions"
+        );
+        assert_eq!(ProviderKind::Codex.model_catalog_ttl_ms(), 15 * 60 * 1000);
+        assert_eq!(
+            ProviderKind::OpenCode.model_catalog_ttl_ms(),
+            15 * 60 * 1000
+        );
+        assert_eq!(
+            ProviderKind::Claude.model_catalog_ttl_ms(),
+            6 * 60 * 60 * 1000
+        );
+    }
+
+    #[test]
+    fn model_catalog_failure_delay_backs_off_and_caps() {
+        assert_eq!(ProviderKind::Claude.catalog_failure_delay_ms(1), 30 * 1000);
+        assert_eq!(ProviderKind::Claude.catalog_failure_delay_ms(2), 60 * 1000);
+        assert_eq!(ProviderKind::Claude.catalog_failure_delay_ms(3), 120 * 1000);
+        assert_eq!(
+            ProviderKind::Claude.catalog_failure_delay_ms(10),
+            15 * 60 * 1000,
+            "failure backoff caps at 15 minutes"
         );
     }
 

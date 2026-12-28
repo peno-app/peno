@@ -350,6 +350,11 @@ impl Store {
                         input_stamp: saved.input_stamp,
                         cli_version: saved.cli_version,
                         failed_at: None,
+                        last_attempt_at: None,
+                        last_error: None,
+                        consecutive_failures: 0,
+                        next_retry_at: None,
+                        probe_generation: 0,
                     },
                 ))
             })

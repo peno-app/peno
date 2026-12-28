@@ -359,6 +359,12 @@ pub fn dispatch(store: &Store, method: &str, args: Value) -> Result<Value, Strin
             store.ensure_agent_models_loaded(kind);
             ok()
         }
+        "refresh_agent_models" => {
+            let kind: ProviderKind = arg(&args, "provider")?;
+            let force = opt_arg::<bool>(&args, "force")?.unwrap_or(true);
+            store.refresh_agent_models(kind, force);
+            ok()
+        }
         "ensure_agent_model_efforts_loaded" => {
             let kind: ProviderKind = arg(&args, "provider")?;
             let model: ModelInfo = arg(&args, "model")?;

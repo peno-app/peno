@@ -320,7 +320,9 @@ or `deny`); an unknown or already resolved request returns `error` with `stale` 
 state. `history` takes the open `session` and the oldest loaded message `before` and returns an
 older page. `rename` sets a nonempty title; `pin` and `archive` toggle the session flags;
 `delete` removes the session. `set_model`, `set_effort` and `set_permission_mode` change the open
-session controls; unsupported values return `unavailable`. No arbitrary paths or tool controls.
+session controls; unsupported values return `unavailable`. `refresh_models` asks the host to
+re-check the open session's provider model catalog (`force` bypasses cache TTL/backoff); the
+updated controls arrive in the reply or a later snapshot. No arbitrary paths or tool controls.
 `writable` reflects whether the session's agent is enabled and available on the host, independent
 of turn status or tool approval mode. The host offers the same agents for `new` as the desktop,
 including agents without a permission selector. Prompts use the session's current permission mode;

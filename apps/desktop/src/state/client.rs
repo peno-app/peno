@@ -782,6 +782,11 @@ fn convert_catalog(catalog: peno_daemon::state::AgentModelCatalog) -> AgentModel
         input_stamp: catalog.input_stamp,
         cli_version: catalog.cli_version,
         failed_at: catalog.failed_at,
+        last_attempt_at: catalog.last_attempt_at,
+        last_error: catalog.last_error,
+        consecutive_failures: catalog.consecutive_failures,
+        next_retry_at: catalog.next_retry_at,
+        probe_generation: catalog.probe_generation,
     }
 }
 
@@ -2622,6 +2627,13 @@ impl Store {
 
     pub fn ensure_agent_models_loaded(&self, kind: ProviderKind) {
         self.call_or_log("ensure_agent_models_loaded", json!({ "provider": kind }));
+    }
+
+    pub fn refresh_agent_models(&self, kind: ProviderKind) {
+        self.call_or_log(
+            "refresh_agent_models",
+            json!({ "provider": kind, "force": true }),
+        );
     }
 
     pub fn ensure_agent_model_efforts_loaded(&self, kind: ProviderKind, model: &ModelInfo) {

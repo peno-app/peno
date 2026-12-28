@@ -168,6 +168,7 @@ fn start_app_with_root(
         std::env::set_var("NSH_PENO_HOME", &home);
         std::env::set_var("NSH_FAKE_CLAUDE_LOG", &log);
         std::env::remove_var("NSH_FAKE_PI_LOG");
+        std::env::remove_var("NSH_FAKE_PI_MODELS");
         std::env::remove_var("NSH_FAKE_CODEX_LOG");
         std::env::remove_var("NSH_FAKE_ACP_LOG");
         std::env::remove_var("NSH_FAKE_ACP_FORCE_PERMISSION");

@@ -258,6 +258,21 @@ pub struct AgentModelCatalog {
     pub cli_version: Option<String>,
     /// When the last probe failed without producing a listing.
     pub failed_at: Option<u64>,
+    /// When any probe was last attempted (success, failure, or empty result).
+    #[serde(default)]
+    pub last_attempt_at: Option<u64>,
+    /// Human-readable reason the last probe failed, when it did.
+    #[serde(default)]
+    pub last_error: Option<String>,
+    /// Consecutive failed/empty probes since the last successful listing.
+    #[serde(default)]
+    pub consecutive_failures: u32,
+    /// Earliest time the next probe may run after failure backoff.
+    #[serde(default)]
+    pub next_retry_at: Option<u64>,
+    /// Monotonic generation used to discard stale probe results.
+    #[serde(default)]
+    pub probe_generation: u64,
 }
 
 /// Where a session's model catalog came from.

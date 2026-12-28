@@ -421,23 +421,31 @@ def main():
                 },
             )
         elif kind == "get_available_models":
-            respond(
-                cmd,
-                data={
-                    "models": [
-                        {
-                            "id": "fake-pi-model",
-                            "name": "Fake Pi One",
-                            "provider": "fake",
-                        },
-                        {
-                            "id": "fake-pi-two",
-                            "name": "Fake Pi Two",
-                            "provider": "fake",
-                        },
-                    ]
-                },
-            )
+            listed = os.environ.get("NSH_FAKE_PI_MODELS")
+            if listed is None:
+                models = [
+                    {
+                        "id": "fake-pi-model",
+                        "name": "Fake Pi One",
+                        "provider": "fake",
+                    },
+                    {
+                        "id": "fake-pi-two",
+                        "name": "Fake Pi Two",
+                        "provider": "fake",
+                    },
+                ]
+            else:
+                models = [
+                    {
+                        "id": model_id,
+                        "name": model_id,
+                        "provider": "fake",
+                    }
+                    for model_id in (part.strip() for part in listed.split(","))
+                    if model_id
+                ]
+            respond(cmd, data={"models": models})
         elif kind == "get_available_thinking_levels":
             respond(cmd, data={"levels": THINKING_LEVELS})
         elif kind == "set_thinking_level":
