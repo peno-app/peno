@@ -1,0 +1,95 @@
+#!/usr/bin/env bash
+# Build and package a Linux x86_64 release into OUT.
+# Usage: scripts/package-linux-release <version> <build> <out>
+set -euo pipefail
+
+fail() {
+    echo "error: $*" >&2
+    exit 1
+}
+
+if [[ $# -ne 3 ]]; then
+    echo "usage: scripts/package-linux-release <version> <build> <out>" >&2
+    exit 2
+fi
+
+version=$1
+build=$2
+out_arg=$3
+
+[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "version must be X.Y.Z (got: $version)"
+[[ "$build" =~ ^[0-9]+$ ]] || fail "build must be a non-negative integer (got: $build)"
+[[ "$(uname -s)" == "Linux" ]] || fail "this script packages Linux releases on Linux only"
+[[ "$(uname -m)" == "x86_64" ]] || fail "this script packages Linux x86_64 releases on x86_64 only"
+
+for tool in cargo nsh python3 tar; do
+    command -v "$tool" >/dev/null 2>&1 || fail "required command not found: $tool"
+done
+
+root=$(unset CDPATH; cd -- "$(dirname -- "$0")/.." && pwd)
+mkdir -p "$out_arg"
+out=$(unset CDPATH; cd -- "$out_arg" && pwd)
+archive="$out/Peno-${version}-linux-x86_64.tar.gz"
+
+echo "Building peno-daemon (release)..."
+cargo build --manifest-path "$root/daemon/Cargo.toml" --locked --release --bin peno-daemon
+daemon="$root/daemon/target/release/peno-daemon"
+[[ -f "$daemon" ]] || fail "peno-daemon build did not produce $daemon"
+
+echo "Packaging Peno ${version} (${build}) for Linux..."
+"$root/scripts/desktop" nsh package --target linux \
+    --app-version "$version" --build "$build" -o "$out"
+
+app_dir=
+shopt -s nullglob
+for dir in "$out"/*/; do
+    dir=${dir%/}
+    if [[ -f "$dir/nsh/assets/nsh-updater.json" ]]; then
+        app_dir=$dir
+        break
+    fi
+done
+[[ -n "$app_dir" ]] || fail "nsh package did not create an app directory with nsh/assets/nsh-updater.json in $out"
+
+echo "Injecting peno-daemon and checking the packaged app..."
+cp "$daemon" "$app_dir/peno-daemon"
+chmod +x "$app_dir/peno-daemon"
+[[ -s "$app_dir/peno-daemon" ]] || fail "daemon missing from the Linux app directory"
+
+python3 - "$app_dir/nsh/assets/nsh-updater.json" "$version" "$build" <<'PY'
+import json, pathlib, sys
+path, version, build = sys.argv[1], sys.argv[2], int(sys.argv[3])
+cfg = json.load(open(path))
+assert cfg["id"] == "app.peno.desktop", cfg
+assert cfg["version"] == version, cfg
+assert int(cfg["build"]) == build, cfg
+assert cfg["github"] == "peno-app/peno", cfg
+assert cfg.get("publicKey"), cfg
+app = pathlib.Path(path).parents[2]
+exes = [p for p in app.iterdir() if p.is_file() and p.name != "peno-daemon" and (p.stat().st_mode & 0o111)]
+assert exes, f"no executable found in {app}"
+assert any(p.read_bytes()[:4] == b"\x7fELF" for p in exes), "app executable is not an ELF binary"
+PY
+
+rm -f "$out/Peno.tar.gz" "$out"/Peno-*-linux-*.tar.gz "$archive"
+COPYFILE_DISABLE=1 tar -czf "$archive" -C "$out" "$(basename "$app_dir")"
+[[ -s "$archive" ]] || fail "failed to write $archive"
+
+unpack=$(mktemp -d "${TMPDIR:-/tmp}/peno-package.XXXXXX")
+trap 'rm -rf "$unpack"' EXIT INT TERM
+tar -xzf "$archive" -C "$unpack"
+python3 - "$unpack" <<'PY'
+import pathlib, sys
+root = pathlib.Path(sys.argv[1])
+apps = [p for p in root.iterdir() if p.is_dir()]
+assert len(apps) == 1, f"expected one top-level app directory, found {apps}"
+app = apps[0]
+assert (app / "peno-daemon").is_file(), "daemon missing from update archive"
+cfg = app / "nsh/assets/nsh-updater.json"
+assert cfg.is_file(), "nsh-updater.json missing from update archive"
+assert (app / "peno-daemon").read_bytes()[:4] == b"\x7fELF", "daemon is not a Linux ELF binary"
+PY
+rm -rf "$unpack"
+trap - EXIT INT TERM
+
+ls -lh "$archive"

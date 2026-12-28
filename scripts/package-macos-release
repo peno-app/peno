@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# Build and package a macOS arm64 release into OUT.
-# Usage: scripts/package-macos-release <version> <build> <out>
+# Build, sign, optionally notarize and package one macOS architecture release into OUT.
+# Usage: scripts/package-macos-release <version> <build> <out> [arm64|x64] [--notarize]
+# Set PENO_MACOS_SIGN to a Developer ID Application identity for release signing
+# (defaults to ad hoc "-"). --notarize requires a real identity and the `asc` CLI.
 set -euo pipefail
 
 fail() {
@@ -8,34 +10,102 @@ fail() {
     exit 1
 }
 
-if [[ $# -ne 3 ]]; then
-    echo "usage: scripts/package-macos-release <version> <build> <out>" >&2
+usage() {
+    echo "usage: scripts/package-macos-release <version> <build> <out> [arm64|x64] [--notarize]" >&2
     exit 2
-fi
+}
 
+[[ $# -ge 3 ]] || usage
 version=$1
 build=$2
 out_arg=$3
+shift 3
+
+arch=
+notarize=0
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        arm64|x64)
+            [[ -z "$arch" ]] || fail "architecture specified more than once"
+            arch=$1
+            shift
+            ;;
+        --notarize)
+            notarize=1
+            shift
+            ;;
+        -h|--help)
+            usage
+            ;;
+        *)
+            fail "unknown argument: $1"
+            ;;
+    esac
+done
 
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "version must be X.Y.Z (got: $version)"
 [[ "$build" =~ ^[0-9]+$ ]] || fail "build must be a non-negative integer (got: $build)"
 [[ "$(uname -s)" == "Darwin" ]] || fail "this script packages macOS releases on macOS only"
+
+if [[ -z "$arch" ]]; then
+    case "$(uname -m)" in
+        arm64) arch=arm64 ;;
+        x86_64) arch=x64 ;;
+        *) fail "unsupported host architecture: $(uname -m)" ;;
+    esac
+fi
+
+case "$arch" in
+    arm64)
+        nsh_arch=arm64
+        rust_target=aarch64-apple-darwin
+        platform=macos-aarch64
+        zip_arch=arm64
+        ;;
+    x64)
+        nsh_arch=x86_64
+        rust_target=x86_64-apple-darwin
+        platform=macos-x86_64
+        zip_arch=x64
+        ;;
+    *) fail "unsupported architecture: $arch" ;;
+esac
+
+identity=${PENO_MACOS_SIGN:--}
+if [[ "$notarize" -eq 1 && "$identity" == "-" ]]; then
+    fail "--notarize needs a Developer ID Application identity in PENO_MACOS_SIGN"
+fi
+
 for tool in cargo nsh python3 codesign ditto tar; do
     command -v "$tool" >/dev/null 2>&1 || fail "required command not found: $tool"
 done
+if [[ "$notarize" -eq 1 ]]; then
+    command -v asc >/dev/null 2>&1 || fail "required command not found: asc"
+fi
+
+if command -v rustup >/dev/null 2>&1; then
+    if ! rustup target list --installed | grep -qx "$rust_target"; then
+        fail "Rust target $rust_target is not installed; run: rustup target add $rust_target"
+    fi
+fi
 
 root=$(unset CDPATH; cd -- "$(dirname -- "$0")/.." && pwd)
 mkdir -p "$out_arg"
 out=$(unset CDPATH; cd -- "$out_arg" && pwd)
 app="$out/Peno.app"
-archive="$out/Peno-${version}-macos-aarch64.tar.gz"
-zip="$out/Peno-${version}-macos-arm64.zip"
+archive="$out/Peno-${version}-${platform}.tar.gz"
+zip="$out/Peno-${version}-macos-${zip_arch}.zip"
 
-echo "Building peno-daemon (release)..."
-cargo build --manifest-path "$root/daemon/Cargo.toml" --locked --release --bin peno-daemon
+echo "Building peno-daemon ($rust_target, release)..."
+cargo build --manifest-path "$root/daemon/Cargo.toml" --locked --release \
+    --bin peno-daemon --target "$rust_target"
+daemon="$root/daemon/target/$rust_target/release/peno-daemon"
+[[ -f "$daemon" ]] || fail "peno-daemon build did not produce $daemon"
 
-echo "Packaging Peno.app ${version} (${build})..."
-"$root/scripts/desktop" nsh package --target macos --arch arm64 --sign - \
+echo "Packaging Peno.app ${version} (${build}, ${arch})..."
+rm -rf "$app"
+rm -f "$archive" "$zip"
+"$root/scripts/desktop" nsh package --target macos --arch "$nsh_arch" --sign "$identity" \
     --app-version "$version" --build "$build" -o "$out"
 [[ -d "$app" ]] || fail "nsh package did not create $app"
 
@@ -50,17 +120,33 @@ assert cfg.get("publicKey"), cfg
 PY
 
 echo "Injecting peno-daemon and signing Peno.app..."
-cp "$root/daemon/target/release/peno-daemon" "$app/Contents/MacOS/peno-daemon"
+cp "$daemon" "$app/Contents/MacOS/peno-daemon"
 chmod +x "$app/Contents/MacOS/peno-daemon"
-codesign --force --sign - --timestamp=none "$app/Contents/MacOS/peno-daemon"
-codesign --force --sign - --timestamp=none --preserve-metadata=entitlements,flags "$app"
+if [[ "$identity" == "-" ]]; then
+    codesign --force --sign - --timestamp=none "$app/Contents/MacOS/peno-daemon"
+    codesign --force --sign - --timestamp=none \
+        --preserve-metadata=entitlements,flags "$app"
+else
+    codesign --force --sign "$identity" --options runtime --timestamp \
+        "$app/Contents/MacOS/peno-daemon"
+    codesign --force --sign "$identity" --options runtime --timestamp \
+        --preserve-metadata=entitlements,flags "$app"
+fi
 codesign --verify --deep --strict "$app"
 
-for file in "$out"/Peno-"${version}"-macos-*.tar.gz; do
-    if [[ -e "$file" ]]; then
-        rm -f "$file"
-    fi
-done
+if [[ "$notarize" -eq 1 ]]; then
+    echo "Notarizing Peno.app (${arch}) with asc..."
+    notary_dir=$(mktemp -d "${TMPDIR:-/tmp}/peno-notary.XXXXXX")
+    notary_zip="$notary_dir/Peno-${version}-macos-${zip_arch}.zip"
+    ditto -c -k --keepParent "$app" "$notary_zip"
+    asc notarization submit --file "$notary_zip" --wait --timeout 1h
+    asc notarization staple --file "$app" --confirm
+    asc notarization validate --file "$app"
+    rm -rf "$notary_dir"
+    codesign --verify --deep --strict "$app"
+fi
+
+echo "Writing update archive and download zip..."
 COPYFILE_DISABLE=1 tar -czf "$archive" -C "$out" Peno.app
 
 unpack=$(mktemp -d "${TMPDIR:-/tmp}/peno-package.XXXXXX")
@@ -68,6 +154,9 @@ trap 'rm -rf "$unpack"' EXIT INT TERM
 tar -xzf "$archive" -C "$unpack"
 codesign --verify --deep --strict "$unpack/Peno.app"
 [[ -x "$unpack/Peno.app/Contents/MacOS/peno-daemon" ]] || fail "daemon missing from update archive"
+if [[ "$notarize" -eq 1 ]]; then
+    asc notarization validate --file "$unpack/Peno.app"
+fi
 rm -rf "$unpack"
 trap - EXIT INT TERM
 

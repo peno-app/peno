@@ -1069,11 +1069,16 @@ See the [integration tests](../tests/README.md) for local verification and the
 - `apps/desktop/nsh.json` carries `updater.github = "peno-app/peno"` and the Ed25519 public key;
   `nsh package` bakes them into `Contents/Resources/nsh/assets/nsh-updater.json` together with the
   version and build number.
-- The desktop `Release` workflow (`.github/workflows/release.yml`) builds the ad-hoc signed macOS
-  app and Windows x64 archive on a `vX.Y.Z` tag, uploads `Peno-<version>-macos-aarch64.tar.gz`,
-  `Peno-<version>-macos-arm64.zip` and `Peno-<version>-windows-x86_64.zip` to a draft Release,
-  then runs `scripts/publish-release` to sign the desktop `latest.json` with `NSH_UPDATE_KEY`
-  (`latest.json.sig`), write `SHA256SUMS`, publish the Release and verify the assets.
+- The desktop `Release` workflow (`.github/workflows/release.yml`) builds the Windows x64 and
+  Linux x64 apps on a `vX.Y.Z` tag and uploads `Peno-<version>-windows-x86_64.zip` and
+  `Peno-<version>-linux-x86_64.tar.gz` to a draft Release. macOS arm64 and x64 are built, signed
+  with a Developer ID Application identity, notarized and stapled locally through `asc`
+  (`scripts/release-macos-local`), which uploads `Peno-<version>-macos-aarch64.tar.gz`,
+  `Peno-<version>-macos-arm64.zip`, `Peno-<version>-macos-x86_64.tar.gz` and
+  `Peno-<version>-macos-x64.zip`. Once every platform asset is on the draft, dispatching the
+  workflow on the tag with `publish_only=true` runs `scripts/publish-release` to sign the desktop
+  `latest.json` with `NSH_UPDATE_KEY` (`latest.json.sig`), write `SHA256SUMS`, publish the Release
+  and verify all assets.
 - Android releases independently in `.github/workflows/android-release.yml` from an
   `android-vX.Y.Z` tag, with its own version line, draft/publish jobs and mobile update manifest.
   It builds the release-keystore-signed APK, publishes `peno-mobile-<version>-android.apk` with
@@ -1088,7 +1093,9 @@ See the [integration tests](../tests/README.md) for local verification and the
 - Dev builds and tests have no packaged updater config, so the Updates card reports that checks are
   available only in packaged builds. Updates are refused while sessions are running, and the app
   must live in a writable directory.
-- Desktop self-updates target macOS arm64 and Windows x64. Packaged Android APKs use NSH's Android
+- Desktop self-updates target macOS arm64, macOS x86_64, Windows x86_64 and Linux x86_64.
+  Linux packages are GTK 4 (`libgtk-4-1` / `gtk4` >= 4.14) and glibc based; the updater replaces
+  the unpacked app directory. Packaged Android APKs use NSH's Android
   updater: `apps/mobile/nsh.json` points `updater.url` at the signed mobile manifest on the
   `android-latest` feed, checks quietly on launch, and exposes Check for updates in Devices →
   About. Installing verifies the APK against the signed manifest, prompts for the Android

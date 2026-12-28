@@ -37,17 +37,17 @@ you continue the same sessions from your phone.
   delete, pin/archive and resume from provider history.
 - **Settings** — detect, enable and configure local agent CLIs, choose the default agent/model, and
   set theme and language.
-- **Updates** — packaged desktop builds check for signed releases on launch and from Settings →
-  About, verify the manifest signature and archive checksum, then install and restart. Android
-  APKs check their signed mobile feed on launch and from Devices → About, then hand off to the
-  system installer.
+- **Updates** — packaged desktop builds (macOS arm64/Intel, Windows x64, Linux x64) check for
+  signed releases on launch and from Settings → About, verify the manifest signature and archive
+  checksum, then install and restart. Android APKs check their signed mobile feed on launch and
+  from Devices → About, then hand off to the system installer.
 - **Mobile remote control** — pair a phone to watch live sessions, send prompts and attachments,
   answer approvals and switch between multiple desktops, over a relay or an opt-in LAN direct
   connection.
 
 ## Get started
 
-Peno currently targets macOS (AppKit). A supported agent CLI must be installed and signed in:
+Peno targets macOS (AppKit), Windows and Linux desktops. A supported agent CLI must be installed and signed in:
 `claude`, `pi`, `codex`, `qodercli`, `codebuddy`, `agy`, `command-code`, `opencode`, `dsh` or
 `fx`.
 
@@ -150,4 +150,4 @@ docs/development.md        Local development, mobile simulator and testing guide
 
 The [architecture guide](docs/architecture.md) describes the daemon/session split, relay protocol
 and mobile link. Planned work includes git worktree isolation, diff review, an embedded terminal,
-multi-agent orchestration, MCP management UI and Windows/Linux desktop support.
+multi-agent orchestration and MCP management UI.

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Sign the desktop update manifest, publish a Peno draft release and verify the result.
-# Requires a vX.Y.Z draft release with the macOS arm64 archives and the Windows
-# x64 archive already uploaded. Android releases are independent; see
+# Requires a vX.Y.Z draft release with the macOS arm64/x64, Windows x64 and
+# Linux x64 archives already uploaded. Android releases are independent; see
 # scripts/publish-android-release.
 # Usage: scripts/publish-release <tag> --key <update-secret-file>
 set -euo pipefail
@@ -57,9 +57,12 @@ root=$(unset CDPATH; cd -- "$(dirname -- "$0")/.." && pwd)
 [[ -f "$key" && -s "$key" ]] || fail "update signing key file not found or empty: $key"
 key=$(unset CDPATH; cd -- "$(dirname -- "$key")" && pwd)/$(basename -- "$key")
 
-archive="Peno-${version}-macos-aarch64.tar.gz"
-zip="Peno-${version}-macos-arm64.zip"
+archive_arm64="Peno-${version}-macos-aarch64.tar.gz"
+zip_arm64="Peno-${version}-macos-arm64.zip"
+archive_x64="Peno-${version}-macos-x86_64.tar.gz"
+zip_x64="Peno-${version}-macos-x64.zip"
 win_archive="Peno-${version}-windows-x86_64.zip"
+linux_archive="Peno-${version}-linux-x86_64.tar.gz"
 
 state=$(gh release view "$tag" --json isDraft,isPrerelease --jq '"\(.isDraft) \(.isPrerelease)"' 2>/dev/null) \
     || fail "draft release $tag not found; let the Release workflow open it first"
@@ -67,11 +70,12 @@ state=$(gh release view "$tag" --json isDraft,isPrerelease --jq '"\(.isDraft) \(
 
 assets=$(gh release view "$tag" --json assets --jq '.assets[].name') \
     || fail "cannot read draft release assets"
-for required in "$archive" "$zip" "$win_archive"; do
+for required in "$archive_arm64" "$zip_arm64" "$archive_x64" "$zip_x64" "$win_archive" "$linux_archive"; do
     if ! grep -qxF "$required" <<< "$assets"; then
         case "$required" in
             "$win_archive") fail "draft release $tag is missing $required; let the Windows job finish and upload it first" ;;
-            *) fail "draft release $tag is missing $required; upload the macOS assets first (scripts/release-macos-local $tag --upload-only)" ;;
+            "$linux_archive") fail "draft release $tag is missing $required; let the Linux job finish and upload it first" ;;
+            *) fail "draft release $tag is missing $required; upload the local macOS arm64/x64 assets first (scripts/release-macos-local $tag --upload-only)" ;;
         esac
     fi
 done
@@ -101,22 +105,26 @@ PY
 dist="$work/dist"
 mkdir -p "$dist"
 gh release download "$tag" \
-    --pattern "$archive" \
-    --pattern "$zip" \
+    --pattern "$archive_arm64" \
+    --pattern "$zip_arm64" \
+    --pattern "$archive_x64" \
+    --pattern "$zip_x64" \
     --pattern "$win_archive" \
+    --pattern "$linux_archive" \
     --dir "$dist"
 
 notes="$work/notes.md"
 gh release view "$tag" --json body --jq '.body // ""' > "$notes"
+archives=("$dist/$archive_arm64" "$dist/$archive_x64" "$dist/$win_archive" "$dist/$linux_archive")
 if [[ -s "$notes" ]]; then
-    nsh update-manifest "$dist/$archive" "$dist/$win_archive" \
+    nsh update-manifest "${archives[@]}" \
         --entry "$root/apps/desktop" \
         --key "$key" \
         --notes "$notes" \
         --base-url "https://github.com/${repo}/releases/download/${tag}" \
         -o "$dist"
 else
-    nsh update-manifest "$dist/$archive" "$dist/$win_archive" \
+    nsh update-manifest "${archives[@]}" \
         --entry "$root/apps/desktop" \
         --key "$key" \
         --base-url "https://github.com/${repo}/releases/download/${tag}" \
@@ -126,15 +134,18 @@ fi
 test -s "$dist/latest.json" || fail "update-manifest did not create latest.json"
 test -s "$dist/latest.json.sig" || fail "update-manifest did not create latest.json.sig"
 
-python3 - "$dist/latest.json" "$version" "$tag" "$repo" "$dist/$archive" "$dist/$win_archive" <<'PY'
+python3 - "$dist/latest.json" "$version" "$tag" "$repo" \
+    "$dist/$archive_arm64" "$dist/$archive_x64" "$dist/$win_archive" "$dist/$linux_archive" <<'PY'
 import hashlib, json, pathlib, sys
-manifest_path, version, tag, repo, archive_path, win_archive_path = sys.argv[1:]
+manifest_path, version, tag, repo, arm64_path, x64_path, win_path, linux_path = sys.argv[1:]
 manifest = json.load(open(manifest_path))
 assert manifest["id"] == "app.peno.desktop", manifest
 assert manifest["version"] == version, manifest
 platforms = {
-    "macos-aarch64": archive_path,
-    "windows-x86_64": win_archive_path,
+    "macos-aarch64": arm64_path,
+    "macos-x86_64": x64_path,
+    "windows-x86_64": win_path,
+    "linux-x86_64": linux_path,
 }
 for platform, path in platforms.items():
     asset = manifest["platforms"][platform]
@@ -152,7 +163,10 @@ dist, version = pathlib.Path(sys.argv[1]), sys.argv[2]
 names = [
     f"Peno-{version}-macos-aarch64.tar.gz",
     f"Peno-{version}-macos-arm64.zip",
+    f"Peno-{version}-macos-x86_64.tar.gz",
+    f"Peno-{version}-macos-x64.zip",
     f"Peno-{version}-windows-x86_64.zip",
+    f"Peno-{version}-linux-x86_64.tar.gz",
     "latest.json",
     "latest.json.sig",
 ]
@@ -168,9 +182,12 @@ gh release upload "$tag" "$dist/latest.json" "$dist/latest.json.sig" "$dist/SHA2
 assets=$(gh release view "$tag" --json assets --jq '.assets[].name') \
     || fail "cannot read draft release assets"
 for expected in \
-    "$archive" \
-    "$zip" \
+    "$archive_arm64" \
+    "$zip_arm64" \
+    "$archive_x64" \
+    "$zip_x64" \
     "$win_archive" \
+    "$linux_archive" \
     latest.json latest.json.sig SHA256SUMS; do
     grep -qxF "$expected" <<< "$assets" || fail "missing release asset: $expected"
 done

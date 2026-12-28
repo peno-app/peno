@@ -12,7 +12,7 @@ scripts/desktop nsh run                      # build peno-daemon, then launch th
 scripts/desktop cargo test                   # unit tests + e2e tests against fake CLIs
 scripts/desktop nsh test                     # Rust tests plus the App.test.tsx TSX smoke test
 scripts/desktop nsh check                    # cargo check + TypeScript type check
-scripts/desktop nsh package --target macos   # package the app
+scripts/desktop nsh package --target macos   # package the app (macOS)
 ```
 
 CI also enforces `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings` for every
@@ -44,14 +44,51 @@ banner instead of silently talking to an incompatible daemon.
 
 Desktop and Android release independently:
 
-- The `Release` workflow builds the ad-hoc signed macOS app and Windows x64 archive on a
-  non-prerelease `vX.Y.Z` tag, then publishes a GitHub Release with the signed desktop
-  `latest.json` and `latest.json.sig`. Run it by pushing a tag, or with
-  `gh workflow run release.yml --ref v1.2.3`.
-- The `Android Release` workflow builds the release-keystore-signed APK on an `android-vX.Y.Z`
-  tag, publishes its own GitHub Release with the mobile `latest.json` / `latest.json.sig`, and
-  refreshes the rolling `android-latest` update feed. Run it by pushing a tag, or with
+- **Desktop:** pushing a non-prerelease `vX.Y.Z` tag starts `Release` (`release.yml`). Its
+  `prepare` job opens a draft Release, and the `windows` and `linux` jobs build the Windows x64
+  zip and Linux x64 tarball and upload them to that draft. macOS arm64/x64 are **not** built in
+  Actions: build, sign, notarize and upload them locally (see below), then publish the draft with
+  `gh workflow run release.yml --ref v1.2.3 -f publish_only=true` (or let
+  `release-macos-local --key` publish directly). `publish_only=true` skips the builds, signs
+  `latest.json`, writes `SHA256SUMS`, publishes the Release and runs `scripts/verify-release`.
+- **Android:** pushing an `android-vX.Y.Z` tag starts `Android Release`
+  (`android-release.yml`), which builds the release-keystore-signed APK, publishes its own GitHub
+  Release with the mobile `latest.json` / `latest.json.sig`, and refreshes the rolling
+  `android-latest` update feed. Run it with
   `gh workflow run android-release.yml --ref android-v0.2.0`.
+
+### Desktop macOS build (local, notarized)
+
+macOS CI runners are not reliable for Peno, so macOS assets are produced on a Mac with a
+Developer ID Application certificate and the `asc` CLI signed in (see `asc auth doctor`):
+
+```sh
+export PENO_MACOS_SIGN="Developer ID Application: <Name> (<TEAM_ID>)"
+rustup target add x86_64-apple-darwin   # needed on an Apple Silicon Mac for the x64 package
+scripts/release-macos-local v1.2.3 --key keys/update.secret
+```
+
+`release-macos-local` builds and notarizes both architectures via
+`scripts/package-macos-release <version> <build> <out> <arm64|x64> --notarize`, uploads the four
+macOS assets to the draft, then calls `scripts/publish-release`. To upload only and publish
+through CI instead:
+
+```sh
+scripts/release-macos-local v1.2.3 --upload-only
+gh workflow run release.yml --ref v1.2.3 -f publish_only=true
+```
+
+`package-macos-release` needs `arm64` and `x64` Rust targets, signs the app and daemon with
+`PENO_MACOS_SIGN`, submits a temporary zip through `asc notarization submit --wait`, staples and
+validates the `.app`, then writes the update archive and download zip. Without `PENO_MACOS_SIGN`
+it falls back to ad hoc signing, which cannot be notarized. `--notarize` requires both the
+identity and `asc`.
+
+The Windows and Linux jobs can be checked without opening a release with `dry_run=true`:
+
+```sh
+gh workflow run release.yml --ref <branch> -f dry_run=true
+```
 
 Before the first release, add the shared update signing key to repository secrets:
 
@@ -71,51 +108,32 @@ upload. Releases signed with different keys cannot upgrade one another. APKs pub
 Android in-app updates were added need one manual install of an updater-enabled build; later
 `android-v*` releases update through the signed mobile manifest.
 
-Verify published releases after the workflows finish:
+Verify published releases after they are live:
 
 ```sh
 scripts/verify-release v1.2.3
 scripts/verify-android-release android-v0.2.0
 ```
 
-`verify-release` checks the desktop archives, desktop manifest signature and checksums.
-`verify-android-release` checks the Android APK signer certificate against
+`verify-release` checks the macOS arm64/x64, Windows x64 and Linux x64 archives, checksums,
+desktop manifest signature against `apps/desktop/nsh.json`, and updater config inside the packaged
+apps. `verify-android-release` checks the Android APK signer certificate against
 `scripts/apk-release-cert.sha256` (pass `--apk-cert-sha256` to override), the mobile manifest
 signature and checksums, and that the `android-latest` feed matches the published release. It
 finds `apksigner` on `PATH`, under `ANDROID_HOME` / `ANDROID_SDK_ROOT`, or in
 `~/Library/Android/sdk`.
 
-When GitHub's macOS runners are unavailable, the macOS assets can be built locally and used to
-complete an existing desktop draft Release:
-
-```sh
-scripts/release-macos-local v1.2.3 --key keys/update.secret
-```
-
-To keep signing and publishing on CI, upload only the macOS assets and run the publish-only job:
-
-```sh
-scripts/release-macos-local v1.2.3 --upload-only
-gh workflow run release.yml --ref v1.2.3 -f publish_only=true
-```
-
 `publish_only=true` skips the desktop build jobs and only publishes the existing draft; it also
 recovers a failed or cancelled `publish` job without rebuilding. The Android workflow has the same
 `publish_only` input for its own draft release.
 
-To test packaging on a branch without creating or publishing a release, run either workflow with
-`dry_run=true`; it builds the platform assets and uploads them as workflow artifacts:
-
-```sh
-gh workflow run release.yml --ref <branch> -f dry_run=true
-gh workflow run android-release.yml --ref <branch> -f dry_run=true
-```
-
-The project scripts are shared tooling; `scripts/package-macos-release` is the shared macOS
-packaging step, `scripts/package-windows-release` the Windows x64 packaging step (Windows runner
-only), `scripts/publish-release` signs and publishes desktop releases (used by both CI and the
-local fallback), and `scripts/publish-android-release` signs and publishes Android releases and
-refreshes the mobile update feed. Never print or commit secret values.
+The project scripts are shared tooling; `scripts/package-macos-release` packages one macOS
+architecture (arm64 or x64) locally with optional notarization, `scripts/package-windows-release`
+packages the Windows x64 zip on Windows, `scripts/package-linux-release` packages the Linux x64
+tarball on x86_64 Linux, `scripts/release-macos-local` builds and notarizes both macOS
+architectures and uploads them, `scripts/publish-release` signs and publishes desktop releases,
+and `scripts/publish-android-release` signs and publishes Android releases and refreshes the
+mobile update feed. Never print or commit secret values.
 
 For iOS TestFlight and App Store releases, signing setup, screenshots, and App Store Connect
 metadata, see [ios-release.md](ios-release.md).
