@@ -23,8 +23,8 @@ Peno V2 pairs a 76 pt charcoal destination rail with a resizable session directo
   the refresh icon (static with reduced motion) without placeholder providers. Show only
   daemon-reported accounts. Keep readings in place on refresh and show errors beside them.
 - Directory resize follows the pointer. Hiding the directory preserves query, selection
-  and scroll; the rail, search shortcut and session destination restore access. The logo
-  opens a folder with the same 120 ms hover and press feedback as the destinations.
+  and scroll; the rail, search shortcut and session destination restore access. The rail
+  logo is decorative, with no hover, press or keyboard focus.
   Searching expands matches locally and updates the result count in place; clearing
   the query restores saved folds. Disclosure motion uses the same 140 ms chevron.
 - The session header, menu bar and directory open one centered rename dialog by target ID,

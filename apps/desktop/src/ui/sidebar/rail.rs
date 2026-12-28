@@ -160,24 +160,19 @@ pub(super) fn navigation(
                 .window_drag(true),
         )
         .child(
-            button()
-                .test_id("rail-open-folder")
-                .accessibility_label(|| Some(tr("Open project folder…", "打开项目文件夹…").into()))
-                .tooltip(tooltip().child(icon_tooltip(|| tr("Open folder…", "打开文件夹…"))))
+            view()
                 .w(px(60.0))
                 .h(px(56.0))
                 .flex_none()
                 .mb(move || px(if window().height.0 < 600.0 { 0.0 } else { 20.0 }))
-                .rounded_xl()
                 .items_center()
                 .justify_center()
-                .transition_colors()
-                .duration(feedback_ms)
-                .hover(|s| s.bg(move || rail_foreground().opacity(0.07)))
-                .active(|s| s.bg(move || rail_foreground().opacity(0.18)))
-                .focus_visible(|s| s.outline(px(2.0)).outline_color(brand_accent))
-                .on_press(move || store.open_folder_dialog())
-                .child(image(asset!("logo.png")).size(px(52.0)).accessible(false)),
+                .child(
+                    image(asset!("logo.png"))
+                        .test_id("rail-logo")
+                        .size(px(52.0))
+                        .accessible(false),
+                ),
         )
         .child(item(Main(Sessions)))
         .child(item(Main(Schedule)))

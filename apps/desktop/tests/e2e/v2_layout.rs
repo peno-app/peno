@@ -34,7 +34,9 @@ fn v2_rail_survives_directory_and_drafts_follow_the_existing_sessions() {
             .selected
     );
 
-    app.press("id:rail-open-folder").unwrap();
+    app.wait_for("id:rail-logo").unwrap();
+    assert!(app.screen().press_target("id:rail-logo").unwrap().is_none());
+    app.press("id:welcome-open-folder").unwrap();
     app.wait_for("id:new-session-intro").unwrap();
     app.type_text("id:composer-input", "keep this V2 draft")
         .unwrap();

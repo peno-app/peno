@@ -452,7 +452,7 @@ fn reopening_a_project_after_a_standalone_bot_selects_the_project() -> Result<()
     app.press("id:bots-open")?;
     app.wait_for("id:bot-row-1")?;
     app.on_open_dialog(vec![project])?;
-    app.press("id:rail-open-folder")?;
+    app.press_key("cmd+o")?;
     app.wait_for("id:sidebar >> text:Sessions")?;
     app.wait_for("id:main-pane >> text:project")?;
     app.wait_for(input_selector())?;

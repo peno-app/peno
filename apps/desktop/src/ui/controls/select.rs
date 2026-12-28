@@ -1,7 +1,7 @@
 //! Select triggers and app-styled select popups.
 
 use nsh_base::theme;
-use nsh_base::{SelectEntry, SelectEvent, SelectItem, select};
+use nsh_base::{SelectElement, SelectEntry, SelectEvent, SelectItem, select};
 use nsh_core::prelude::*;
 
 use super::quiet_trigger;
@@ -152,7 +152,7 @@ pub(crate) fn app_select(
     empty_label: impl Fn() -> String + 'static,
     render_item: impl Fn(&SelectEntry) -> AnyElement + 'static,
     trigger: impl IntoElement,
-) -> impl IntoElement {
+) -> SelectElement {
     let picker = select()
         .items(items)
         .value(value)

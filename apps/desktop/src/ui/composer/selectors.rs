@@ -178,7 +178,8 @@ fn session_config_panel(
                     results.scroll_to_offset(px(0.0), false);
                 })))
         .child(scroll().element_ref(&results).w_full().max_h(move || px((window().height.0 * 0.46).clamp(156.0, 360.0))).child(
-            view().test_id("model-section").w_full()
+            // Keep row fills and hit targets clear of the overlay scrollbar.
+            view().test_id("model-section").w_full().pr_3()
                 .child(when(move || matches.with(Vec::is_empty), move || {
                     text(move || tr("No matching agents or models", "没有匹配的智能体或模型"))
                         .p_3().text_sm().text_color(move || theme().muted_foreground)
@@ -337,6 +338,8 @@ pub(super) fn permission_select(
             },
         ),
     )
+    // Select measures titles, not the longer permission descriptions.
+    .popup_class("w-96")
 }
 
 fn short_permission_label(mode: PermissionMode) -> String {

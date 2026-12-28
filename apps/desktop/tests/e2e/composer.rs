@@ -83,6 +83,43 @@ fn composer_controls_show_border_only_on_hover() {
 }
 
 #[test]
+fn composer_pickers_leave_room_for_descriptions_and_scrollbar() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _project, _log) =
+        start_app_with_os("picker-layout", Some(nsh_core::platform::Os::MacOs));
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+
+    let bounds =
+        |app: &Headless, selector: &str| app.screen().layout(selector).unwrap().unwrap().bounds;
+    let trigger = bounds(&app, "id:permission-select");
+    app.press("id:permission-select").unwrap();
+    let option = "id:permission-option-full-access";
+    app.wait_for(option).unwrap();
+    let row = bounds(&app, option);
+    assert!(
+        row.size.width >= px(360.0),
+        "narrow permission row: {row:?}"
+    );
+    assert!(trigger.size.width < row.size.width);
+    app.press_key("escape").unwrap();
+    app.wait_for_gone(option, std::time::Duration::from_secs(2))
+        .unwrap();
+
+    open_session_picker(&mut app);
+    app.wait_for("id:model-option-sonnet").unwrap();
+    let section = bounds(&app, "id:model-section");
+    for selector in ["id:agent-option-claude", "id:model-option-sonnet"] {
+        let row = bounds(&app, selector);
+        assert!(
+            section.right() - row.right() >= px(12.0),
+            "{selector} overlaps the scrollbar lane: {row:?} in {section:?}"
+        );
+    }
+}
+
+#[test]
 fn branch_chip_has_no_background_on_hover() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let (mut app, project, _log) =
