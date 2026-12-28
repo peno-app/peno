@@ -129,12 +129,23 @@ fn wait_for_state(app: &mut Headless, data_dir: &Path, needle: &str) {
     }
 }
 
+// The input can mount before NSH applies the restored session's controlled value.
+// Match the field itself, not a sidebar title containing the same draft text.
+fn wait_for_draft(app: &mut Headless, expected: &str) -> Result<(), String> {
+    app.wait_until(
+        "composer draft restored",
+        Duration::from_secs(5),
+        |screen| screen.input_field_text(input_selector()).ok().flatten() == Some(expected),
+    )
+}
+
 #[test]
 fn bot_tab_keeps_search_and_chat_separate_from_project_sessions() -> Result<(), String> {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let (mut app, data_dir, project, _) = start_bot_app("navigation");
     open_folder(&mut app, &project);
     app.type_text(input_selector(), "Project draft")?;
+    wait_for_draft(&mut app, "Project draft")?;
     app.type_text("id:sidebar-search", "Project")?;
     assert!(!app.shows("id:bot-new"));
     app.press("id:sidebar-hide")?;
@@ -159,6 +170,7 @@ fn bot_tab_keeps_search_and_chat_separate_from_project_sessions() -> Result<(), 
     app.wait_for("id:bot-row-1")?;
     app.wait_for(input_selector())?;
     app.type_text(input_selector(), "Bot draft")?;
+    wait_for_draft(&mut app, "Bot draft")?;
     app.type_text("id:sidebar-search", "Project")?;
     app.wait_for("No matches")?;
     app.press("id:sidebar-search-empty-clear")?;
@@ -168,28 +180,20 @@ fn bot_tab_keeps_search_and_chat_separate_from_project_sessions() -> Result<(), 
 
     app.press("id:sessions-open")?;
     app.wait_for("id:workspaces-section")?;
-    app.wait_for(input_selector())?;
+    wait_for_draft(&mut app, "Project draft")?;
     assert!(!app.screen().matches("id:bot-row-1")?);
     assert_eq!(
         app.screen().input_field_text("id:sidebar-search")?,
         Some("Project")
     );
-    assert_eq!(
-        app.screen().input_field_text(input_selector())?,
-        Some("Project draft")
-    );
     app.press("id:usage-open")?;
     app.press("id:bots-open")?;
     app.wait_for("id:bot-row-1")?;
-    app.wait_for(input_selector())?;
-    assert!(!app.shows("id:usage-window"));
+    wait_for_draft(&mut app, "Bot draft")?;
+    assert!(!app.screen().matches("id:usage-window")?);
     assert_eq!(
         app.screen().input_field_text("id:sidebar-search")?,
         Some("watch ci")
-    );
-    assert_eq!(
-        app.screen().input_field_text(input_selector())?,
-        Some("Bot draft")
     );
     let _ = std::fs::remove_dir_all(&data_dir);
     Ok(())
