@@ -1073,9 +1073,9 @@ See the [integration tests](../tests/README.md) for local verification and the
   Linux x64 apps on a `vX.Y.Z` tag and uploads `Peno-<version>-windows-x86_64.zip` and
   `Peno-<version>-linux-x86_64.tar.gz` to a draft Release. macOS arm64 and x64 are built, signed
   with a Developer ID Application identity, notarized and stapled locally through `asc`
-  (`scripts/release-macos-local`), which uploads `Peno-<version>-macos-aarch64.tar.gz`,
-  `Peno-<version>-macos-arm64.zip`, `Peno-<version>-macos-x86_64.tar.gz` and
-  `Peno-<version>-macos-x64.zip`. Once every platform asset is on the draft, dispatching the
+  (`scripts/release-macos-local`), which uploads `Peno-<version>-macos-aarch64.zip` and
+  `Peno-<version>-macos-x86_64.zip` (the same clean, notarized zip is both the download and the
+  updater archive). Once every platform asset is on the draft, dispatching the
   workflow on the tag with `publish_only=true` runs `scripts/publish-release` to sign the desktop
   `latest.json` with `NSH_UPDATE_KEY` (`latest.json.sig`), write `SHA256SUMS`, publish the Release
   and verify all assets.

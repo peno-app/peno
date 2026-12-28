@@ -80,9 +80,10 @@ gh workflow run release.yml --ref v1.2.3 -f publish_only=true
 
 `package-macos-release` needs `arm64` and `x64` Rust targets, signs the app and daemon with
 `PENO_MACOS_SIGN`, submits a temporary zip through `asc notarization submit --wait`, staples and
-validates the `.app`, then writes the update archive and download zip. Without `PENO_MACOS_SIGN`
-it falls back to ad hoc signing, which cannot be notarized. `--notarize` requires both the
-identity and `asc`.
+validates the `.app`, then writes one clean zip per architecture (without AppleDouble `._`
+entries) used for both manual download and in-app updates. Without `PENO_MACOS_SIGN` it falls
+back to ad hoc signing, which cannot be notarized. `--notarize` requires both the identity and
+`asc`.
 
 The Windows and Linux jobs can be checked without opening a release with `dry_run=true`:
 

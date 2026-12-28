@@ -60,13 +60,11 @@ case "$arch" in
         nsh_arch=arm64
         rust_target=aarch64-apple-darwin
         platform=macos-aarch64
-        zip_arch=arm64
         ;;
     x64)
         nsh_arch=x86_64
         rust_target=x86_64-apple-darwin
         platform=macos-x86_64
-        zip_arch=x64
         ;;
     *) fail "unsupported architecture: $arch" ;;
 esac
@@ -93,8 +91,7 @@ root=$(unset CDPATH; cd -- "$(dirname -- "$0")/.." && pwd)
 mkdir -p "$out_arg"
 out=$(unset CDPATH; cd -- "$out_arg" && pwd)
 app="$out/Peno.app"
-archive="$out/Peno-${version}-${platform}.tar.gz"
-zip="$out/Peno-${version}-macos-${zip_arch}.zip"
+zip="$out/Peno-${version}-${platform}.zip"
 
 echo "Building peno-daemon ($rust_target, release)..."
 cargo build --manifest-path "$root/daemon/Cargo.toml" --locked --release \
@@ -104,7 +101,7 @@ daemon="$root/daemon/target/$rust_target/release/peno-daemon"
 
 echo "Packaging Peno.app ${version} (${build}, ${arch})..."
 rm -rf "$app"
-rm -f "$archive" "$zip"
+rm -f "$zip"
 "$root/scripts/desktop" nsh package --target macos --arch "$nsh_arch" --sign "$identity" \
     --app-version "$version" --build "$build" -o "$out"
 [[ -d "$app" ]] || fail "nsh package did not create $app"
@@ -137,7 +134,7 @@ codesign --verify --deep --strict "$app"
 if [[ "$notarize" -eq 1 ]]; then
     echo "Notarizing Peno.app (${arch}) with asc..."
     notary_dir=$(mktemp -d "${TMPDIR:-/tmp}/peno-notary.XXXXXX")
-    notary_zip="$notary_dir/Peno-${version}-macos-${zip_arch}.zip"
+    notary_zip="$notary_dir/$(basename "$zip")"
     ditto -c -k --keepParent "$app" "$notary_zip"
     asc notarization submit --file "$notary_zip" --wait --timeout 1h
     asc notarization staple --file "$app" --confirm
@@ -146,19 +143,40 @@ if [[ "$notarize" -eq 1 ]]; then
     codesign --verify --deep --strict "$app"
 fi
 
-echo "Writing update archive and download zip..."
-COPYFILE_DISABLE=1 tar -czf "$archive" -C "$out" Peno.app
+echo "Writing download/update zip..."
+# nsh package also wrote its own tar.gz update archive before daemon injection
+# and notarization; the clean zip is the only archived artifact we publish.
+rm -f "$out/Peno-${version}-${platform}.tar.gz"
+# --norsrc keeps extended attributes out of the zip as AppleDouble ._ files,
+# which would otherwise extract into the bundle and break its code signature.
+ditto -c -k --norsrc --keepParent "$app" "$zip"
+
+python3 - "$zip" <<'PY'
+import json, pathlib, sys, zipfile
+path = sys.argv[1]
+with zipfile.ZipFile(path) as zf:
+    names = zf.namelist()
+    bad = [n for n in names if "__MACOSX/" in n or pathlib.PurePosixPath(n).name.startswith("._")]
+    assert not bad, f"AppleDouble entries in zip: {bad[:5]}"
+    config_name = next((n for n in names if n.endswith("/Contents/Resources/nsh/assets/nsh-updater.json")), None)
+    assert config_name, "nsh-updater.json missing from zip"
+    cfg = json.loads(zf.read(config_name))
+    assert cfg["id"] == "app.peno.desktop", cfg
+    assert cfg["github"] == "peno-app/peno", cfg
+    assert cfg.get("publicKey"), cfg
+    assert any(n.endswith("/Contents/MacOS/peno-daemon") for n in names), "daemon missing from zip"
+    assert any("/Contents/MacOS/" in n and not n.endswith("/peno-daemon") for n in names), "app executable missing from zip"
+PY
 
 unpack=$(mktemp -d "${TMPDIR:-/tmp}/peno-package.XXXXXX")
 trap 'rm -rf "$unpack"' EXIT INT TERM
-tar -xzf "$archive" -C "$unpack"
+ditto -x -k "$zip" "$unpack"
 codesign --verify --deep --strict "$unpack/Peno.app"
-[[ -x "$unpack/Peno.app/Contents/MacOS/peno-daemon" ]] || fail "daemon missing from update archive"
+[[ -x "$unpack/Peno.app/Contents/MacOS/peno-daemon" ]] || fail "daemon missing from update zip"
 if [[ "$notarize" -eq 1 ]]; then
     asc notarization validate --file "$unpack/Peno.app"
 fi
 rm -rf "$unpack"
 trap - EXIT INT TERM
 
-ditto -c -k --keepParent "$app" "$zip"
-ls -lh "$archive" "$zip"
+ls -lh "$zip"
