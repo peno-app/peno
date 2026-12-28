@@ -42,6 +42,15 @@ Peno V2 pairs a 76 pt charcoal destination rail with a resizable session directo
 - Agent headers use a single full-row disclosure and a separate enable switch. Hover and
   press wash the entire header in 120 ms; the chevron rotates 140 ms with the native
   reveal. Reduced motion makes both instant. Switch presses never change the disclosure.
+- Settings → Agents keeps a single trailing action lane. Missing commands show a small
+  outline Install button or a guide instead of a disabled switch. Tab reaches disclosure
+  and action separately; Enter/Space installs, cancels, retries or opens the guide.
+  Desktop-owned jobs survive Settings dismissal. Use the same 120 ms hover/press wash,
+  a native spin while busy (static with reduced motion), and immediate in-place status,
+  action, failure and sign-in hint swaps. Native downloads use the same lane and spin;
+  show the official source and destination in the disclosure, with the guide as a fallback.
+  Do not reorder rows or animate the list on
+  asynchronous completion. Disabled default fields show no fallback agent or model.
 - Workspace, bot, automation and route forms use native dialogs. Keep inline errors next
   to inputs and toggle feedback local. Preserve focus return and scroll on refresh.
 - Reduced motion removes spatial movement and loops; do not rely on sound, color or

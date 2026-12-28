@@ -27,6 +27,7 @@ pub use bots::{
     BOT_DOC_MAX_CHARS, Bot, BotId, BotInput, BotSessionRef, BotSettingsTarget, default_bot_memory,
     default_bot_soul,
 };
+pub(crate) use client::install::{InstallError, InstallPhase, can_install};
 pub use client::{Store, clamp_sidebar_width};
 pub use git::{
     BranchBlocker, BranchChoices, BranchEnvironment, BranchRow, BranchSwitchError, BranchTarget,

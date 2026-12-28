@@ -40,6 +40,11 @@ nsh-app-peno-mobile = { path = "../mobile" }
 nsh-engine = "0.11"
 nsh-testing = "0.11"
 
+[target.'cfg(unix)'.dependencies]
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+rustix = { version = "1", features = ["process"] }
+tar = { version = "0.4", default-features = false }
+
 [target.'cfg(target_os = "linux")'.dependencies]
 nsh-platform-linux = { version = "0.11", default-features = false, features = ["svg", "net"] }
 

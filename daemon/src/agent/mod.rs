@@ -11,6 +11,7 @@ pub mod detect;
 pub mod dsh;
 pub mod events;
 pub mod fx;
+pub mod install;
 pub mod opencode;
 pub mod pi;
 pub mod provider;

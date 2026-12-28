@@ -34,6 +34,8 @@ use super::types::*;
 use super::workspace_drop::FolderDropPreview;
 use super::{DEFAULT_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH, MIN_SIDEBAR_WIDTH, SessionId, WorkspaceId};
 
+pub(crate) mod install;
+
 static IN_PROCESS_DAEMONS: LazyLock<Mutex<Vec<peno_daemon::local::Background>>> =
     LazyLock::new(|| Mutex::new(Vec::new()));
 
@@ -292,6 +294,7 @@ pub(crate) struct StoreInner {
     pub file_index: RefCell<HashMap<PathBuf, Vec<String>>>,
     pub skill_index: RefCell<HashMap<(PathBuf, ProviderKind), Vec<super::skills::AgentSkill>>>,
     pub agents: Signal<Vec<AgentStatus>>,
+    installs: HashMap<ProviderKind, install::InstallJob>,
     pub settings_open: Signal<bool>,
     pub settings_tab: Signal<SettingsTab>,
     rename_target: Signal<Option<RenameTarget>>,
@@ -389,6 +392,10 @@ impl Store {
                 file_index: RefCell::new(HashMap::new()),
                 skill_index: RefCell::new(HashMap::new()),
                 agents: signal(Vec::new()),
+                installs: provider::ALL_PROVIDERS
+                    .iter()
+                    .map(|&kind| (kind, install::InstallJob::new()))
+                    .collect(),
                 settings_open: signal(false),
                 settings_tab: signal(SettingsTab::General),
                 rename_target: signal(None),
@@ -2122,14 +2129,17 @@ impl Store {
         );
     }
 
-    pub fn is_status_selectable(&self, status: &AgentStatus) -> bool {
-        status.enabled
-            && (status.installed
-                || self
-                    .agent_launch_signal()
-                    .get()
+    pub(crate) fn has_agent_command(&self, status: &AgentStatus) -> bool {
+        status.installed
+            || self.agent_launch_signal().with(|configs| {
+                configs
                     .get(&status.kind)
-                    .is_some_and(LaunchConfig::has_command))
+                    .is_some_and(LaunchConfig::has_command)
+            })
+    }
+
+    pub fn is_status_selectable(&self, status: &AgentStatus) -> bool {
+        status.enabled && self.has_agent_command(status)
     }
 
     pub fn is_agent_available(&self, kind: ProviderKind) -> bool {

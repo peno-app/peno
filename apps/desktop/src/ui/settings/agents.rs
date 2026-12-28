@@ -3,6 +3,10 @@
 
 use super::*;
 use crate::agent::provider::LaunchConfig;
+use crate::state::{InstallError, InstallPhase, can_install};
+
+mod install;
+use install::{guide_button, install_action, install_feedback, install_spinner};
 use nsh_base::collapsible;
 
 const CHEVRON_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>"#;
@@ -12,7 +16,27 @@ const LOADING: &str = "__loading__";
 
 pub(super) fn agents_tab(store: Store) -> impl IntoElement {
     let default = computed(move || store.effective_default_agent());
-    effect(move || store.ensure_agent_models_loaded(default.get()));
+    let has_agent = computed(move || {
+        store
+            .agents_signal()
+            .with(|list| list.iter().any(|s| store.is_status_selectable(s)))
+    });
+    let has_command = computed(move || {
+        store
+            .agents_signal()
+            .with(|list| list.iter().any(|s| store.has_agent_command(s)))
+    });
+    let show_hint = move || {
+        !has_agent.get()
+            || store
+                .agents_signal()
+                .with(|list| list.iter().any(|s| !store.has_agent_command(s)))
+    };
+    effect(move || {
+        if has_agent.get() {
+            store.ensure_agent_models_loaded(default.get());
+        }
+    });
     view()
         .w_full()
         .pt_6()
@@ -23,21 +47,22 @@ pub(super) fn agents_tab(store: Store) -> impl IntoElement {
                 .flex_row()
                 .gap_6()
                 .items_center()
+                .opacity(move || if has_agent.get() { 1.0_f32 } else { 0.55 })
                 .child(default_field(
                     "Default agent",
                     "默认智能体",
-                    default_agent_select(store),
+                    default_agent_select(store, has_agent),
                 ))
                 .child(default_field(
                     "Default model",
                     "默认模型",
-                    default_model_select(store),
+                    default_model_select(store, has_agent),
                 )),
         )
         .child(
             view()
                 .mt(px(30.0))
-                .mb(px(14.0))
+                .mb_2()
                 .flex_row()
                 .items_center()
                 .justify_between()
@@ -51,6 +76,31 @@ pub(super) fn agents_tab(store: Store) -> impl IntoElement {
                     move || store.refresh_agents(),
                 )),
         )
+        .child(when(
+            show_hint,
+            move || {
+                text(move || {
+                    if !has_command.get() {
+                        tr(
+                            "No local agents detected. Install one to start a session, or expand a row to set an existing command.",
+                            "尚未检测到本地智能体。安装一个即可开始新会话，或展开对应行填写已有的启动命令。",
+                        )
+                    } else if !has_agent.get() {
+                        tr("Enable an agent below to start a session.", "请先启用一个智能体，再开始新会话。")
+                    } else {
+                        tr(
+                            "New installs are enabled automatically. Already installed? Expand a row to set the command.",
+                            "首次安装后自动启用。已安装但未检测到？展开对应行，填写启动命令。",
+                        )
+                    }
+                })
+                .test_id("agents-install-hint")
+                .text_size(px(13.0))
+                .line_height(px(19.0))
+                .mb_3()
+                .text_color(move || theme().muted_foreground)
+            },
+        ))
         .child(each(
             store.agents_signal(),
             |status: &AgentStatus| status.kind.as_str(),
@@ -69,7 +119,7 @@ fn default_field(en: &'static str, zh: &'static str, picker: impl IntoElement) -
         .child(view().flex_1().min_w_0().child(picker))
 }
 
-fn default_agent_select(store: Store) -> impl IntoElement {
+fn default_agent_select(store: Store, has_agent: Memo<bool>) -> impl IntoElement {
     let open = signal(false);
     app_select(
         open,
@@ -83,7 +133,11 @@ fn default_agent_select(store: Store) -> impl IntoElement {
                     .collect()
             })
         },
-        move || Some(store.effective_default_agent().as_str().into()),
+        move || {
+            has_agent
+                .get()
+                .then(|| store.effective_default_agent().as_str().into())
+        },
         move |value| {
             if let Some(kind) = value.as_deref().and_then(ProviderKind::from_name) {
                 store.set_default_agent(kind);
@@ -119,21 +173,34 @@ fn default_agent_select(store: Store) -> impl IntoElement {
             SelectTriggerTone::Outlined(SelectSize::Regular),
             true,
             move || open.get(),
-            move || store.effective_default_agent().display_name().to_owned(),
+            move || {
+                if has_agent.get() {
+                    store.effective_default_agent().display_name().to_owned()
+                } else {
+                    tr("None", "暂无可用")
+                }
+            },
             Some(
-                view()
-                    .text_color(move || theme().muted_foreground)
-                    .child(dynamic(move || {
-                        provider_icon_view(store.effective_default_agent(), 17.0).into_element()
-                    }))
-                    .into_element(),
+                when(
+                    move || has_agent.get(),
+                    move || {
+                        view()
+                            .text_color(move || theme().muted_foreground)
+                            .child(dynamic(move || {
+                                provider_icon_view(store.effective_default_agent(), 17.0)
+                                    .into_element()
+                            }))
+                    },
+                )
+                .into_element(),
             ),
             move || theme().card_foreground,
         ),
     )
+    .disabled(move || !has_agent.get())
 }
 
-fn default_model_select(store: Store) -> impl IntoElement {
+fn default_model_select(store: Store, has_agent: Memo<bool>) -> impl IntoElement {
     let open = signal(false);
     let current = move || store.default_model_for(store.effective_default_agent());
     let selected = computed(move || {
@@ -241,11 +308,18 @@ fn default_model_select(store: Store) -> impl IntoElement {
             SelectTriggerTone::Outlined(SelectSize::Regular),
             true,
             move || open.get(),
-            label,
+            move || {
+                if has_agent.get() {
+                    label()
+                } else {
+                    tr("None", "暂无可用")
+                }
+            },
             None,
             move || theme().card_foreground,
         ),
     )
+    .disabled(move || !has_agent.get())
 }
 
 fn model_label(model: &ModelInfo) -> String {
@@ -266,6 +340,21 @@ fn agent_row(store: Store, status: ReadSignal<AgentStatus>) -> impl IntoElement 
     let custom = move || config.with(LaunchConfig::has_command);
     let available = move || status.with(|s| s.installed) || custom();
     let enabled = move || available() && status.with(|s| s.enabled);
+    let phase = store.install_phase(kind);
+    let busy = move || phase.get().busy();
+    let status_label = move || match phase.get() {
+        InstallPhase::Installing => tr("Installing…", "安装中…"),
+        InstallPhase::Cancelling => tr("Cancelling…", "取消中…"),
+        InstallPhase::Detecting => tr("Detecting…", "检测中…"),
+        InstallPhase::Failed(InstallError::NotDetected | InstallError::Rescan) if !available() => {
+            tr("Not verified", "待检测")
+        }
+        InstallPhase::Failed(_) if !available() => tr("Install failed", "安装失败"),
+        _ if !available() => tr("Not detected", "未检测到"),
+        _ if !enabled() => tr("Disabled", "已停用"),
+        _ if custom() => tr("Custom", "自定义"),
+        _ => tr("Detected", "已检测"),
+    };
     let open = signal(config.with_untracked(LaunchConfig::is_configured));
     effect(move || {
         if open.get() && available() {
@@ -283,16 +372,17 @@ fn agent_row(store: Store, status: ReadSignal<AgentStatus>) -> impl IntoElement 
     });
     let toggle = move || open.update(|expanded| *expanded = !*expanded);
     let chevron_side = ControlSize::Md.icon_side();
-    let switch_inset = chevron_side + 24.0;
+    let action_inset = chevron_side + 24.0;
     let label = move || {
         format!(
-            "{} {}",
+            "{} {}, {}",
             if open.get() {
                 tr("Hide", "收起")
             } else {
                 tr("Show", "展开")
             },
-            kind.display_name()
+            kind.display_name(),
+            status_label()
         )
     };
     view()
@@ -326,7 +416,7 @@ fn agent_row(store: Store, status: ReadSignal<AgentStatus>) -> impl IntoElement 
                                 .on_press(toggle)
                                 .min_h(px(43.0))
                                 .w_full()
-                                .pr(px(switch_inset + crate::ui::controls::SWITCH_WIDTH))
+                                .pr(px(action_inset + 96.0))
                                 .flex_row()
                                 .items_center()
                                 .rounded_lg()
@@ -339,7 +429,7 @@ fn agent_row(store: Store, status: ReadSignal<AgentStatus>) -> impl IntoElement 
                                 .duration(feedback_ms)
                                 .child(
                                     view()
-                                        .w(relative(0.56))
+                                        .w(relative(0.63))
                                         .flex_row()
                                         .items_center()
                                         .pr_3()
@@ -372,28 +462,25 @@ fn agent_row(store: Store, status: ReadSignal<AgentStatus>) -> impl IntoElement 
                                             },
                                         )),
                                 )
+                                .child(when(busy, install_spinner))
                                 .child(
-                                    text(move || {
-                                        if !available() {
-                                            tr("Not detected", "未检测")
-                                        } else if !enabled() {
-                                            tr("Disabled", "已停用")
-                                        } else if custom() {
-                                            tr("Custom", "自定义")
-                                        } else {
-                                            tr("Detected", "已检测")
-                                        }
-                                    })
-                                    .flex_1()
-                                    .min_w_0()
-                                    .text_size(px(13.0))
-                                    .text_color(move || {
-                                        if enabled() {
-                                            palette::success_color()
-                                        } else {
-                                            theme().muted_foreground
-                                        }
-                                    }),
+                                    text(status_label)
+                                        .flex_1()
+                                        .min_w_0()
+                                        .role(AccessibilityRole::Status)
+                                        .accessibility_live_region(|| nsh_core::LiveRegion::Polite)
+                                        .text_size(px(13.0))
+                                        .text_color(move || {
+                                            if !available()
+                                                && matches!(phase.get(), InstallPhase::Failed(_))
+                                            {
+                                                theme().destructive
+                                            } else if enabled() && !busy() {
+                                                palette::success_color()
+                                            } else {
+                                                theme().muted_foreground
+                                            }
+                                        }),
                                 )
                                 .child(
                                     view()
@@ -408,38 +495,39 @@ fn agent_row(store: Store, status: ReadSignal<AgentStatus>) -> impl IntoElement 
                                         .child(control_icon(CHEVRON_ICON, 15.0)),
                                 ),
                         )
-                        // The switch sits over its reserved slot, outside the disclosure's
-                        // accessibility tree. Only its own bounds intercept row presses.
+                        // Keep the trailing action outside the disclosure's hit target.
                         .child(
-                            switch_control(
-                                &format!("agent-toggle-{key}"),
-                                enabled,
-                                move |next: &bool| {
-                                    if available() && *next != enabled() {
-                                        store.set_agent_enabled(kind, *next);
-                                    }
-                                },
-                                move || {
-                                    Some(
-                                        format!(
-                                            "{} {}",
-                                            if enabled() {
-                                                tr("Disable", "停用")
-                                            } else {
-                                                tr("Enable", "启用")
+                            view().absolute().right(px(action_inset)).child(
+                                when(
+                                    move || available() && !busy(),
+                                    move || {
+                                        switch_control(
+                                            &format!("agent-toggle-{key}"),
+                                            enabled,
+                                            move |next: &bool| {
+                                                if available() && *next != enabled() {
+                                                    store.set_agent_enabled(kind, *next);
+                                                }
                                             },
-                                            kind.display_name()
+                                            move || {
+                                                let action = if enabled() {
+                                                    tr("Disable", "停用")
+                                                } else {
+                                                    tr("Enable", "启用")
+                                                };
+                                                Some(
+                                                    format!("{action} {}", kind.display_name())
+                                                        .into(),
+                                                )
+                                            },
                                         )
-                                        .into(),
-                                    )
-                                },
-                            )
-                            .absolute()
-                            .right(px(switch_inset))
-                            .disabled(move || !available())
-                            .disabled_style(|s| s.opacity(0.5)),
+                                    },
+                                )
+                                .otherwise(move || install_action(store, kind)),
+                            ),
                         ),
-                ),
+                )
+                .child(install_feedback(store, kind, available, custom)),
         )
 }
 
@@ -570,10 +658,49 @@ fn launch_panel(
         .child(when(
             move || !available(),
             move || {
-                section_description(
-                    "If this agent isn't on PATH, enter its full executable path above.",
-                    "如果该智能体不在 PATH 中，请在上方填写完整可执行文件路径。",
-                )
+                view()
+                    .w_full()
+                    .gap_2()
+                    .child(section_description(
+                        "Already installed? Enter the full path to the executable above.",
+                        "如果已安装，请在上方填写完整的可执行文件路径。",
+                    ))
+                    .child(when(
+                        move || can_install(kind),
+                        move || {
+                            view()
+                                .w_full()
+                                .flex_row()
+                                .items_center()
+                                .gap_2()
+                                .child(
+                                    text(move || {
+                                        let source = match kind.native_release() {
+                                            Some(release) => release.source().to_owned(),
+                                            None => format!(
+                                                "npm · {}",
+                                                kind.npm_package().unwrap_or_default()
+                                            ),
+                                        };
+                                        format!("{source} → ~/.local/bin/{}", kind.command())
+                                    })
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_xs()
+                                    .select_text()
+                                    .text_color(move || theme().muted_foreground),
+                                )
+                                .child(when(
+                                    move || {
+                                        !matches!(
+                                            store.install_phase(kind).get(),
+                                            InstallPhase::Failed(_)
+                                        )
+                                    },
+                                    move || guide_button(kind),
+                                ))
+                        },
+                    ))
             },
         ))
 }

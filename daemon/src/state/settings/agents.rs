@@ -5,6 +5,8 @@ use super::super::*;
 impl Store {
     /// Re-probe installed agent CLIs on this machine, keeping enabled choices.
     pub fn refresh_agents(&self) {
+        let previous = self.default_new_provider();
+        let keep_default = self.is_agent_available(previous);
         let disabled = self.disabled_agent_names();
         // Clear failure holds so a rescan retries providers whose last probe failed.
         self.agent_models_signal().update(|catalogs| {
@@ -14,6 +16,14 @@ impl Store {
         });
         self.agents_signal().set(detect_agent_statuses(&disabled));
         self.normalize_default_agent();
+        // Installing a higher-priority provider must not silently switch an
+        // existing implicit default. Save it only if the fallback would change.
+        if keep_default
+            && self.is_agent_available(previous)
+            && self.default_new_provider() != previous
+        {
+            self.default_agent_signal().set(Some(previous));
+        }
         self.ensure_unstarted_sessions_available();
         self.save_state();
         self.probe_agent_versions();

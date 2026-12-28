@@ -248,7 +248,17 @@ changes, usage, titles). Inline images are normalized too: tool results may carr
 images, and Claude/Pi/Qoder/CodeBuddy/Antigravity/Command Code/OpenCode/fx send image attachments as native image content blocks.
 
 Each agent header in Settings → Agents toggles an inline editor across its full width, except
-for the independent enable switch. The editor has Command, Arguments and Environment fields.
+for the independent enable switch or install action. On Unix, the desktop can install allowlisted
+npm packages into isolated user prefixes under `~/.local/share/peno/agents`, publishing only the
+expected executable in `~/.local/bin` without overwriting existing files. For Antigravity and
+Vercel fx on supported Macs and Linux hosts, the desktop fetches the same official archives as
+the vendor installers, checks SHA-512 or SHA-256 respectively, and publishes only the named
+executable without running a remote shell script or editing shell profiles. Other platforms
+retain official guides. Installation jobs are local to the desktop app and survive closing Settings;
+no remote installation command is exposed. The existing `refresh_agents` call confirms detection
+and preserves the current default and disabled choices. Sign-in stays with the CLI.
+
+The editor has Command, Arguments and Environment fields.
 Detected agents (or agents given an explicit command) also show a Thinking level field when the
 provider/model catalog exposes reasoning effort options. Commands and arguments are parsed as
 literal tokens without a shell, environment values accept `KEY=VALUE` entries (single-line
