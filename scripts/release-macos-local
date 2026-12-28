@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# Complete a vX.Y.Z desktop draft release by building the macOS arm64 assets locally.
-# Requires an unpublished draft created by the Release workflow.
+# Complete a vX.Y.Z desktop draft release by building, notarizing and uploading
+# the macOS arm64 and x64 assets locally. Requires an unpublished draft created
+# by the desktop Release workflow (with the Windows and Linux assets already
+# uploaded by CI) and a Developer ID Application identity in PENO_MACOS_SIGN.
 # Usage: scripts/release-macos-local <tag> --key <update-secret-file>
 #        scripts/release-macos-local <tag> --upload-only
 # --upload-only stops after uploading the macOS assets to the draft; publish
@@ -52,7 +54,7 @@ if [[ "$upload_only" -eq 1 ]]; then
 else
     [[ -n "$key" ]] || usage
 fi
-[[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "tag must look like vX.Y.Z (got: $tag)"
+[[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "tag must look like X.Y.Z (got: $tag)"
 version=${tag#v}
 build=$(python3 - "$tag" <<'PY'
 import re, sys
@@ -64,7 +66,10 @@ PY
 for tool in gh git python3; do
     command -v "$tool" >/dev/null 2>&1 || fail "required command not found: $tool"
 done
+command -v asc >/dev/null 2>&1 || fail "required command not found: asc (for macOS notarization)"
 [[ "$(uname -s)" == "Darwin" ]] || fail "local macOS release fallback runs on macOS only"
+[[ -n "${PENO_MACOS_SIGN:-}" && "${PENO_MACOS_SIGN}" != "-" ]] \
+    || fail "export PENO_MACOS_SIGN to a Developer ID Application identity (for signing and notarization)"
 
 root=$(unset CDPATH; cd -- "$(dirname -- "$0")/.." && pwd)
 if [[ "$upload_only" -eq 0 ]]; then
@@ -79,7 +84,7 @@ tag_commit=$(git -C "$root" rev-parse -q --verify "refs/tags/$tag^{commit}") || 
 git -C "$root" ls-remote --exit-code origin "refs/tags/$tag" >/dev/null || fail "tag $tag is not pushed to origin"
 
 draft_state=$(gh release view "$tag" --json isDraft,isPrerelease --jq '"\(.isDraft) \(.isPrerelease)"' 2>/dev/null) \
-    || fail "draft release $tag not found; push the tag and let the release workflow create the draft first"
+    || fail "draft release $tag not found; push the tag and let the desktop Release workflow create the draft first"
 [[ "$draft_state" == "true false" ]] || fail "release $tag must be an unpublished non-prerelease draft (got: $draft_state)"
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/peno-release.XXXXXX")
@@ -102,14 +107,22 @@ with open(path, "w") as file:
     file.write("\n")
 PY
 
-"$root/scripts/package-macos-release" "$version" "$build" "$work/out"
+for arch in arm64 x64; do
+    "$root/scripts/package-macos-release" "$version" "$build" "$work/out" "$arch" --notarize
+done
 
-archive="$work/out/Peno-${version}-macos-aarch64.tar.gz"
-zip="$work/out/Peno-${version}-macos-arm64.zip"
-gh release upload "$tag" "$archive" "$zip" --clobber
+archive_arm64="$work/out/Peno-${version}-macos-aarch64.tar.gz"
+zip_arm64="$work/out/Peno-${version}-macos-arm64.zip"
+archive_x64="$work/out/Peno-${version}-macos-x86_64.tar.gz"
+zip_x64="$work/out/Peno-${version}-macos-x64.zip"
+for asset in "$archive_arm64" "$zip_arm64" "$archive_x64" "$zip_x64"; do
+    [[ -f "$asset" ]] || fail "missing local macOS asset: $asset"
+done
+
+gh release upload "$tag" "$archive_arm64" "$zip_arm64" "$archive_x64" "$zip_x64" --clobber
 
 if [[ "$upload_only" -eq 1 ]]; then
-    echo "uploaded macOS assets to draft $tag; publish with:"
+    echo "uploaded macOS arm64/x64 assets to draft $tag; publish with:"
     echo "  gh workflow run release.yml --ref $tag -f publish_only=true"
     exit 0
 fi

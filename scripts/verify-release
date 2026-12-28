@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Verify published macOS arm64 and Windows x64 desktop release assets for a
-# vX.Y.Z tag. Android release assets are verified by
-# scripts/verify-android-release.
+# Verify published desktop release assets for a vX.Y.Z tag: macOS arm64/x64,
+# Windows x64 and Linux x64, plus the signed update manifest and checksums.
+# Android release assets are verified by scripts/verify-android-release.
 # Usage: scripts/verify-release <tag>
 set -euo pipefail
 
@@ -52,13 +52,19 @@ trap 'rm -rf "$work"' EXIT
 dist="$work/dist"
 mkdir -p "$dist"
 
-archive="Peno-${version}-macos-aarch64.tar.gz"
-zip="Peno-${version}-macos-arm64.zip"
+archive_arm64="Peno-${version}-macos-aarch64.tar.gz"
+zip_arm64="Peno-${version}-macos-arm64.zip"
+archive_x64="Peno-${version}-macos-x86_64.tar.gz"
+zip_x64="Peno-${version}-macos-x64.zip"
 win_archive="Peno-${version}-windows-x86_64.zip"
+linux_archive="Peno-${version}-linux-x86_64.tar.gz"
 gh release download "$tag" \
-    --pattern "$archive" \
-    --pattern "$zip" \
+    --pattern "$archive_arm64" \
+    --pattern "$zip_arm64" \
+    --pattern "$archive_x64" \
+    --pattern "$zip_x64" \
     --pattern "$win_archive" \
+    --pattern "$linux_archive" \
     --pattern latest.json \
     --pattern latest.json.sig \
     --pattern SHA256SUMS \
@@ -70,7 +76,10 @@ dist, version = pathlib.Path(sys.argv[1]), sys.argv[2]
 expected = [
     f"Peno-{version}-macos-aarch64.tar.gz",
     f"Peno-{version}-macos-arm64.zip",
+    f"Peno-{version}-macos-x86_64.tar.gz",
+    f"Peno-{version}-macos-x64.zip",
     f"Peno-{version}-windows-x86_64.zip",
+    f"Peno-{version}-linux-x86_64.tar.gz",
     "latest.json",
     "latest.json.sig",
 ]
@@ -88,20 +97,23 @@ for name in expected:
 print("checksums-ok")
 PY
 
-python3 - "$dist/latest.json" "$version" "$tag" "$repo" "$dist/$archive" "$dist/$win_archive" <<'PY'
+python3 - "$dist/latest.json" "$version" "$tag" "$repo" "$dist" <<'PY'
 import hashlib, json, pathlib, sys
-manifest_path, version, tag, repo, archive_path, win_archive_path = sys.argv[1:]
+manifest_path, version, tag, repo, dist = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], pathlib.Path(sys.argv[5])
 manifest = json.load(open(manifest_path))
 assert manifest["id"] == "app.peno.desktop", manifest
 assert manifest["version"] == version, manifest
-for platform, name, path in [
-    ("macos-aarch64", f"Peno-{version}-macos-aarch64.tar.gz", archive_path),
-    ("windows-x86_64", f"Peno-{version}-windows-x86_64.zip", win_archive_path),
-]:
+platforms = [
+    ("macos-aarch64", f"Peno-{version}-macos-aarch64.tar.gz"),
+    ("macos-x86_64", f"Peno-{version}-macos-x86_64.tar.gz"),
+    ("windows-x86_64", f"Peno-{version}-windows-x86_64.zip"),
+    ("linux-x86_64", f"Peno-{version}-linux-x86_64.tar.gz"),
+]
+for platform, name in platforms:
     asset = manifest["platforms"][platform]
     expected_url = f"https://github.com/{repo}/releases/download/{tag}/{name}"
     assert asset["url"] == expected_url, asset
-    data = pathlib.Path(path).read_bytes()
+    data = (dist / name).read_bytes()
     assert asset["size"] == len(data), asset
     assert asset["sha256"] == hashlib.sha256(data).hexdigest(), asset
 print("manifest-ok")
@@ -125,30 +137,55 @@ if (signature.length !== 64 || !crypto.verify(null, framed, publicKey, signature
 console.log('manifest-signature-ok');
 JS
 
+python3 - "$dist/$archive_arm64" "$dist/$archive_x64" <<'PY'
+import sys, tarfile
+for archive in sys.argv[1:]:
+    with tarfile.open(archive, "r:gz") as tf:
+        names = tf.getnames()
+    root = names[0].split("/")[0]
+    assert all(n == root or n.startswith(root + "/") for n in names), f"archive entries must share one app folder: {archive}"
+    assert any("/Contents/MacOS/" in n and not n.endswith("/peno-daemon") for n in names), f"macOS executable missing from {archive}"
+    assert any(n.endswith("/Contents/MacOS/peno-daemon") for n in names), f"daemon missing from {archive}"
+print("macos-archives-ok")
+PY
+
+python3 - "$dist/$zip_arm64" "$dist/$zip_x64" <<'PY'
+import sys, zipfile
+for zip_path in sys.argv[1:]:
+    with zipfile.ZipFile(zip_path) as zf:
+        names = zf.namelist()
+        root = names[0].split("/")[0]
+        assert all(n == root or n.startswith(root + "/") for n in names), f"zip entries outside app folder: {zip_path}"
+        assert any("/Contents/MacOS/" in n and not n.endswith("/peno-daemon") for n in names), f"macOS executable missing from {zip_path}"
+        assert any(n.endswith("/Contents/MacOS/peno-daemon") for n in names), f"daemon missing from {zip_path}"
+print("macos-zips-ok")
+PY
+
 if [[ "$(uname -s)" == "Darwin" ]]; then
-    mkdir -p "$work/tar" "$work/zip"
-    tar -xzf "$dist/$archive" -C "$work/tar"
-    codesign --verify --deep --strict "$work/tar/Peno.app"
-    [[ -x "$work/tar/Peno.app/Contents/MacOS/peno-daemon" ]] || fail "daemon missing from $archive"
-    ditto -x -k "$dist/$zip" "$work/zip"
-    codesign --verify --deep --strict "$work/zip/Peno.app"
-    [[ -x "$work/zip/Peno.app/Contents/MacOS/peno-daemon" ]] || fail "daemon missing from $zip"
-    python3 - \
-        "$work/tar/Peno.app/Contents/Resources/nsh/assets/nsh-updater.json" \
-        "$work/zip/Peno.app/Contents/Resources/nsh/assets/nsh-updater.json" \
-        "$root/apps/desktop/nsh.json" \
-        "$version" <<'PY'
+    for archive in "$archive_arm64" "$archive_x64"; do
+        mkdir -p "$work/tar-$archive"
+        tar -xzf "$dist/$archive" -C "$work/tar-$archive"
+        codesign --verify --deep --strict "$work/tar-$archive/Peno.app"
+        [[ -x "$work/tar-$archive/Peno.app/Contents/MacOS/peno-daemon" ]] || fail "daemon missing from $archive"
+        python3 - "$work/tar-$archive/Peno.app/Contents/Resources/nsh/assets/nsh-updater.json" \
+            "$root/apps/desktop/nsh.json" "$version" <<'PY'
 import json, sys
-tar_path, zip_path, nsh_json, version = sys.argv[1:]
+cfg_path, nsh_json, version = sys.argv[1:]
 public_key = json.load(open(nsh_json))["updater"]["publicKey"]
-for path in (tar_path, zip_path):
-    cfg = json.load(open(path))
-    assert cfg["id"] == "app.peno.desktop", cfg
-    assert cfg["version"] == version, cfg
-    assert cfg["github"] == "peno-app/peno", cfg
-    assert cfg["publicKey"] == public_key, cfg
+cfg = json.load(open(cfg_path))
+assert cfg["id"] == "app.peno.desktop", cfg
+assert cfg["version"] == version, cfg
+assert cfg["github"] == "peno-app/peno", cfg
+assert cfg["publicKey"] == public_key, cfg
 print("macos-config-ok")
 PY
+    done
+    for zip_name in "$zip_arm64" "$zip_x64"; do
+        mkdir -p "$work/zip-$zip_name"
+        ditto -x -k "$dist/$zip_name" "$work/zip-$zip_name"
+        codesign --verify --deep --strict "$work/zip-$zip_name/Peno.app"
+        [[ -x "$work/zip-$zip_name/Peno.app/Contents/MacOS/peno-daemon" ]] || fail "daemon missing from $zip_name"
+    done
     echo "macos-artifacts-ok"
 else
     echo "note: skipping macOS codesign verification (requires macOS)"
@@ -174,6 +211,26 @@ with zipfile.ZipFile(archive) as zf:
     assert cfg["github"] == "peno-app/peno", cfg
     assert cfg["publicKey"] == public_key, cfg
 print("windows-artifacts-ok")
+PY
+
+python3 - "$dist/$linux_archive" "$root/apps/desktop/nsh.json" "$version" <<'PY'
+import json, pathlib, sys, tarfile
+archive, nsh_json, version = sys.argv[1:]
+public_key = json.load(open(nsh_json))["updater"]["publicKey"]
+with tarfile.open(archive, "r:gz") as tf:
+    members = {m.name: m for m in tf.getmembers()}
+    roots = {name.split("/")[0] for name in members}
+    assert len(roots) == 1, f"expected one top-level app directory, found {roots}"
+    root = next(iter(roots))
+    assert (f"{root}/peno-daemon") in members, "peno-daemon missing from the Linux archive"
+    config_name = next((name for name in members if name.endswith("/nsh/assets/nsh-updater.json")), None)
+    assert config_name, "nsh-updater.json missing from the Linux archive"
+    cfg = json.loads(tf.extractfile(config_name).read())
+    assert cfg["id"] == "app.peno.desktop", cfg
+    assert cfg["version"] == version, cfg
+    assert cfg["github"] == "peno-app/peno", cfg
+    assert cfg["publicKey"] == public_key, cfg
+print("linux-artifacts-ok")
 PY
 
 echo "release verification passed for $tag"

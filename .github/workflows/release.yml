@@ -1,10 +1,11 @@
-# Builds the macOS and Windows desktop apps for a `vX.Y.Z` tag, then publishes
-# the release with the signed NSH update manifest (`latest.json`). Android is
-# released independently by `.github/workflows/android-release.yml`.
+# Builds the Windows x64 and Linux x64 desktop apps for a `vX.Y.Z` tag and
+# uploads them to the draft release. macOS arm64/x64 are built, notarized and
+# uploaded locally with `scripts/release-macos-local`; then dispatch this
+# workflow on the tag with `publish_only=true` to sign `latest.json`, publish
+# the release and verify all desktop assets.
 # Run `workflow_dispatch` on a tag ref (`gh workflow run release.yml --ref v1.2.3`).
-# With `publish_only=true`, skip the builds and only publish assets already
-# uploaded to the draft release. With `dry_run=true`, build the desktop assets
-# and upload them as workflow artifacts without touching any release.
+# With `dry_run=true`, build the Windows and Linux assets as workflow artifacts
+# without creating or publishing a release.
 
 name: Release
 
@@ -14,11 +15,11 @@ on:
   workflow_dispatch:
     inputs:
       publish_only:
-        description: "Publish assets already uploaded to the draft release (skip macOS and Windows builds)"
+        description: "Publish the desktop draft once Windows/Linux CI assets and local macOS assets are uploaded (skips builds)"
         type: boolean
         default: false
       dry_run:
-        description: "Build macOS and Windows assets as workflow artifacts without creating or publishing a release"
+        description: "Build Windows and Linux assets as workflow artifacts without creating or publishing a release"
         type: boolean
         default: false
 
@@ -89,53 +90,6 @@ jobs:
               --title "Peno $version" --generate-notes
           fi
 
-  macos:
-    needs: prepare
-    if: ${{ !inputs.publish_only }}
-    runs-on: macos-15
-    timeout-minutes: 60
-    permissions:
-      contents: write
-    env:
-      TAG: ${{ github.ref_name }}
-      VERSION: ${{ needs.prepare.outputs.version }}
-      BUILD: ${{ needs.prepare.outputs.build }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
-        with:
-          toolchain: stable
-      - name: Read NSH version
-        id: nsh-version
-        run: echo "version=$(tr -d '[:space:]' < .nsh_version)" >> "$GITHUB_OUTPUT"
-      - name: Set up NSH
-        uses: native-shell/setup-nsh@1c198b17b9d7af36855917cf8c1934652c70e54c # v1.0.0
-        with:
-          version: ${{ steps.nsh-version.outputs.version }}
-      - name: Package macOS app
-        run: scripts/package-macos-release "$VERSION" "$BUILD" "$RUNNER_TEMP/out"
-      - name: Upload macOS artifacts
-        if: ${{ inputs.dry_run }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: Peno-${{ needs.prepare.outputs.version }}-macos
-          path: |
-            ${{ runner.temp }}/out/Peno-${{ needs.prepare.outputs.version }}-macos-aarch64.tar.gz
-            ${{ runner.temp }}/out/Peno-${{ needs.prepare.outputs.version }}-macos-arm64.zip
-      - name: Upload macOS assets to draft
-        if: ${{ !inputs.dry_run }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          out="$RUNNER_TEMP/out"
-          gh release upload "$TAG" \
-            "$out/Peno-${VERSION}-macos-aarch64.tar.gz" \
-            "$out/Peno-${VERSION}-macos-arm64.zip" \
-            --clobber
-
   windows:
     needs: prepare
     if: ${{ !inputs.publish_only }}
@@ -184,9 +138,64 @@ jobs:
           set -euo pipefail
           gh release upload "$TAG" "$RUNNER_TEMP/out/Peno-${VERSION}-windows-x86_64.zip" --clobber
 
+  linux:
+    needs: prepare
+    if: ${{ !inputs.publish_only }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ github.ref_name }}
+      VERSION: ${{ needs.prepare.outputs.version }}
+      BUILD: ${{ needs.prepare.outputs.build }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install GTK 4
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.*
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgtk-4-dev python3
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            daemon -> target
+            apps/desktop -> target
+          shared-key: linux-release
+          save-if: false
+      - name: Read NSH version
+        id: nsh-version
+        run: echo "version=$(tr -d '[:space:]' < .nsh_version)" >> "$GITHUB_OUTPUT"
+      - name: Set up NSH
+        uses: native-shell/setup-nsh@1c198b17b9d7af36855917cf8c1934652c70e54c # v1.0.0
+        with:
+          version: ${{ steps.nsh-version.outputs.version }}
+      - name: Package Linux app
+        run: scripts/package-linux-release "$VERSION" "$BUILD" "$RUNNER_TEMP/out"
+      - name: Upload Linux artifact
+        if: ${{ inputs.dry_run }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: Peno-${{ needs.prepare.outputs.version }}-linux
+          path: ${{ runner.temp }}/out/Peno-${{ needs.prepare.outputs.version }}-linux-x86_64.tar.gz
+      - name: Upload Linux asset to draft
+        if: ${{ !inputs.dry_run }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release upload "$TAG" "$RUNNER_TEMP/out/Peno-${VERSION}-linux-x86_64.tar.gz" --clobber
+
   publish:
-    needs: [prepare, macos, windows]
-    if: ${{ !cancelled() && !inputs.dry_run && needs.prepare.result == 'success' && (inputs.publish_only || (needs.macos.result == 'success' && needs.windows.result == 'success')) }}
+    needs: [prepare, windows, linux]
+    # macOS is built and notarized locally, so publishing waits for an explicit
+    # publish_only dispatch after the draft has every platform's assets.
+    if: ${{ !cancelled() && !inputs.dry_run && needs.prepare.result == 'success' && inputs.publish_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
