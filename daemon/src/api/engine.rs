@@ -60,10 +60,11 @@ pub enum EngineCommand {
     MobileClear {
         link: u64,
     },
-    BlockingDone {
-        result: crate::api::BlockingResult,
-        reply: oneshot::Sender<CallReply>,
-    },
+}
+
+struct BlockingDone {
+    result: crate::api::BlockingResult,
+    reply: oneshot::Sender<CallReply>,
 }
 
 #[derive(Clone)]
@@ -75,7 +76,7 @@ pub struct EngineHandle {
 impl EngineHandle {
     pub fn spawn(dir: PathBuf) -> Result<Self, String> {
         let (tx, mut rx) = mpsc::unbounded_channel();
-        let engine_tx = tx.clone();
+        let (blocking_tx, mut blocking_rx) = mpsc::unbounded_channel::<BlockingDone>();
         let (snap_tx, snap_rx) = watch::channel(None);
         std::thread::Builder::new()
             .name("peno-engine".to_owned())
@@ -125,7 +126,10 @@ impl EngineHandle {
                             biased;
                             command = rx.recv() => {
                                 let Some(command) = command else { break };
-                                handle_command(&store, &mut mobile, &mut keep_awake, &mut quota, command, &snap_tx, &engine_tx);
+                                handle_command(&store, &mut mobile, &mut keep_awake, &mut quota, command, &snap_tx, &blocking_tx);
+                            }
+                            Some(done) = blocking_rx.recv() => {
+                                handle_blocking_done(&store, &mut keep_awake, &mut quota, &snap_tx, done);
                             }
                             Some((generation, update)) = quota_rx.recv() => {
                                 quota.receive(&store, generation, update);
@@ -419,6 +423,17 @@ fn finish_call(
     let _ = reply.send(CallReply { result, snapshot });
 }
 
+fn handle_blocking_done(
+    store: &Store,
+    keep_awake: &mut crate::power::KeepAwake,
+    quota: &mut QuotaRuntime,
+    snap_tx: &watch::Sender<Option<Arc<StateSnapshot>>>,
+    done: BlockingDone,
+) {
+    let result = api::finish_blocking(store, done.result);
+    finish_call(store, quota, keep_awake, snap_tx, result, done.reply);
+}
+
 fn handle_command(
     store: &Store,
     mobile: &mut HashMap<u64, SharedWorkspace>,
@@ -426,7 +441,7 @@ fn handle_command(
     quota: &mut QuotaRuntime,
     command: EngineCommand,
     snap_tx: &watch::Sender<Option<Arc<StateSnapshot>>>,
-    engine_tx: &mpsc::UnboundedSender<EngineCommand>,
+    blocking_tx: &mpsc::UnboundedSender<BlockingDone>,
 ) {
     match command {
         EngineCommand::Call {
@@ -438,14 +453,14 @@ fn handle_command(
                 finish_call(store, quota, keep_awake, snap_tx, result, reply);
             }
             Some(api::BlockingPlan::Spawn(work)) => {
-                let engine_tx = engine_tx.clone();
+                let blocking_tx = blocking_tx.clone();
                 tokio::task::spawn_local(async move {
                     let result = tokio::task::spawn_blocking(move || api::run_blocking(work))
                         .await
                         .unwrap_or_else(|error| {
                             api::BlockingResult::Failed(format!("blocking task failed: {error}"))
                         });
-                    let _ = engine_tx.send(EngineCommand::BlockingDone { result, reply });
+                    let _ = blocking_tx.send(BlockingDone { result, reply });
                 });
             }
             None => {
@@ -453,10 +468,6 @@ fn handle_command(
                 finish_call(store, quota, keep_awake, snap_tx, result, reply);
             }
         },
-        EngineCommand::BlockingDone { result, reply } => {
-            let result = api::finish_blocking(store, result);
-            finish_call(store, quota, keep_awake, snap_tx, result, reply);
-        }
         EngineCommand::Snapshot { reply } => {
             let _ = reply.send(publish_if_dirty(store, snap_tx));
         }
@@ -609,7 +620,7 @@ mod tests {
                 let mut quota = QuotaRuntime::new(done);
                 quota.next_refresh = Instant::now() + Duration::from_secs(3600);
                 let mut mobile = HashMap::new();
-                let (engine_tx, _engine_rx) = mpsc::unbounded_channel();
+                let (blocking_tx, _blocking_rx) = mpsc::unbounded_channel::<BlockingDone>();
 
                 // One mutating RPC: publishes one new snapshot, clears dirty flag,
                 // and CallReply shares that exact Arc.
@@ -625,7 +636,7 @@ mod tests {
                         reply: reply_tx,
                     },
                     &snap_tx,
-                    &engine_tx,
+                    &blocking_tx,
                 );
                 assert!(!crate::compat::take_dirty(), "dirty flag consumed by RPC");
                 let first = reply_rx.try_recv().expect("reply ready").snapshot;
@@ -649,7 +660,7 @@ mod tests {
                         reply: reply_tx2,
                     },
                     &snap_tx,
-                    &engine_tx,
+                    &blocking_tx,
                 );
                 assert!(!crate::compat::take_dirty());
                 let second = reply_rx2.try_recv().expect("reply ready").snapshot;
@@ -740,7 +751,7 @@ mod tests {
                 let mut quota = QuotaRuntime::new(done);
                 quota.next_refresh = Instant::now() + Duration::from_secs(3600);
                 let mut mobile = HashMap::new();
-                let (engine_tx, mut engine_rx) = mpsc::unbounded_channel();
+                let (blocking_tx, mut blocking_rx) = mpsc::unbounded_channel::<BlockingDone>();
 
                 // Slow git RPC returns control to the engine immediately.
                 let (slow_tx, mut slow_rx) = oneshot::channel();
@@ -756,7 +767,7 @@ mod tests {
                         reply: slow_tx,
                     },
                     &snap_tx,
-                    &engine_tx,
+                    &blocking_tx,
                 );
                 assert!(started.elapsed() < Duration::from_millis(150));
 
@@ -773,37 +784,15 @@ mod tests {
                         reply: fast_tx,
                     },
                     &snap_tx,
-                    &engine_tx,
+                    &blocking_tx,
                 );
                 assert!(fast_rx.try_recv().is_ok());
 
-                let done = tokio::time::timeout(Duration::from_secs(5), async {
-                    loop {
-                        match engine_rx.recv().await.expect("engine channel") {
-                            command @ EngineCommand::BlockingDone { .. } => break command,
-                            other => handle_command(
-                                &store,
-                                &mut mobile,
-                                &mut keep_awake,
-                                &mut quota,
-                                other,
-                                &snap_tx,
-                                &engine_tx,
-                            ),
-                        }
-                    }
-                })
-                .await
-                .expect("blocking RPC finishes");
-                handle_command(
-                    &store,
-                    &mut mobile,
-                    &mut keep_awake,
-                    &mut quota,
-                    done,
-                    &snap_tx,
-                    &engine_tx,
-                );
+                let done = tokio::time::timeout(Duration::from_secs(5), blocking_rx.recv())
+                    .await
+                    .expect("blocking RPC finishes")
+                    .expect("blocking done");
+                handle_blocking_done(&store, &mut keep_awake, &mut quota, &snap_tx, done);
                 let reply = slow_rx.try_recv().expect("slow reply ready");
                 let value = reply.result.expect("branch environment");
                 assert_eq!(value["branches"][0], "main");
