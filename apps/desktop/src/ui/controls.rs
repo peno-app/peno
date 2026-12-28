@@ -23,7 +23,6 @@ pub(crate) use select::{SelectSize, SelectTriggerTone, app_select, select_trigge
 pub(crate) use switch::switch_control;
 pub(crate) use tokens::*;
 
-use crate::agent::icons::provider_icon;
 use crate::agent::provider::ProviderKind;
 use crate::i18n::tr;
 
@@ -175,7 +174,9 @@ pub(crate) fn control_icon(markup: &'static str, size: f32) -> impl IntoElement 
 }
 
 pub(crate) fn provider_icon_view(kind: ProviderKind, size: f32) -> impl IntoElement {
-    svg(ImageSrc::svg_markup(provider_icon(kind)))
+    let markup = peno_provider_icons::svg(kind.as_str())
+        .expect("every ProviderKind has a bundled provider icon");
+    svg(ImageSrc::svg_markup(markup))
         .flex_none()
         .w(px(size))
         .h(px(size))

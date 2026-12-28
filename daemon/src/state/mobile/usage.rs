@@ -1,13 +1,9 @@
 //! Phone projection of provider subscription quota cards.
 
-use peno_link::app::{
-    MAX_FRAME_BYTES, ProviderQuota, QuotaError, QuotaStatus, QuotaWindow, Update, View,
-};
-
-use crate::agent::icons::provider_icon;
 use crate::agent::provider::ProviderKind;
 use crate::quota::{self, SUPPORTED_PROVIDERS};
 use crate::state::Store;
+use peno_link::app::{ProviderQuota, QuotaError, QuotaStatus, QuotaWindow, View};
 
 use super::CAPABILITIES;
 
@@ -75,41 +71,10 @@ pub(super) fn view(store: Store) -> View {
     let quotas: Vec<ProviderQuota> = store
         .quotas_signal()
         .with_untracked(|cards| cards.iter().map(map_quota).collect());
-    let mut update = Update {
-        reply: u64::MAX,
-        view: View::Usage {
-            quotas,
-            provider_icons: Default::default(),
-            capabilities: CAPABILITIES,
-        },
-    };
-    let used = serde_json::to_vec(&update)
-        .expect("serialize usage view")
-        .len();
-    let View::Usage {
-        provider_icons,
+    View::Usage {
         quotas,
-        ..
-    } = &mut update.view
-    else {
-        unreachable!()
-    };
-    let mut remaining = MAX_FRAME_BYTES.saturating_sub(used + r#","provider_icons":{}"#.len());
-    for id in SUPPORTED_PROVIDERS {
-        let key = id.as_str();
-        if !quotas.iter().any(|quota| quota.provider == key) {
-            continue;
-        }
-        let svg = provider_icon(*id);
-        let cost = serde_json::to_vec(&(key, svg))
-            .expect("serialize provider icon")
-            .len();
-        if cost <= remaining {
-            remaining -= cost;
-            provider_icons.insert(key.to_owned(), svg.to_owned());
-        }
+        capabilities: CAPABILITIES,
     }
-    update.view
 }
 
 /// Resolve the optional provider argument of `refresh_quotas`.
@@ -127,6 +92,7 @@ pub(crate) fn provider_kind(id: Option<&str>) -> Result<Option<ProviderKind>, ()
 mod tests {
     use super::*;
     use crate::quota::{FIVE_HOUR_WINDOW, QuotaStatus as DaemonStatus};
+    use peno_link::app::{MAX_FRAME_BYTES, Update};
 
     fn run_in_runtime(fut: impl std::future::Future<Output = ()> + 'static) {
         unsafe {
@@ -183,11 +149,11 @@ mod tests {
             updated_at_ms: Some(1_799_999_000_000),
             retry_after_ms: None,
         }]);
+        let view = view(store);
         let View::Usage {
             quotas,
-            provider_icons,
             capabilities,
-        } = view(store)
+        } = &view
         else {
             panic!("expected usage view");
         };
@@ -196,16 +162,9 @@ mod tests {
         assert_eq!(claude.account.as_deref().map(str::len), Some(120));
         assert_eq!(claude.windows.len(), 1);
         assert_eq!(claude.windows[0].used_percent, Some(72.0));
-        assert!(provider_icons.contains_key("claude"));
-        let frame = serde_json::to_vec(&Update {
-            reply: 1,
-            view: View::Usage {
-                quotas,
-                provider_icons,
-                capabilities,
-            },
-        })
-        .unwrap();
+        let value = serde_json::to_value(&view).unwrap();
+        assert!(value.get("provider_icons").is_none());
+        let frame = serde_json::to_vec(&Update { reply: 1, view }).unwrap();
         assert!(frame.len() <= MAX_FRAME_BYTES);
     }
 

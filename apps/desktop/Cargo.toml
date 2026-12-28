@@ -9,6 +9,7 @@ publish = false
 [dependencies]
 nsh-extra = { version = "0.11.0", features = ["speech"] }
 peno-chat-presentation = { path = "../peno-chat-presentation" }
+peno-provider-icons = { path = "../peno-provider-icons" }
 peno-link = { path = "../peno-link" }
 base64 = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }

@@ -19,10 +19,6 @@ fn snapshot(id: &str) -> View {
                 name: "Other Agent".into(),
             },
         ],
-        agent_icons: BTreeMap::from([
-            ("future".into(), ui::ICON_SEARCH.into()),
-            ("invalid".into(), "not an SVG".into()),
-        ]),
         sessions: vec![Session {
             id: 7,
             title: "Review".into(),
@@ -244,7 +240,6 @@ fn workspace_snapshot(id: u64) -> View {
     if let View::Sessions {
         workspace_count,
         sessions,
-        agent_icons,
         agents,
         ..
     } = &mut reply
@@ -255,7 +250,6 @@ fn workspace_snapshot(id: u64) -> View {
             sessions[0].id = 6 + id;
             sessions[0].title = format!("Workspace {id} reply");
             sessions[0].agent_id = Some("other".into());
-            *agent_icons = BTreeMap::from([("other".into(), ui::ICON_SEARCH.into())]);
         }
     }
     reply
@@ -300,10 +294,6 @@ fn WorkspaceFlow() -> impl IntoElement {
                 id: "future".into(),
                 name: "Future Agent".into(),
             }],
-            agent_icons: BTreeMap::from([
-                ("future".into(), ui::ICON_SEARCH.into()),
-                ("other".into(), ui::ICON_SEARCH.into()),
-            ]),
             capabilities: Capabilities::default(),
             more: false,
         };
@@ -410,7 +400,6 @@ fn directory_reply(active: u64) -> View {
         ],
         agent: Some("Future Agent".into()),
         agents: Vec::new(),
-        agent_icons: BTreeMap::new(),
         capabilities: Capabilities::default(),
         more: false,
     }
@@ -451,7 +440,6 @@ fn OptimisticOpenHarness() -> impl IntoElement {
                         capabilities,
                         agent,
                         agents,
-                        agent_icons,
                         ..
                     } = snapshot("future")
                     else {
@@ -470,7 +458,6 @@ fn OptimisticOpenHarness() -> impl IntoElement {
                         capabilities,
                         agent,
                         agents,
-                        agent_icons,
                     });
                 }
                 Command::List {} => {
@@ -1221,4 +1208,92 @@ fn empty_workspace_new_session_button_fits_dark_narrow_large_type() -> Result<()
     assert!(button.bounds.size.height >= px(48.));
     app.press("id:chat-new-empty")?;
     app.wait_for("id:chat-empty-agent-future")
+}
+
+#[component]
+fn BundledIconFixture() -> impl IntoElement {
+    let routes = signal(vec![Route::Home]);
+    let chat = Chat::new(routes);
+    chat.phase.set(Phase::Online);
+    chat.workspace.set("Demo".into());
+    chat.active_workspace.set(1);
+    chat.workspace_expanded.set(HashSet::from([1]));
+    let mut agents: Vec<AgentOption> = peno_provider_icons::PROVIDER_IDS
+        .iter()
+        .map(|id| AgentOption {
+            id: (*id).to_owned(),
+            name: i18n::provider_display_name(id),
+        })
+        .collect();
+    agents.push(AgentOption {
+        id: "future".into(),
+        name: "Future Agent".into(),
+    });
+    let sessions: Vec<Session> = peno_provider_icons::PROVIDER_IDS
+        .iter()
+        .enumerate()
+        .map(|(index, id)| Session {
+            id: index as u64 + 1,
+            title: format!("Session {id}"),
+            agent: i18n::provider_display_name(id),
+            agent_id: Some((*id).to_owned()),
+            last_message: None,
+            status: Status::Idle,
+            writable: index % 2 == 0,
+            pinned: false,
+            updated_at_ms: None,
+        })
+        .collect();
+    chat.workspaces.set(vec![Workspace {
+        id: 1,
+        name: "Demo".into(),
+        collapsed: false,
+        sessions,
+        truncated: false,
+    }]);
+    chat.agents.set(agents);
+    view()
+        .flex_1()
+        .child(nav_stack().w_full().flex_1().child(chat.home_page(routes)))
+}
+
+#[test]
+fn bundled_icons_render_for_all_known_agents_in_rows_and_new_session_picker() -> Result<(), String>
+{
+    for scheme in [ColorScheme::Light, ColorScheme::Dark] {
+        let mut config = EngineConfig::new(nsh_testing::windowed_root::<BundledIconFixture>());
+        config.environment.color_scheme = scheme;
+        config.environment.reduce_motion = true;
+        config.viewport = Size::new(px(390.), px(844.));
+        let mut app = Headless::start(config).map_err(|e| e.to_string())?;
+
+        for (index, _) in peno_provider_icons::PROVIDER_IDS.iter().enumerate() {
+            let session_id = index + 1;
+            app.wait_for(&format!("id:chat-open-{session_id} >> id:chat-agent-svg"))?;
+        }
+
+        app.press("id:chat-new")?;
+        for id in peno_provider_icons::PROVIDER_IDS {
+            app.wait_for(&format!("id:chat-agent-{id} >> id:chat-agent-svg"))?;
+        }
+        app.wait_for("id:chat-agent-future")?;
+        assert_eq!(
+            app.screen()
+                .count("id:chat-agent-future >> id:chat-agent-svg")?,
+            0,
+            "an unknown provider ID uses the local fallback, never a wrong logo"
+        );
+        assert!(app.screen().matches("id:chat-agent-future >> text:F")?);
+    }
+    Ok(())
+}
+
+#[test]
+fn all_bundled_provider_svgs_parse_for_nsh_vector_rendering() {
+    for id in peno_provider_icons::PROVIDER_IDS {
+        let markup = peno_provider_icons::svg(id).unwrap();
+        assert!(nsh_core::svg::size(markup.as_bytes()).is_ok(), "{id} size");
+        let drawing = nsh_core::svg::drawing(markup).unwrap();
+        assert!(!drawing.ops.is_empty(), "{id} has no drawable operations");
+    }
 }

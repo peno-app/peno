@@ -103,9 +103,6 @@ fn build_ui(phase: Phase, empty: bool, approval: bool, open_conversation: bool) 
     let chat = Chat::new(routes);
     chat.phase.set(phase.clone());
     chat.workspace.set("MacBook Pro".into());
-    chat.workspace_agent_icons.update(|m| {
-        m.insert("claude".into(), r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="#c96"/></svg>"##.into());
-    });
     chat.agents.set(vec![AgentOption { id: "claude".into(), name: "Claude".into() }]);
     chat.agent.set(Some("Claude".into()));
     if matches!(phase, Phase::Verify(_)) {

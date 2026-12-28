@@ -2,7 +2,6 @@
 use super::*;
 use nsh_base::{ButtonElement, MenuPresentation, menu, menu_item};
 use probe::app::{AgentOption, Session, Status};
-use std::collections::BTreeMap;
 
 pub(crate) const ICON_PLUS: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>"#;
 pub(crate) const ICON_SEARCH: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="10.3" cy="10.3" r="6.8"/><path d="M15.5 15.5 21 21"/></svg>"#;
@@ -403,7 +402,6 @@ pub(crate) struct AgentMenu {
     pub agents: Signal<Vec<AgentOption>>,
     pub default: Signal<Option<String>>,
     pub workspace: Signal<String>,
-    pub icons: Signal<BTreeMap<String, String>>,
     pub pending: Signal<bool>,
 }
 
@@ -417,7 +415,6 @@ pub(crate) fn new_session_button(
         agents,
         default,
         workspace,
-        icons,
         pending,
     } = options;
     let trigger = move || {
@@ -522,16 +519,10 @@ pub(crate) fn new_session_button(
                     agents,
                     |entry: &AgentOption| entry.id.clone(),
                     move |entry, _| {
-                        let source = move || {
-                            entry.with(|e| {
-                                icons.with(|items| {
-                                    items
-                                        .get(&e.id)
-                                        .filter(|svg| nsh_core::svg::size(svg.as_bytes()).is_ok())
-                                        .map(|svg| ImageSrc::svg_markup(svg))
-                                })
-                            })
-                        };
+                        // Keyed by `entry.id`, so the bundled mark resolves once per row.
+                        let mark = peno_provider_icons::svg(&entry.get_untracked().id)
+                            .map(ImageSrc::svg_markup);
+                        let source = move || mark.clone();
                         let is_default = move || {
                             entry.with(|e| {
                                 default.with(|value| {

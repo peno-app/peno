@@ -500,11 +500,10 @@ pub(super) fn agent_mark(chat: Chat, size: f32) -> impl IntoElement {
         .accessibility_elements_hidden(true)
         .child(dynamic(move || {
             let (id, name) = identity.get();
-            let source = chat.agent_icon_source(id, name);
-            dynamic(move || match source.get() {
+            match peno_provider_icons::for_agent(id.as_deref(), &name).map(ImageSrc::svg_markup) {
                 Some(src) => svg(src).size(px(size)).text_color(INK).into_element(),
                 None => icon(crate::ui::ICON_SPARK, size, BLUE).into_element(),
-            })
+            }
         }))
 }
 

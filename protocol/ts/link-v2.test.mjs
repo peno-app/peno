@@ -127,6 +127,12 @@ test("app v2 fixtures satisfy the wire types and round-trip", async () => {
     const skillWithPath: Wire.SlashOption = { token: "/deploy", description: "", group: "skill", local: false, path: "/tmp/skill" };
     // @ts-expect-error Unexpected update field.
     const extraUpdate: Wire.Update = { reply: 1, view: { type: "error", reason: "busy" }, extra: true };
+    // @ts-expect-error Provider icons are bundled locally, never sent in directory frames.
+    const workspaceIcons: Wire.View = { type: "workspaces", active: 1, workspaces: [], agent: null, agents: [], agent_icons: {}, capabilities: { stop: false, approvals: false, allow_always: false, queue: false, controls: false, manage: false }, more: false };
+    // @ts-expect-error Provider icons are bundled locally, never sent in session lists.
+    const sessionIcons: Wire.View = { type: "sessions", workspace: "w", workspace_count: 1, agent: null, agents: [], agent_icons: {}, sessions: [], truncated: false, capabilities: { stop: false, approvals: false, allow_always: false, queue: false, controls: false, manage: false } };
+    // @ts-expect-error Provider icons are bundled locally, never sent in usage views.
+    const usageIcons: Wire.View = { type: "usage", quotas: [], provider_icons: {}, capabilities: { stop: false, approvals: false, allow_always: false, queue: false, controls: false, manage: false } };
     const interaction: Interactions = { type: "approval", request_id: "req_1", tool: "Write", summary: "note.txt" };
     const capabilities: Extract<Views, {type: "sessions"}>["capabilities"] = {
       stop: true, approvals: true, allow_always: true, queue: true, controls: true, manage: true, quotas: true,

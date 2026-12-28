@@ -1,4 +1,5 @@
 use super::*;
+use std::collections::BTreeMap;
 
 fn merge_messages(older: Vec<Message>, newer: Vec<Message>) -> Vec<Message> {
     let mut merged = BTreeMap::new();
@@ -58,7 +59,6 @@ impl Chat {
         self.pending_open.replace(None);
         self.pending_usage.set(Vec::new());
         self.workspaces.set(Vec::new());
-        self.workspace_agent_icons.set(BTreeMap::new());
         self.active_workspace.set(0);
         self.workspace.set(String::new());
         self.agent.set(None);
@@ -73,7 +73,6 @@ impl Chat {
         self.refresh.replace(false);
         self.clear_usage_timeout();
         self.quotas.set(Vec::new());
-        self.provider_icons.set(BTreeMap::new());
         self.usage_sheet.set(None);
         self.relay_push.set(None);
         self.registered.set(false);
@@ -266,7 +265,6 @@ impl Chat {
         mut workspaces: Vec<probe::app::Workspace>,
         agent: Option<String>,
         agents: Vec<AgentOption>,
-        agent_icons: BTreeMap<String, String>,
         capabilities: Capabilities,
     ) {
         let ids: HashSet<_> = workspaces.iter().map(|w| w.id).collect();
@@ -310,7 +308,6 @@ impl Chat {
         self.agent.set(agent);
         self.agents
             .set(if selected.is_some() { agents } else { vec![] });
-        self.workspace_agent_icons.set(agent_icons);
         self.workspaces.set(workspaces);
         self.show_index(capabilities);
     }
@@ -386,11 +383,10 @@ impl Chat {
                 workspaces,
                 agent,
                 agents,
-                agent_icons,
                 capabilities,
                 more: _,
             } => {
-                self.apply_workspaces(active, workspaces, agent, agents, agent_icons, capabilities);
+                self.apply_workspaces(active, workspaces, agent, agents, capabilities);
                 if let Some((target_ws, target_session)) = self.workspace_target.replace(None)
                     && self.conversation_route_id() == Some(target_session)
                     && self.current.with_untracked(|c| c.as_ref().map(|s| s.id))
@@ -403,7 +399,6 @@ impl Chat {
                 workspace,
                 agent,
                 agents,
-                agent_icons,
                 mut sessions,
                 truncated,
                 capabilities,
@@ -436,9 +431,6 @@ impl Chat {
                         }
                     });
                 }
-                // A bounded selection reply must not replace the complete directory.
-                self.workspace_agent_icons
-                    .update(|icons| icons.extend(agent_icons));
                 self.active_workspace.set(active);
                 self.name_desktop(&workspace);
                 self.workspace.set(workspace);
@@ -562,11 +554,9 @@ impl Chat {
             }
             View::Usage {
                 quotas,
-                provider_icons,
                 capabilities,
             } => {
                 self.capabilities.set(capabilities);
-                self.provider_icons.set(provider_icons);
                 self.apply_quotas(quotas);
             }
             View::Skills {

@@ -132,18 +132,6 @@ impl Chat {
         }
     }
 
-    fn quota_icon(self, provider: &str) -> Memo<Option<ImageSrc>> {
-        let id = provider.to_owned();
-        computed(move || {
-            self.provider_icons.with(|icons| {
-                icons
-                    .get(&id)
-                    .filter(|svg| nsh_core::svg::size(svg.as_bytes()).is_ok())
-                    .map(|svg| ImageSrc::svg_markup(svg))
-            })
-        })
-    }
-
     pub(super) fn usage_carousel(self) -> impl IntoElement {
         let refreshing = move || {
             self.visible_quotas
@@ -166,7 +154,9 @@ impl Chat {
                         |q: &ProviderQuota| q.provider.clone(),
                         move |row, _| {
                             let provider = row.with_untracked(|q| q.provider.clone());
-                            let source = self.quota_icon(&provider);
+                            let icon =
+                                peno_provider_icons::svg(&provider).map(ImageSrc::svg_markup);
+                            let source = move || icon.clone();
                             let reading = computed(move || row.with(chip_reading));
                             ui::usage_chip(
                                 &format!("usage-chip-{provider}"),
@@ -196,7 +186,7 @@ impl Chat {
                                     })
                                 },
                                 i18n::provider_short_name(&provider),
-                                move || source.get(),
+                                source,
                                 reading,
                                 move || row.with(|q| q.status),
                                 move || {
@@ -273,7 +263,8 @@ impl Chat {
     ) -> impl IntoElement {
         let provider = quota.with_untracked(|q| q.provider.clone());
         let name = i18n::provider_display_name(&provider);
-        let source = self.quota_icon(&provider);
+        let icon = peno_provider_icons::svg(&provider).map(ImageSrc::svg_markup);
+        let source = move || icon.clone();
         let status = move || quota.with(|q| q.status);
         let account = computed(move || quota.with(|q| q.account.clone().filter(|s| !s.is_empty())));
         let metadata = computed(move || {
@@ -298,7 +289,7 @@ impl Chat {
             .flex_row()
             .items_center()
             .gap_3()
-            .child(ui::provider_icon(move || source.get(), &name, 34.))
+            .child(ui::provider_icon(source, &name, 34.))
             .child(
                 view()
                     .flex_1()
@@ -558,7 +549,6 @@ mod tests {
     fn usage(quotas: Vec<ProviderQuota>) -> View {
         View::Usage {
             quotas,
-            provider_icons: BTreeMap::new(),
             capabilities: usage_caps(),
         }
     }
@@ -572,10 +562,6 @@ mod tests {
         chat.capabilities.set(usage_caps());
         chat.agents.set(agents(&["claude", "codex", "dsh"]));
         chat.quotas.set(sample_quotas());
-        chat.provider_icons.set(BTreeMap::from([(
-            "claude".into(),
-            crate::ui::ICON_MONITOR.into(),
-        )]));
         chat.workspaces.set(vec![Workspace {
             id: 1,
             name: "Demo".into(),

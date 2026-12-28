@@ -2725,6 +2725,7 @@ dependencies = [
  "peno-chat-presentation",
  "peno-daemon",
  "peno-link",
+ "peno-provider-icons",
  "qrcode",
  "rusqlite",
  "serde",
@@ -2753,6 +2754,7 @@ dependencies = [
  "objc2-ui-kit",
  "peno-chat-presentation",
  "peno-link",
+ "peno-provider-icons",
  "security-framework",
  "serde",
  "serde_json",
@@ -3696,6 +3698,10 @@ dependencies = [
  "serde_json",
  "url",
 ]
+
+[[package]]
+name = "peno-provider-icons"
+version = "0.1.0"
 
 [[package]]
 name = "percent-encoding"

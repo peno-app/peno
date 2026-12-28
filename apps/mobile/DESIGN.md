@@ -105,7 +105,10 @@ viewport. Publish the complete directory snapshot together. The first snapshot e
 active workspace and any workspace open on the desktop. Later refreshes preserve local folds.
 Opening a session in another workspace selects that workspace before sending the open request.
 
-Each row has a 40 pt agent tile, 14 pt gap, stable trailing age, title, status and preview.
+Each row has a 40 pt agent tile with a bundled provider mark resolved by stable provider ID
+(never fetched from daemon frames; unknown IDs use a name-initial fallback), 14 pt gap, stable
+trailing age, title, status and preview. The new-session sheet and usage cards resolve from the
+same local mark set.
 The spoken label includes agent, status, age and preview. Align separators with the preview,
 not the tile. Search covers titles, agents and workspace names, including folded groups;
 Cancel, Escape and Android back return to the same browsing state. Loading, no workspaces,

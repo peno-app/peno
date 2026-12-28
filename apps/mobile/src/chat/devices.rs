@@ -1063,7 +1063,6 @@ mod tests {
                         .collect(),
                     agent: None,
                     agents: vec![],
-                    agent_icons: BTreeMap::new(),
                     capabilities: Capabilities::default(),
                     more: false,
                 },

@@ -29,7 +29,6 @@ impl Update {
                 workspaces: vec![],
                 agent: None,
                 agents: vec![],
-                agent_icons: Default::default(),
                 capabilities: *capabilities,
                 more: false,
             },

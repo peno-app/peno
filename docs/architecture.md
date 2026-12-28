@@ -84,6 +84,7 @@ peno/
       App.test.tsx
     mobile/                 # foreground workspace sessions and diagnostics
     peno-chat-presentation/      # shared process grouping, action summaries and en/zh chat labels
+    peno-provider-icons/         # shared bundled provider SVG marks and ID lookup (no wire icons)
     peno-link/                   # Link v2 identity, pairing, session primitives and transport codecs
   daemon/                   # Rust local daemon (extracted from existing src/agent + state)
     src/
@@ -135,7 +136,9 @@ Rationale:
    clients; app frames are only between UI and daemon and are never parsed by the relay.
 6. **`harness/` means one subpackage per provider.** Protocol quirks stay sealed inside adapters,
    which expose only normalized events. Adding a provider = adding a subpackage; the session layer
-   does not change.
+   does not change. Its brand mark is added once as `assets/<provider_id>.svg` in
+   `peno-provider-icons` and embedded locally by both UIs, never sent over Link v2; a daemon catalog
+   parity test fails when `ProviderKind` and the bundled marks drift.
 
 ## Current repo to target mapping
 
@@ -739,10 +742,12 @@ in another workspace switches that workspace first.
 To open a row in another group, the phone uses `select_workspace` and `open`.
 The desktop supplies `updated_at_ms` from the same metadata used to order sessions; the phone
 formats relative times locally without polling.
-The daemon projects each session's provider ID and display name, plus one directory-wide map of the
-same inline SVGs used in desktop Settings. The map covers every new-session option, even in empty
-workspaces, and every provider in session rows, including read-only providers. The phone uses the
-current snapshot, not a bundled provider registry.
+The daemon projects each session's provider ID and display name plus the selectable agent list;
+it never sends provider icon markup in application frames. Desktop and mobile share the
+`apps/peno-provider-icons` crate, which owns editable `.svg` files embedded at compile time and
+resolves marks by stable provider ID (with an exact official display-name fallback for legacy
+summaries without `agent_id`). The same marks serve the session rows, new-session picker,
+conversation headers and quota cards without frame-budget or version-skew dependencies.
 The session list uses the icon for agent identity and keeps the name for search and accessibility.
 The subtitle previews the latest user or assistant message. For unopened restored sessions, the
 engine reads provider history off-thread with bounded concurrency and caches only the preview in

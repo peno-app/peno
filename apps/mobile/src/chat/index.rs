@@ -11,14 +11,13 @@ struct Matches {
 
 fn session_row(
     row: ReadSignal<Session>,
-    agent_icons: Memo<BTreeMap<String, ImageSrc>>,
     clock: Signal<u64>,
     open: impl Fn() + 'static,
 ) -> impl IntoElement {
     let source = computed(move || {
         row.with(|s| {
-            let id = s.agent_id.as_ref()?;
-            agent_icons.with(|icons| icons.get(id).cloned())
+            peno_provider_icons::for_agent(s.agent_id.as_deref(), &s.agent)
+                .map(ImageSrc::svg_markup)
         })
     });
     let age = computed(move || i18n::session_age(row.with(|s| s.updated_at_ms), clock.get()));
@@ -65,7 +64,6 @@ impl Chat {
                 agents: self.agents,
                 default: self.agent,
                 workspace: self.workspace,
-                icons: self.workspace_agent_icons,
                 pending: self.pending,
             },
             move |id| self.create_session(id),
@@ -247,12 +245,7 @@ impl Chat {
             ))
     }
 
-    fn directory(
-        self,
-        searching: bool,
-        agent_icons: Memo<BTreeMap<String, ImageSrc>>,
-        clock: Signal<u64>,
-    ) -> impl IntoElement {
+    fn directory(self, searching: bool, clock: Signal<u64>) -> impl IntoElement {
         let matches = self.directory_matches(searching);
         // Search starts fully expanded. Folding a match never changes browse disclosures.
         let search_folds = signal(HashSet::new());
@@ -285,7 +278,7 @@ impl Chat {
                         },
                         |s: &Session| s.id,
                         move |row, _| {
-                            session_row(row, agent_icons, clock, move || {
+                            session_row(row, clock, move || {
                                 dismiss_keyboard();
                                 self.open_conversation(id, row.get_untracked());
                             })
@@ -391,16 +384,6 @@ impl Chat {
         let now_ms = || chrono::Utc::now().timestamp_millis() as u64;
         let clock = signal(now_ms());
         set_interval(Duration::from_secs(60), move || clock.set(now_ms()));
-        // One decoded catalog serves the entire index, including search results.
-        let agent_icons = computed(move || {
-            self.workspace_agent_icons.with(|icons| {
-                icons
-                    .iter()
-                    .filter(|(_, svg)| nsh_core::svg::size(svg.as_bytes()).is_ok())
-                    .map(|(id, svg)| (id.clone(), ImageSrc::svg_markup(svg)))
-                    .collect::<BTreeMap<_, _>>()
-            })
-        });
         view()
             .w_full()
             .flex_1()
@@ -428,10 +411,8 @@ impl Chat {
                             ))
                             .child(
                                 view().pt_2().child(
-                                    when(searching, move || {
-                                        self.directory(true, agent_icons, clock)
-                                    })
-                                    .otherwise(move || self.directory(false, agent_icons, clock)),
+                                    when(searching, move || self.directory(true, clock))
+                                        .otherwise(move || self.directory(false, clock)),
                                 ),
                             ),
                     ),

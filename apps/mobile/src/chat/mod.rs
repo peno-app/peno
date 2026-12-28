@@ -22,7 +22,7 @@ use probe::{
         Problem, ProviderQuota, Query, Session, SessionControls, Status, ToolStatus, Update, View,
     },
 };
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use tokio::sync::{Notify, mpsc};
 
@@ -192,7 +192,6 @@ pub(super) struct Chat {
     commands: Stored<Option<mpsc::Sender<Command>>>,
     workspace: Signal<String>,
     workspaces: Signal<Vec<probe::app::Workspace>>,
-    workspace_agent_icons: Signal<BTreeMap<String, String>>,
     active_workspace: Signal<u64>,
     workspace_expanded: Signal<HashSet<u64>>,
     workspace_state_initialized: Stored<bool>,
@@ -259,7 +258,6 @@ pub(super) struct Chat {
     quotas: Signal<Vec<ProviderQuota>>,
     pending_usage: Signal<Vec<String>>,
     visible_quotas: Memo<Vec<ProviderQuota>>,
-    provider_icons: Signal<BTreeMap<String, String>>,
     usage_sheet: Signal<Option<String>>,
     usage_timeout_task: Stored<Option<Spawned<()>>>,
     parked_files: Stored<HashMap<String, HashMap<u64, Vec<DraftAttachment>>>>,
@@ -311,7 +309,6 @@ impl Chat {
             commands: stored(None),
             workspace: signal(String::new()),
             workspaces: signal(Vec::new()),
-            workspace_agent_icons: signal(BTreeMap::new()),
             active_workspace: signal(0),
             workspace_expanded: signal(HashSet::new()),
             workspace_state_initialized: stored(false),
@@ -367,7 +364,6 @@ impl Chat {
             quotas,
             pending_usage,
             visible_quotas: usage::visible_quotas(quotas, pending_usage),
-            provider_icons: signal(BTreeMap::new()),
             usage_sheet: signal(None),
             usage_timeout_task: stored(None),
             parked_files: stored(HashMap::new()),
@@ -548,39 +544,6 @@ impl Chat {
                 }),
             ))
             .child(self.session_actions(searching))
-    }
-
-    /// Resolve the provider SVG icon for a session's agent from the workspace icon catalog.
-    pub(super) fn agent_icon_source(
-        self,
-        agent_id: Option<String>,
-        agent_name: String,
-    ) -> Memo<Option<ImageSrc>> {
-        let agent_id_cloned = agent_id.clone();
-        let agent_name_cloned = agent_name.clone();
-        computed(move || {
-            let agent_id = agent_id_cloned.clone();
-            let agent_name = agent_name_cloned.clone();
-            self.workspace_agent_icons.with(|icons| {
-                if let Some(id) = agent_id.as_deref() {
-                    if let Some(svg) = icons.get(id) {
-                        if nsh_core::svg::size(svg.as_bytes()).is_ok() {
-                            return Some(ImageSrc::svg_markup(svg));
-                        }
-                    }
-                }
-                let want = agent_name.to_lowercase();
-                for (key, svg) in icons.iter() {
-                    let k = key.to_lowercase();
-                    if (want.contains(&k) || k.contains(&want))
-                        && nsh_core::svg::size(svg.as_bytes()).is_ok()
-                    {
-                        return Some(ImageSrc::svg_markup(svg));
-                    }
-                }
-                None
-            })
-        })
     }
 
     pub(super) fn conversation_page(self) -> NavPage {

@@ -445,15 +445,10 @@ async fn configured_account_without_a_display_name_loads_fails_and_signs_out_on_
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     assert!(engine.latest().await.unwrap().quotas.is_empty());
-    let View::Usage {
-        quotas,
-        provider_icons,
-        ..
-    } = engine.mobile_usage_view().await.unwrap()
-    else {
+    let View::Usage { quotas, .. } = engine.mobile_usage_view().await.unwrap() else {
         panic!()
     };
-    assert!(quotas.is_empty() && provider_icons.is_empty());
+    assert!(quotas.is_empty());
     drop(engine);
     let _ = std::fs::remove_dir_all(dir);
 }
