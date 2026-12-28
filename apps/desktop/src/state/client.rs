@@ -421,7 +421,7 @@ fn read_call_result(
     reader: &mut BufReader<TcpStream>,
     id: u64,
     timeout: Duration,
-) -> Result<(Result<Value, String>, DaemonStateSnapshot), String> {
+) -> Result<(Result<Value, String>, Option<DaemonStateSnapshot>), String> {
     reader
         .get_mut()
         .set_read_timeout(Some(timeout))
@@ -444,7 +444,7 @@ fn read_call_result(
 
 const IPC_CALL_TIMEOUT: Duration = Duration::from_secs(60);
 
-type IpcCallResult = Result<(Result<Value, String>, DaemonStateSnapshot), String>;
+type IpcCallResult = Result<(Result<Value, String>, Option<DaemonStateSnapshot>), String>;
 
 enum WorkReply {
     Async(tokio::sync::oneshot::Sender<IpcCallResult>),
@@ -1141,11 +1141,22 @@ impl Store {
         }
     }
 
+    fn apply_rpc_reply(&self, snapshot: Option<DaemonStateSnapshot>, guard: RpcSnapshotGuard) {
+        match snapshot {
+            Some(snapshot) => self.apply_rpc_snapshot(snapshot, guard),
+            None => self.inner.with(|inner| {
+                if guard.seq > inner.rpc_seq_applied.get() {
+                    inner.rpc_seq_applied.set(guard.seq);
+                }
+            }),
+        }
+    }
+
     pub(crate) async fn call_method(&self, method: &str, args: Value) -> Result<Value, String> {
         let guard = self.next_rpc_snapshot_guard(false);
         match self.ipc_worker().call(method, args).await {
             Ok((result, snapshot)) => {
-                self.apply_rpc_snapshot(snapshot, guard);
+                self.apply_rpc_reply(snapshot, guard);
                 self.set_daemon_error(None);
                 result
             }
@@ -1161,7 +1172,7 @@ impl Store {
         // async command (such as an install rescan) resumes on the UI thread.
         let guard = self.next_rpc_snapshot_guard(false);
         let (result, snapshot) = self.ipc_worker().call_sync(method, args)?;
-        self.apply_rpc_snapshot(snapshot, guard);
+        self.apply_rpc_reply(snapshot, guard);
         self.set_daemon_error(None);
         result
     }
@@ -2429,7 +2440,7 @@ impl Store {
         });
         let outcome = match response {
             Ok((result, snapshot)) => {
-                self.apply_rpc_snapshot(snapshot, rpc_guard);
+                self.apply_rpc_reply(snapshot, rpc_guard);
                 self.set_daemon_error(None);
                 result
                     .ok()
@@ -3605,7 +3616,7 @@ mod tests {
                 &ServerMessage::CallResult {
                     id,
                     result: Ok(json!(true)),
-                    snapshot: empty_snapshot(),
+                    snapshot: Some(empty_snapshot()),
                 },
             )
             .unwrap();
@@ -3732,7 +3743,7 @@ mod tests {
                     &ServerMessage::CallResult {
                         id: id.wrapping_add(10_000),
                         result: Ok(json!("unrelated")),
-                        snapshot: empty_snapshot(),
+                        snapshot: Some(empty_snapshot()),
                     },
                 )
                 .unwrap();
@@ -3741,7 +3752,7 @@ mod tests {
                     &ServerMessage::CallResult {
                         id,
                         result: Ok(json!(index)),
-                        snapshot: empty_snapshot(),
+                        snapshot: Some(empty_snapshot()),
                     },
                 )
                 .unwrap();
@@ -4174,7 +4185,7 @@ mod tests {
                                         &ServerMessage::CallResult {
                                             id,
                                             result,
-                                            snapshot,
+                                            snapshot: Some(snapshot),
                                         },
                                     )
                                     .is_err()
