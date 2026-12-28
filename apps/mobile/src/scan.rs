@@ -4,6 +4,7 @@ use crate::{BRAND_ORANGE, FOG, HERO_DARK, IVORY, VIEWER, i18n, tr};
 use nsh_base::{dialog, nav_page, nav_stack};
 use nsh_core::LiveRegion;
 use nsh_core::animation::Easing;
+use nsh_core::element::{ImageSrc, svg};
 use nsh_core::mobile::{app_settings_available, open_app_settings};
 use nsh_core::picker::{PickRequest, PickedStatus};
 use nsh_core::prelude::*;
@@ -341,7 +342,7 @@ impl ScanSheet {
                                             .w(frame_size)
                                             .h(frame_size)
                                             .flex_none()
-                                            .child(self.brackets(available)),
+                                            .child(self.brackets(available, shade)),
                                     )
                                     .child(mask()),
                             )
@@ -354,8 +355,11 @@ impl ScanSheet {
             )
     }
 
-    fn brackets(self, available: impl Fn() -> bool + Copy + 'static) -> impl IntoElement {
-        const CORNERS: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 270 270" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="5"><path d="M40 3H17Q3 3 3 17V40M230 3H253Q267 3 267 17V40M3 230V253Q3 267 17 267H40M230 267H253Q267 267 267 253V230"/></svg>"#;
+    fn brackets(
+        self,
+        available: impl Fn() -> bool + Copy + 'static,
+        shade: impl Fn() -> AdaptiveColor + 'static,
+    ) -> impl IntoElement {
         view()
             .w_full()
             .h_full()
@@ -364,7 +368,7 @@ impl ScanSheet {
             .items_center()
             .justify_center()
             .child(
-                nsh_core::element::svg(nsh_core::element::ImageSrc::svg_markup(CORNERS))
+                svg(move || ImageSrc::svg_markup(&frame_svg(color(shade()))))
                     .absolute()
                     .inset_0()
                     .w_full()
@@ -544,6 +548,22 @@ impl ScanSheet {
     }
 }
 
+// Extend the surrounding shade to the center of each stroke without cropping the decoder's square.
+fn frame_svg(shade: Hsla) -> String {
+    format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 270 270">
+            <g id="corner">
+                <path d="M0 0H17V2.5Q2.5 2.5 2.5 17H0Z" fill="{shade}"/>
+                <path d="M40 2.5H17Q2.5 2.5 2.5 17V40" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round"/>
+            </g>
+            <use href="#corner" transform="rotate(90 135 135)"/>
+            <use href="#corner" transform="rotate(180 135 135)"/>
+            <use href="#corner" transform="rotate(270 135 135)"/>
+        </svg>"##,
+        shade = shade.to_hex(),
+    )
+}
+
 fn compact() -> bool {
     window().height < px(740.) || font_scale() > 1.3
 }
@@ -563,6 +583,22 @@ mod tests {
     use nsh_core::image::ImageData;
     use qrcode::{EcLevel, QrCode};
     use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn scan_frame_shades_all_four_corners_but_leaves_the_center_clear() {
+        let shade = VIEWER.opacity(0.56).light;
+        let markup = frame_svg(shade);
+        for size in [92, 270] {
+            let frame = nsh_core::svg::rasterize(markup.as_bytes(), size).unwrap();
+            let alpha = |x, y| frame.pixels[((y * size + x) * 4 + 3) as usize];
+            for edge in [0, size - 1] {
+                for other in [0, size - 1] {
+                    assert_eq!(alpha(edge, other), (shade.a * 255.).round() as u8);
+                }
+            }
+            assert_eq!(alpha(size / 2, size / 2), 0);
+        }
+    }
 
     #[test]
     fn scan_sheet_labels_meet_45_contrast_on_their_own_backgrounds() {
