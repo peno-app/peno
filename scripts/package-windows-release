@@ -1,0 +1,128 @@
+#!/usr/bin/env bash
+# Build and package a Windows x64 release into OUT.
+# Usage: scripts/package-windows-release <version> <build> <out>
+set -euo pipefail
+
+fail() {
+    echo "error: $*" >&2
+    exit 1
+}
+
+if [[ $# -ne 3 ]]; then
+    echo "usage: scripts/package-windows-release <version> <build> <out>" >&2
+    exit 2
+fi
+
+version=$1
+build=$2
+out_arg=$3
+
+[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "version must be X.Y.Z (got: $version)"
+[[ "$build" =~ ^[0-9]+$ ]] || fail "build must be a non-negative integer (got: $build)"
+case "$(uname -s)" in
+    MINGW*|MSYS*|CYGWIN*) ;;
+    *) fail "this script packages Windows releases on Windows only" ;;
+esac
+
+python_bin=
+for candidate in python3 python python.exe; do
+    if command -v "$candidate" >/dev/null 2>&1; then
+        python_bin=$candidate
+        break
+    fi
+done
+[[ -n "$python_bin" ]] || fail "required command not found: python3"
+
+for tool in cargo nsh; do
+    command -v "$tool" >/dev/null 2>&1 || fail "required command not found: $tool"
+done
+
+winpath() {
+    if command -v cygpath >/dev/null 2>&1; then
+        cygpath -w "$1"
+    else
+        printf '%s' "$1"
+    fi
+}
+
+root=$(unset CDPATH; cd -- "$(dirname -- "$0")/.." && pwd)
+mkdir -p "$out_arg"
+out=$(unset CDPATH; cd -- "$out_arg" && pwd)
+zip="Peno-${version}-windows-x86_64.zip"
+
+echo "Building peno-daemon (release)..."
+cargo build --manifest-path "$(winpath "$root/daemon/Cargo.toml")" --locked --release --bin peno-daemon
+daemon="$root/daemon/target/release/peno-daemon.exe"
+[[ -f "$daemon" ]] || fail "peno-daemon build did not produce $daemon"
+
+echo "Packaging Peno ${version} (${build})..."
+"$root/scripts/desktop" nsh package --target windows \
+    --app-version "$version" --build "$build" -o "$(winpath "$out")"
+
+app_dir=
+shopt -s nullglob
+for dir in "$out"/*/; do
+    dir=${dir%/}
+    if [[ -f "$dir/Peno.exe" ]]; then
+        app_dir=$dir
+        break
+    fi
+done
+[[ -n "$app_dir" ]] || fail "nsh package did not create an app directory containing Peno.exe in $out"
+
+echo "Injecting peno-daemon and checking the packaged app..."
+cp "$daemon" "$app_dir/peno-daemon.exe"
+[[ -s "$app_dir/peno-daemon.exe" ]] || fail "daemon missing from the Windows app directory"
+
+updater_config="$app_dir/nsh/assets/nsh-updater.json"
+[[ -f "$updater_config" ]] || fail "packaged app is missing nsh/assets/nsh-updater.json"
+
+"$python_bin" - "$(winpath "$updater_config")" "$version" "$build" <<'PY'
+import json, sys
+path, version, build = sys.argv[1], sys.argv[2], int(sys.argv[3])
+cfg = json.load(open(path))
+assert cfg["id"] == "app.peno.desktop", cfg
+assert cfg["version"] == version, cfg
+assert int(cfg["build"]) == build, cfg
+assert cfg["github"] == "peno-app/peno", cfg
+assert cfg.get("publicKey"), cfg
+PY
+
+shopt -s nullglob
+for stale in "$out"/*.zip; do
+    rm -f "$stale"
+done
+
+"$python_bin" - "$(winpath "$out")" "$(winpath "$app_dir")" "$zip" <<'PY'
+import pathlib, sys, zipfile
+out, app, archive = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]), sys.argv[3]
+target = out / archive
+with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as zf:
+    for path in sorted(app.rglob("*")):
+        if path.is_file():
+            zf.write(path, path.relative_to(out).as_posix())
+PY
+
+[[ -s "$out/$zip" ]] || fail "failed to write $out/$zip"
+
+unpack=$(mktemp -d "${TMPDIR:-/tmp}/peno-package.XXXXXX")
+trap 'rm -rf "$unpack"' EXIT INT TERM
+"$python_bin" - "$(winpath "$out/$zip")" "$(winpath "$unpack")" <<'PY'
+import pathlib, sys, zipfile
+archive, dest = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+with zipfile.ZipFile(archive) as zf:
+    names = zf.namelist()
+    assert any(name.endswith("/Peno.exe") for name in names), names
+    assert any(name.endswith("/peno-daemon.exe") for name in names), names
+    root = names[0].split("/")[0]
+    assert all(name.startswith(root + "/") for name in names), "archive has entries outside the app folder"
+    for name in names:
+        if ".." in pathlib.PurePosixPath(name).parts or name.startswith("/"):
+            raise AssertionError(f"unsafe archive entry: {name}")
+    zf.extractall(dest)
+PY
+[[ -n "$(find "$unpack" -type f -name peno-daemon.exe -print -quit)" ]] || fail "daemon missing from update archive"
+rm -rf "$unpack"
+trap - EXIT INT TERM
+
+ls -lh "$out/$zip"

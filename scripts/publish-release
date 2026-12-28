@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Sign the update manifest, publish a Peno draft release and verify the result.
-# Requires a vX.Y.Z draft release with the macOS arm64 archives and the Android
-# APK already uploaded.
+# Requires a vX.Y.Z draft release with the macOS arm64 archives, the Windows
+# x64 archive and the Android APK already uploaded.
 # Usage: scripts/publish-release <tag> --key <update-secret-file>
 #        [--apk-cert-sha256 <sha256>]
 set -euo pipefail
@@ -71,6 +71,7 @@ key=$(unset CDPATH; cd -- "$(dirname -- "$key")" && pwd)/$(basename -- "$key")
 apk="peno-mobile-${version}-android.apk"
 archive="Peno-${version}-macos-aarch64.tar.gz"
 zip="Peno-${version}-macos-arm64.zip"
+win_archive="Peno-${version}-windows-x86_64.zip"
 
 state=$(gh release view "$tag" --json isDraft,isPrerelease --jq '"\(.isDraft) \(.isPrerelease)"' 2>/dev/null) \
     || fail "draft release $tag not found; let the Release workflow open it first"
@@ -78,10 +79,11 @@ state=$(gh release view "$tag" --json isDraft,isPrerelease --jq '"\(.isDraft) \(
 
 assets=$(gh release view "$tag" --json assets --jq '.assets[].name') \
     || fail "cannot read draft release assets"
-for required in "$archive" "$zip" "$apk"; do
+for required in "$archive" "$zip" "$win_archive" "$apk"; do
     if ! grep -qxF "$required" <<< "$assets"; then
         case "$required" in
             "$apk") fail "draft release $tag is missing $required; let the Android job finish and upload it first" ;;
+            "$win_archive") fail "draft release $tag is missing $required; let the Windows job finish and upload it first" ;;
             *) fail "draft release $tag is missing $required; upload the macOS assets first (scripts/release-macos-local $tag --upload-only)" ;;
         esac
     fi
@@ -114,20 +116,21 @@ mkdir -p "$dist"
 gh release download "$tag" \
     --pattern "$archive" \
     --pattern "$zip" \
+    --pattern "$win_archive" \
     --pattern "$apk" \
     --dir "$dist"
 
 notes="$work/notes.md"
 gh release view "$tag" --json body --jq '.body // ""' > "$notes"
 if [[ -s "$notes" ]]; then
-    nsh update-manifest "$dist/$archive" \
+    nsh update-manifest "$dist/$archive" "$dist/$win_archive" \
         --entry "$root/apps/desktop" \
         --key "$key" \
         --notes "$notes" \
         --base-url "https://github.com/${repo}/releases/download/${tag}" \
         -o "$dist"
 else
-    nsh update-manifest "$dist/$archive" \
+    nsh update-manifest "$dist/$archive" "$dist/$win_archive" \
         --entry "$root/apps/desktop" \
         --key "$key" \
         --base-url "https://github.com/${repo}/releases/download/${tag}" \
@@ -137,18 +140,24 @@ fi
 test -s "$dist/latest.json" || fail "update-manifest did not create latest.json"
 test -s "$dist/latest.json.sig" || fail "update-manifest did not create latest.json.sig"
 
-python3 - "$dist/latest.json" "$version" "$tag" "$repo" "$dist/$archive" <<'PY'
+python3 - "$dist/latest.json" "$version" "$tag" "$repo" "$dist/$archive" "$dist/$win_archive" <<'PY'
 import hashlib, json, pathlib, sys
-manifest_path, version, tag, repo, archive_path = sys.argv[1:]
+manifest_path, version, tag, repo, archive_path, win_archive_path = sys.argv[1:]
 manifest = json.load(open(manifest_path))
 assert manifest["id"] == "app.peno.desktop", manifest
 assert manifest["version"] == version, manifest
-asset = manifest["platforms"]["macos-aarch64"]
-expected_url = f"https://github.com/{repo}/releases/download/{tag}/Peno-{version}-macos-aarch64.tar.gz"
-assert asset["url"] == expected_url, asset
-data = pathlib.Path(archive_path).read_bytes()
-assert asset["size"] == len(data), asset
-assert asset["sha256"] == hashlib.sha256(data).hexdigest(), asset
+platforms = {
+    "macos-aarch64": archive_path,
+    "windows-x86_64": win_archive_path,
+}
+for platform, path in platforms.items():
+    asset = manifest["platforms"][platform]
+    name = pathlib.Path(path).name
+    expected_url = f"https://github.com/{repo}/releases/download/{tag}/{name}"
+    assert asset["url"] == expected_url, asset
+    data = pathlib.Path(path).read_bytes()
+    assert asset["size"] == len(data), asset
+    assert asset["sha256"] == hashlib.sha256(data).hexdigest(), asset
 PY
 
 python3 - "$dist" "$version" "$apk" <<'PY'
@@ -157,6 +166,7 @@ dist, version, apk = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3]
 names = [
     f"Peno-{version}-macos-aarch64.tar.gz",
     f"Peno-{version}-macos-arm64.zip",
+    f"Peno-{version}-windows-x86_64.zip",
     apk,
     "latest.json",
     "latest.json.sig",
@@ -175,6 +185,7 @@ assets=$(gh release view "$tag" --json assets --jq '.assets[].name') \
 for expected in \
     "$archive" \
     "$zip" \
+    "$win_archive" \
     "$apk" \
     latest.json latest.json.sig SHA256SUMS; do
     grep -qxF "$expected" <<< "$assets" || fail "missing release asset: $expected"
