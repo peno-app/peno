@@ -157,7 +157,6 @@ export type View =
       workspaces: Workspace[];
       agent: string | null;
       agents: AgentOption[];
-      agent_icons: Record<string, string>;
       capabilities: Capabilities;
       more: boolean;
     }
@@ -168,7 +167,6 @@ export type View =
       workspace_count?: number;
       agent: string | null;
       agents: AgentOption[];
-      agent_icons?: Record<string, string>;
       sessions: Session[];
       truncated: boolean;
       capabilities: Capabilities;
@@ -195,7 +193,6 @@ export type View =
   | {
       type: "usage";
       quotas: ProviderQuota[];
-      provider_icons?: Record<string, string>;
       capabilities: Capabilities;
     }
   | { type: "error"; reason: Problem };

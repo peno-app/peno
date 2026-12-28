@@ -107,6 +107,7 @@ fn parse_computer_name(raw: &str) -> Option<String> {
     (!trimmed.is_empty()).then(|| trimmed.to_owned())
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn parse_ioreg_product_name(raw: &str) -> Option<String> {
     for marker in ["\"product-name\" = <\"", "\"product-name\" = \""] {
         let Some(start) = raw.find(marker) else {
@@ -122,6 +123,7 @@ fn parse_ioreg_product_name(raw: &str) -> Option<String> {
     None
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn format_mac_model_identifier(model_id: &str) -> Option<String> {
     let trimmed = model_id.trim();
     if trimmed.is_empty() {
@@ -149,6 +151,7 @@ fn format_mac_model_identifier(model_id: &str) -> Option<String> {
     Some(label.to_owned())
 }
 
+#[cfg(target_os = "macos")]
 fn parse_memory_bytes(raw: &str) -> Option<u64> {
     raw.trim().parse::<u64>().ok().filter(|bytes| *bytes > 0)
 }

@@ -92,7 +92,7 @@ fn saved_pairing_restores_reconnect_and_forget_clears_it() {
     app.wait_for("Reconnecting to your desktop…").unwrap();
     app.wait_for("id:chat-forget").unwrap();
     app.press("id:chat-devices").unwrap();
-    app.wait_for("APPROVAL NOTIFICATIONS").unwrap();
+    app.wait_for("Approval notifications").unwrap();
     app.wait_for("text:/Custom · /").unwrap();
     app.on_dialog(|_| nsh_testing::DialogAnswer::Press("Cancel".into()));
     app.press("id:chat-disconnect").unwrap();
@@ -205,7 +205,7 @@ fn relay_address_from_invitation_is_not_displayed() {
     let relay = "wss://relay.example.com/v2/ws";
     let mut app = Headless::start(EngineConfig::new(nsh_testing::windowed_root::<App>())).unwrap();
     app.wait_for("id:chat-invite").unwrap();
-    assert!(app.shows("Pairing code"));
+    assert!(app.screen().matches("label:Pairing code").unwrap());
     assert!(!app.shows("Relay address"));
     assert!(app.screen().texts().iter().all(|t| !t.contains(relay)));
 
@@ -427,7 +427,7 @@ fn in_app_scan_and_url_scheme_share_validated_pairing_flow() {
     // 1. In-app scanner sheet from Home, cancelled with its Cancel button.
     app.press("id:chat-scan-qr").unwrap();
     app.wait(Duration::from_millis(500)).unwrap();
-    assert!(app.shows("Scan pairing QR code"));
+    assert!(app.shows("Point at the desktop code"));
     app.press("id:scan-cancel").unwrap();
     app.wait_for_gone("id:scan-cancel", Duration::from_secs(3))
         .unwrap();
@@ -529,9 +529,18 @@ fn scan_from_add_desktop_sheet_and_large_type_layout_stay_usable() {
     small.press("id:chat-scan-qr").unwrap();
     small.wait(Duration::from_millis(500)).unwrap();
     small.wait_for("id:scan-photos").unwrap();
-    small
-        .scroll("id:scan-scroll", nsh_core::element::px(600.))
-        .unwrap();
+    // The adaptive viewfinder can shrink far enough that no scroll is needed.
+    let photos = small.screen().layout("id:scan-photos").unwrap().unwrap();
+    if photos.clipped || photos.bounds.bottom().0 > 640. {
+        small
+            .scroll("id:scan-scroll", nsh_core::element::px(600.))
+            .unwrap();
+    }
+    let photos = small.screen().layout("id:scan-photos").unwrap().unwrap();
+    assert!(
+        !photos.clipped && photos.bounds.bottom().0 <= 640.,
+        "{photos:?}"
+    );
     // Every fixed action remains reachable by id and enabled.
     assert!(small.screen().enabled("id:scan-cancel").unwrap());
     assert!(small.screen().enabled("id:scan-photos").unwrap());
@@ -548,7 +557,7 @@ fn pairing_form_shows_validity_hint_and_keeps_connect_reachable() {
         nsh_core::platform::Languages::one(config.environment.locale);
     let mut app = Headless::start(config).unwrap();
     app.wait_for("id:chat-invite").unwrap();
-    assert!(!app.shows("id:chat-invite-valid"));
+    assert!(!app.screen().matches("id:chat-invite-valid").unwrap());
     assert!(app.screen().enabled("id:chat-connect").unwrap());
 
     app.press("id:chat-connect").unwrap();
@@ -558,12 +567,15 @@ fn pairing_form_shows_validity_hint_and_keeps_connect_reachable() {
     app.set_clipboard(Some(invite.clone()));
     app.press("id:chat-paste").unwrap();
     app.wait_for("id:chat-invite-valid").unwrap();
-    assert!(!app.shows("id:chat-error"));
+    assert!(!app.screen().matches("id:chat-error").unwrap());
     assert_eq!(
         app.screen().input_text("id:chat-invite").unwrap(),
         Some(invite.as_str())
     );
-    // Mock invalid link removes the hint.
+    // Paste and Clear occupy the same slot; editing a recognized link removes its hint.
+    assert!(!app.screen().matches("id:chat-paste").unwrap());
+    app.press("id:chat-clear").unwrap();
+    assert!(!app.screen().matches("id:chat-invite-valid").unwrap());
     app.set_clipboard(Some("peno://pair?bad=1".to_owned()));
     app.press("id:chat-paste").unwrap();
     app.wait_for_gone("id:chat-invite-valid", Duration::from_secs(2))
@@ -585,16 +597,17 @@ fn offline_pairing_prioritizes_scan_and_reveals_guide_on_demand() {
     let scan = app.screen().layout("id:chat-scan-qr").unwrap().unwrap();
     let invite = app.screen().layout("id:chat-invite").unwrap().unwrap();
     let connect = app.screen().layout("id:chat-connect").unwrap().unwrap();
-    assert_eq!(scan.bounds.size.height, nsh_core::element::px(56.));
+    assert_eq!(scan.bounds.size.height, nsh_core::element::px(54.));
+    assert_eq!(scan.bounds.origin.x, nsh_core::element::px(22.));
+    assert_eq!(scan.bounds.size.width, nsh_core::element::px(346.));
     assert!(scan.bounds.origin.y < invite.bounds.origin.y);
     assert!(invite.bounds.origin.y < connect.bounds.origin.y);
     assert_eq!(connect.bounds.size.height, nsh_core::element::px(52.));
     assert!(!app.shows("连接你的电脑"));
-    assert!(!app.shows("1. 在电脑端打开 Peno 并打开任意项目文件夹"));
+    assert!(!app.shows("在电脑上选择「生成配对码」。"));
 
     app.press("id:chat-guide-toggle").unwrap();
-    app.wait_for("1. 在电脑端打开 Peno 并打开任意项目文件夹")
-        .unwrap();
+    app.wait_for("在电脑上选择「生成配对码」。").unwrap();
     assert_eq!(
         app.screen()
             .accessibility_state("id:chat-guide-toggle")
@@ -603,11 +616,8 @@ fn offline_pairing_prioritizes_scan_and_reveals_guide_on_demand() {
         Some(true)
     );
     app.press("id:chat-guide-toggle").unwrap();
-    app.wait_for_gone(
-        "1. 在电脑端打开 Peno 并打开任意项目文件夹",
-        Duration::from_secs(2),
-    )
-    .unwrap();
+    app.wait_for_gone("在电脑上选择「生成配对码」。", Duration::from_secs(2))
+        .unwrap();
 
     // Saved desktops appear below the form when devices exist.
     let stored = devices(vec![serde_json::json!({

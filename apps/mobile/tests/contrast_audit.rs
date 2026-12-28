@@ -42,9 +42,9 @@ fn audit_screen(app: &Headless, scheme: ColorScheme, page_label: &str) {
     let screen = app.screen();
     let nodes = screen.layout_nodes();
     let base_bg: u32 = if matches!(scheme, ColorScheme::Dark) {
-        0x23211eff
+        0x232220ff
     } else {
-        0xfaf9f6ff
+        0xfffefcff
     };
 
     let mut problems = Vec::new();
@@ -194,6 +194,8 @@ fn offline_and_pairing_branches_have_45_contrast_in_light_and_dark() {
         app.wait_for("id:chat-error").unwrap();
         audit_screen(&app, scheme, &format!("Offline error {scheme:?}"));
 
+        assert!(!app.screen().matches("id:chat-paste").unwrap());
+        app.press("id:chat-clear").unwrap();
         app.set_clipboard(Some(invitation_ticket()));
         app.press("id:chat-paste").unwrap();
         app.wait_for("id:chat-invite-valid").unwrap();

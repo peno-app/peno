@@ -81,7 +81,7 @@ use crate::i18n::{LanguagePreference, tr};
 pub type SessionId = u64;
 pub type WorkspaceId = u64;
 
-pub const DEFAULT_SIDEBAR_WIDTH: f32 = 296.0;
+pub const DEFAULT_SIDEBAR_WIDTH: f32 = 244.0;
 pub const MIN_SIDEBAR_WIDTH: f32 = 220.0;
 pub const MAX_SIDEBAR_WIDTH: f32 = 520.0;
 

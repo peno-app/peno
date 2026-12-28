@@ -66,6 +66,28 @@ impl PartialEq for TimelineRow {
 }
 
 impl TimelineRow {
+    pub(super) fn first_slot(&self) -> ItemSlot {
+        match self {
+            Self::Item { slot, .. } => *slot,
+            Self::Process(group) => group.members[0],
+        }
+    }
+
+    pub(super) fn is_user(&self) -> bool {
+        self.first_slot()
+            .data
+            .with_untracked(|data| matches!(data, ItemData::User { .. }))
+    }
+
+    pub(super) fn is_response(&self) -> bool {
+        self.first_slot().data.with_untracked(|data| {
+            matches!(
+                data,
+                ItemData::Assistant { .. } | ItemData::Tool(_) | ItemData::Thinking { .. }
+            )
+        })
+    }
+
     pub(super) fn is_process(&self) -> bool {
         match self {
             TimelineRow::Item { slot, .. } => slot_is_process(*slot),
@@ -232,6 +254,18 @@ fn process_member_view(slot: ItemSlot, store: Store) -> impl IntoElement {
 /// Read-only one-line summary shown in the live preview: thought text or tool
 /// action label. Never mounts a member's inner disclosure.
 fn preview_summary_row(slot: ItemSlot) -> impl IntoElement {
+    // Item kind is stable; only the text below needs to follow streaming deltas.
+    let icon = slot.data.with_untracked(|item| match item {
+        ItemData::Tool(tool) => view()
+            .text_color(move || theme().muted_foreground)
+            .child(stroke_icon(tool_kind_icon(&tool.name), 14.0))
+            .into_element(),
+        _ => view()
+            .size(px(5.0))
+            .rounded_full()
+            .bg(move || theme().muted_foreground.opacity(0.75))
+            .into_element(),
+    });
     view()
         .w_full()
         .flex_row()
@@ -246,18 +280,7 @@ fn preview_summary_row(slot: ItemSlot) -> impl IntoElement {
                 .flex_row()
                 .items_center()
                 .justify_center()
-                .child(dynamic(move || match slot.data.get() {
-                    ItemData::Tool(tool) => view()
-                        .text_color(move || theme().muted_foreground)
-                        .child(stroke_icon(tool_kind_icon(&tool.name), 14.0))
-                        .into_element(),
-                    _ => view()
-                        .w(px(5.0))
-                        .h(px(5.0))
-                        .rounded(px(2.5))
-                        .bg(move || theme().muted_foreground.opacity(0.75))
-                        .into_element(),
-                })),
+                .child(icon),
         )
         .child(
             text(move || {
@@ -334,7 +357,7 @@ pub(super) fn process_view(group: ProcessGroup, store: Store) -> impl IntoElemen
                 .filter_map(|slot| slot.finished_at.get())
                 .max()?
         };
-        Some(end.saturating_duration_since(start).as_secs())
+        Some(end.saturating_duration_since(start))
     });
     let title = computed(move || match single {
         Some(slot) => slot.data.with(|item| match item {
@@ -348,7 +371,8 @@ pub(super) fn process_view(group: ProcessGroup, store: Store) -> impl IntoElemen
         if single.is_some() {
             String::new()
         } else {
-            group_detail(&display_stats.get(), elapsed.get())
+            // Elapsed time has its own trailing column.
+            group_detail(&display_stats.get(), None)
         }
     });
     let accessible = computed(move || {
@@ -370,6 +394,16 @@ pub(super) fn process_view(group: ProcessGroup, store: Store) -> impl IntoElemen
         }
     });
     let test_id = format!("process-group-{key}");
+    // A single step shares the group button. Keep its step selector on the
+    // title so both selectors resolve to the same disclosure, never two toggles.
+    let mut title_text = text(move || title.get());
+    if let Some(slot) = single {
+        let kind = slot.data.with_untracked(|item| match item {
+            ItemData::Thinking { .. } => "thinking",
+            _ => "tool",
+        });
+        title_text = title_text.test_id(&format!("{kind}-step-{key}"));
+    }
     let has_preview = single.is_none();
     let preview_slots = members[members.len().saturating_sub(PREVIEW_STEPS)..].to_vec();
     let preview = when(
@@ -378,11 +412,9 @@ pub(super) fn process_view(group: ProcessGroup, store: Store) -> impl IntoElemen
             let slots = preview_slots.clone();
             view()
                 .w_full()
-                .pl(px(6.0))
-                .pr(px(6.0))
-                .pb(px(4.0))
-                .pt(px(2.0))
                 .test_id("process-preview")
+                .pl(px(BODY_INSET))
+                .py_1()
                 .child(
                     view()
                         .w_full()
@@ -392,60 +424,37 @@ pub(super) fn process_view(group: ProcessGroup, store: Store) -> impl IntoElemen
         },
     );
     let content_members = members;
-    let content: AnyElement = match single {
-        Some(slot) => {
-            let kind = slot.data.with_untracked(|data| match data {
-                ItemData::Thinking { .. } => 1,
-                ItemData::Tool(_) => 2,
-                _ => 0,
-            });
-            view()
-                .w_full()
-                .border_t_1()
-                .border_t_color(move || theme().border.opacity(0.85))
-                .mt(px(4.0))
-                .pt(px(4.0))
-                .pb(px(2.0))
-                .child(if kind == 1 {
-                    thinking_body(slot).into_element()
-                } else {
-                    tool_expanded_content(slot, store).into_element()
-                })
-                .into_element()
+    let content = dynamic(move || {
+        if let Some(slot) = single {
+            return if slot
+                .data
+                .with_untracked(|data| matches!(data, ItemData::Thinking { .. }))
+            {
+                thinking_body(slot).into_element()
+            } else {
+                tool_expanded_content(slot, store).into_element()
+            };
         }
-        None => dynamic(move || {
-            let members = content_members.clone();
-            view()
-                .w_full()
-                .border_t_1()
-                .border_t_color(move || theme().border.opacity(0.85))
-                .mt(px(4.0))
-                .pt(px(6.0))
-                .pb(px(6.0))
-                .px(px(6.0))
-                .flex_col()
-                .children(
-                    members
-                        .into_iter()
-                        .map(|slot| process_member_view(slot, store)),
-                )
-        })
-        .into_element(),
-    };
+        view()
+            .w_full()
+            .gap_1()
+            .flex_col()
+            .children(
+                content_members
+                    .iter()
+                    .copied()
+                    .map(|slot| process_member_view(slot, store)),
+            )
+            .into_element()
+    });
     view().w_full().child(
         view()
             .w_full()
-            .rounded(px(14.0))
-            .border_curve(BorderCurve::Continuous)
-            .border_1()
-            .border_color(move || theme().border)
-            .bg(move || theme().card)
-            .p(px(10.0))
             .flex_col()
             .child(
                 collapsible()
                     .open(open)
-                    .reveal(true)
+                    .reveal(move || !reduce_motion())
                     .content(content)
                     .child(
                         view()
@@ -470,8 +479,11 @@ pub(super) fn process_view(group: ProcessGroup, store: Store) -> impl IntoElemen
                                     .child(
                                         view()
                                             .flex_none()
-                                            .w(px(20.0))
-                                            .h(px(20.0))
+                                            .ml(px(-4.0))
+                                            .size(px(24.0))
+                                            .mr_6()
+                                            .rounded_full()
+                                            .bg(move || theme().background)
                                             .flex_row()
                                             .items_center()
                                             .justify_center()
@@ -492,7 +504,7 @@ pub(super) fn process_view(group: ProcessGroup, store: Store) -> impl IntoElemen
                                                         view()
                                                             .bind_motion(&spin)
                                                             .text_color(crate::ui::theme::brand_accent())
-                                                            .child(stroke_icon(LOADER_ICON, 17.0))
+                                                            .child(stroke_icon(ui_theme::signal_icon(), 20.0))
                                                             .into_element()
                                                     }
                                                 } else if snapshot.failed > 0 {
@@ -509,21 +521,19 @@ pub(super) fn process_view(group: ProcessGroup, store: Store) -> impl IntoElemen
                                                         .into_element()
                                                 } else {
                                                     view()
-                                                        .text_color(move || {
-                                                            ui_theme::success_color()
-                                                        })
-                                                        .child(stroke_icon(CIRCLE_CHECK_ICON, 17.0))
+                                                        .text_color(move || theme().muted_foreground)
+                                                        .child(stroke_icon(ui_theme::signal_icon(), 20.0))
                                                         .into_element()
                                                 }
                                             })),
                                     )
                                     .child(
-                                        text(move || title.get())
-                                            .flex_shrink(1.0)
+                                        title_text
+                                            .flex_shrink(if single.is_some() { 1.0 } else { 0.0 })
                                             .min_w(px(0.0))
                                             .truncate()
-                                            .text_size(px(13.5))
-                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_sm()
+                                            .font_weight(FontWeight::MEDIUM)
                                             .text_color(move || {
                                                 let snapshot = display_stats.get();
                                                 if snapshot.failed > 0 || snapshot.awaiting > 0 {
@@ -533,13 +543,12 @@ pub(super) fn process_view(group: ProcessGroup, store: Store) -> impl IntoElemen
                                                 }
                                             }),
                                     )
-                                    .child(view().flex_1().min_w(px(6.0)))
                                     .child(
                                         text(move || detail.get())
                                             .flex_shrink(1.0)
                                             .min_w(px(0.0))
                                             .truncate()
-                                            .text_size(px(12.0))
+                                            .text_sm()
                                             .text_color(move || {
                                                 let snapshot = display_stats.get();
                                                 if snapshot.failed > 0 || snapshot.awaiting > 0 {
@@ -550,6 +559,9 @@ pub(super) fn process_view(group: ProcessGroup, store: Store) -> impl IntoElemen
                                             }),
                                     )
                                     .child(disclosure_chevron(open))
+                                    .child(view().flex_1())
+                                    .child(text(move || elapsed.get().map(|d| format!("{:.1} s", d.as_secs_f32())).unwrap_or_default())
+                                        .text_size(px(13.0)).tabular_nums().text_color(move || theme().muted_foreground))
                                     .into_element(),
                             )
                             .child(preview),

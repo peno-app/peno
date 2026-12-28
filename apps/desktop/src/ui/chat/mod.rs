@@ -5,6 +5,7 @@ mod process;
 mod thinking;
 mod time;
 mod tools;
+pub(super) mod welcome;
 
 use markdown::{assistant_text, streaming_caret_spec};
 use process::{TimelineRow, project_rows};
@@ -35,7 +36,6 @@ const CIRCLE_CHECK_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width
 const CIRCLE_X_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/></svg>"#;
 const CIRCLE_ALERT_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>"#;
 const CIRCLE_SLASH_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/></svg>"#;
-const LOADER_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>"#;
 const COPY_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>"#;
 const COPY_CHECK_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>"#;
 const ARROW_DOWN_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg>"#;
@@ -67,7 +67,15 @@ pub fn messages(store: Store, session: SessionModel) -> impl IntoElement {
         items.with(|list| project_rows(list, status.get() == SessionStatus::Idle))
     });
     let workspace = store.session_cwd(session.id).unwrap_or_default();
-    let session_provider = session.meta.with_untracked(|meta| meta.provider);
+    let provider = computed(move || session.meta.with(|meta| meta.provider));
+    let bot = computed(move || {
+        let id = session.meta.with(|meta| meta.bot_id)?;
+        store.bots_signal().with(|bots| {
+            bots.iter()
+                .find(|b| b.id == id)
+                .map(|b| (b.name.clone(), b.avatar_id().to_owned()))
+        })
+    });
     let scroll_ref = element_ref();
     let at_end = signal(true);
     // Arm big-step follow animations only after the first content is laid
@@ -87,44 +95,70 @@ pub fn messages(store: Store, session: SessionModel) -> impl IntoElement {
                 move || rows.with(Vec::len) + usize::from(pending.get()),
                 move |at| {
                     let row_workspace = workspace.clone();
-                    view().w_full().px(px(0.0)).child(dynamic(move || {
+                    // Recycled cells follow their slot, not every append to the list.
+                    // A text delta is observed only by the bound message body.
+                    let cell = computed(move || {
                         let index = at.index();
-                        let row_count = rows.with(Vec::len);
-                        if index >= row_count {
-                            return if pending.get() {
-                                pending_assistant_view(session).into_element()
-                            } else {
-                                view().into_element()
+                        rows.with(|list| {
+                            let row = list.get(index)?.clone();
+                            let previous = index.checked_sub(1).and_then(|i| list.get(i));
+                            let next = list.get(index + 1);
+                            let starts = row.is_response()
+                                && !previous.is_some_and(TimelineRow::is_response);
+                            let continues =
+                                row.is_response() && next.is_some_and(TimelineRow::is_response);
+                            Some((row, starts, continues, index == 0))
+                        })
+                    });
+                    view()
+                        .w_full()
+                        .child(crate::ui::chat_column().child(dynamic(move || {
+                            let Some((row, starts, continues, first)) = cell.get() else {
+                                return if pending.get() {
+                                    pending_assistant_view(session).into_element()
+                                } else {
+                                    view().into_element()
+                                };
                             };
-                        }
-                        match rows.with_untracked(|list| list.get(index).cloned()) {
-                            Some(row) => {
-                                let previous_is_process = index > 0
-                                    && rows.with_untracked(|list| {
-                                        list.get(index - 1).is_some_and(TimelineRow::is_process)
-                                    });
-                                let (top, bottom) = row_padding(previous_is_process, &row);
-                                view()
-                                    .w_full()
-                                    .pt(px(top))
-                                    .pb(px(bottom))
-                                    .child(row_view(
-                                        row,
-                                        store,
-                                        row_workspace.clone(),
-                                        session_provider,
-                                    ))
-                                    .into_element()
+                            let top = if first {
+                                40.0
+                            } else if starts {
+                                12.0
+                            } else if row.is_user() {
+                                24.0
+                            } else {
+                                8.0
+                            };
+                            let mut body = view().w_full().relative().pt(px(top)).pb_2();
+                            if row.is_response() {
+                                if continues || row.is_process() {
+                                    body = body.child(trace_line(
+                                        if starts { top + 36.0 } else { 0.0 },
+                                        if continues { 0.0 } else { 24.0 },
+                                    ));
+                                }
+                                if starts {
+                                    body = body.child(byline(row.first_slot(), provider, bot));
+                                }
                             }
-                            None => view().into_element(),
-                        }
-                    }))
+                            body.child(row_view(row, store, row_workspace.clone()))
+                                .into_element()
+                        })))
                 },
             )
-            .estimated_item_size(px(56.0))
+            .test_id("conversation-timeline")
+            .keys(move || {
+                rows.with(|rows| {
+                    rows.iter()
+                        .map(|row| Some(row.first_slot().key))
+                        .chain(pending.get().then_some(None))
+                        .collect::<Vec<_>>()
+                })
+            })
+            .estimated_item_size(px(96.0))
             .initial_scroll_at_end()
             .follow_end(px(FOLLOW_THRESHOLD))
-            .follow_end_animated(follow_animated)
+            .follow_end_animated(move || follow_animated.get() && !reduce_motion())
             .element_ref(&scroll_ref)
             .on_content_size_change(move |_: &Size<Points>| {
                 if !follow_animated.get_untracked() && items.with_untracked(Vec::len) > 0 {
@@ -164,8 +198,7 @@ pub fn messages(store: Store, session: SessionModel) -> impl IntoElement {
                     ),
             )
             .flex_1()
-            .w_full()
-            .px(px(16.0)),
+            .w_full(),
         )
         .child(when(
             move || !at_end.get(),
@@ -196,9 +229,12 @@ pub fn messages(store: Store, session: SessionModel) -> impl IntoElement {
                             .border_color(move || theme().border)
                             .bg(move || theme().card)
                             .shadow_sm()
-                            .cursor_pointer()
+                            .hover(|s| s.bg(move || theme().accent))
+                            .focus_visible(|s| {
+                                s.outline(px(2.0)).outline_color(move || theme().ring)
+                            })
                             .active(|s| s.opacity(0.7))
-                            .on_press(move || scroll_ref.scroll_to_end(true))
+                            .on_press(move || scroll_ref.scroll_to_end(!reduce_motion()))
                             .child(
                                 view()
                                     .text_color(crate::ui::theme::accent_ink())
@@ -220,7 +256,6 @@ fn item_view(
     workspace: PathBuf,
     final_answer: bool,
     turn_result: Option<ItemSlot>,
-    session_provider: crate::agent::provider::ProviderKind,
 ) -> impl IntoElement {
     // An item's kind never changes (each item owns one signal; only content/status is updated).
     let kind = slot.data.with_untracked(|data| match data {
@@ -233,15 +268,7 @@ fn item_view(
     });
     match kind {
         0 => user_view(slot, store).into_element(),
-        1 => assistant_view(
-            slot,
-            store,
-            workspace,
-            final_answer,
-            turn_result,
-            session_provider,
-        )
-        .into_element(),
+        1 => assistant_view(slot, store, workspace, final_answer, turn_result).into_element(),
         2 => thinking_view(slot).into_element(),
         3 => tool_view(slot, store).into_element(),
         4 => notice_view(slot).into_element(),
@@ -249,52 +276,71 @@ fn item_view(
     }
 }
 
-fn row_view(
-    row: TimelineRow,
-    store: Store,
-    workspace: PathBuf,
-    session_provider: crate::agent::provider::ProviderKind,
-) -> impl IntoElement {
+fn row_view(row: TimelineRow, store: Store, workspace: PathBuf) -> impl IntoElement {
     match row {
         TimelineRow::Item {
             slot,
             final_answer,
             turn_result,
-        } => item_view(
-            slot,
-            store,
-            workspace,
-            final_answer,
-            turn_result,
-            session_provider,
-        )
-        .into_element(),
+        } => item_view(slot, store, workspace, final_answer, turn_result).into_element(),
         TimelineRow::Process(group) => process::process_view(group, store).into_element(),
     }
 }
 
-/// Process rows form a tight trace while prose keeps more air.
-fn row_padding(previous_is_process: bool, current: &TimelineRow) -> (f32, f32) {
-    let current_is_process = current.is_process();
-    let current_is_user = matches!(
-        current,
-        TimelineRow::Item { slot, .. }
-            if slot
-                .data
-                .with_untracked(|data| matches!(data, ItemData::User { .. }))
-    );
-    match (previous_is_process, current_is_process) {
-        (true, true) => (2.0, 2.0),
-        (false, true) => (2.0, 0.0),
-        (true, false) => (8.0, 8.0),
-        (false, false) => {
-            if current_is_user {
-                (8.0, 6.0)
-            } else {
-                (8.0, 8.0)
-            }
-        }
-    }
+// One 32 pt lane carries the byline, process steps and completion mark.
+// The same inset aligns prose and expanded tool output across recycled cells.
+const BODY_INSET: f32 = 60.0;
+
+fn trace_line(top: f32, bottom: f32) -> impl IntoElement {
+    view()
+        .absolute()
+        .top(px(top))
+        .bottom(px(bottom))
+        .left_4()
+        .w(px(1.0))
+        .bg(move || theme().input)
+        .pointer_events(PointerEvents::None)
+}
+
+fn byline(
+    slot: ItemSlot,
+    provider: Memo<crate::agent::provider::ProviderKind>,
+    bot: Memo<Option<(String, String)>>,
+) -> impl IntoElement {
+    view()
+        .test_id(&format!("byline-{}", slot.key))
+        .w_full()
+        .mb_2()
+        .flex_row()
+        .items_center()
+        .gap_3()
+        .child(
+            view()
+                .w(px(BODY_INSET - 12.0))
+                .items_start()
+                .child(dynamic(move || {
+                    if let Some((_, avatar)) = bot.get() {
+                        crate::ui::bot_avatars::avatar_view(&avatar, 32.0).into_element()
+                    } else {
+                        crate::ui::controls::agent_icon_tile(provider.get(), 32.0).into_element()
+                    }
+                })),
+        )
+        .child(
+            text(move || {
+                bot.with(|b| b.as_ref().map(|(name, _)| name.clone()))
+                    .unwrap_or_else(|| provider.get().display_name().to_owned())
+            })
+            .text_size(px(15.0))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(move || theme().foreground)
+            .truncate(),
+        )
+        .child(slot.created_at_ms.filter(|&ms| ms > 0).map(|ms| {
+            text(move || time::format_clock_time(ms))
+                .text_size(px(13.0))
+                .text_color(move || theme().muted_foreground)
+        }))
 }
 
 /// Assistant-side waiting bubble shown while the turn is running but has no
@@ -398,9 +444,9 @@ fn user_view(slot: ItemSlot, store: Store) -> impl IntoElement {
         .child(
             view()
                 .max_w(relative(0.78))
-                .px(px(18.0))
-                .py(px(12.0))
-                .rounded(px(15.0))
+                .px(px(22.0))
+                .py(px(14.0))
+                .rounded_2xl()
                 .border_curve(BorderCurve::Continuous)
                 .bg(move || theme().secondary)
                 .flex_col()
@@ -442,7 +488,7 @@ fn user_view(slot: ItemSlot, store: Store) -> impl IntoElement {
                             _ => String::new(),
                         })
                     })
-                    .text_size(px(14.5))
+                    .text_size(px(15.0))
                     .line_height(px(22.0))
                     .text_color(move || theme().secondary_foreground)
                     .select_text(),
@@ -461,7 +507,7 @@ fn user_view(slot: ItemSlot, store: Store) -> impl IntoElement {
                     .group_hover(|s| s.opacity(1.0).pointer_events(PointerEvents::Auto))
                     .group_focus_within(|s| s.opacity(1.0).pointer_events(PointerEvents::Auto))
                     .transition_opacity()
-                    .duration(150.0)
+                    .duration(move || if reduce_motion() { 0.0_f32 } else { 150.0_f32 })
                     .child(message_time_view(slot, store, hovered))
             },
         ))
@@ -485,12 +531,12 @@ fn user_attachment_view(
             .flex_none()
             .w(px(160.0))
             .h(px(160.0))
-            .rounded(px(10.0))
+            .rounded_2xl()
             .overflow_hidden()
             .border_1()
             .border_color(move || theme().border)
             .bg(move || theme().muted)
-            .cursor_pointer()
+            .focus_visible(|s| s.outline(px(2.0)).outline_color(move || theme().ring))
             .hover(|s| s.opacity(0.9))
             .active(|s| s.opacity(0.75))
             .on_press(move || store.open_image_preview(preview.clone(), alt_for_press.clone()))
@@ -531,7 +577,6 @@ fn assistant_view(
     workspace: PathBuf,
     final_answer: bool,
     turn_result: Option<ItemSlot>,
-    session_provider: crate::agent::provider::ProviderKind,
 ) -> impl IntoElement {
     let data = slot.data;
     let hovered = signal(false);
@@ -558,8 +603,7 @@ fn assistant_view(
     // Mirrors the competitors: only the turn's final reply gets Copy, never
     // commentary between tool calls, and never while it is still streaming.
     let show_copy = computed(move || final_answer && !streaming.get() && has_text.get());
-    let show_footer =
-        computed(move || !streaming.get() && has_text.get() && (final_answer || has_time));
+    let show_footer = show_copy;
     let caret = motion();
     effect(move || {
         if streaming.get() && !reduce_motion() {
@@ -581,31 +625,22 @@ fn assistant_view(
         .flex_col()
         .items_start()
         .gap(px(8.0))
-        .child(
-            view()
-                .flex_row()
-                .items_center()
-                .gap(px(10.0))
-                .child(crate::ui::controls::agent_icon_tile(session_provider, 28.0))
-                .child(
-                    text(session_provider.display_name().to_owned())
-                        .text_size(px(14.5))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(move || theme().foreground),
-                )
-                .child(when(
-                    move || has_time,
-                    move || {
-                        text(move || {
-                            slot.created_at_ms
-                                .map(time::format_clock_time)
-                                .unwrap_or_default()
-                        })
-                        .text_size(px(12.0))
-                        .text_color(move || theme().muted_foreground)
-                    },
-                )),
-        )
+        .pl(px(BODY_INSET))
+        .child(when(
+            move || show_copy.get() && turn_result.is_some(),
+            move || {
+                view()
+                    .absolute()
+                    .left_0()
+                    .top_0()
+                    .size(px(32.0))
+                    .items_center()
+                    .justify_center()
+                    .bg(move || theme().background)
+                    .text_color(crate::ui::theme::success_color)
+                    .child(stroke_icon(COPY_CHECK_ICON, 17.0))
+            },
+        ))
         .child(
             view().w_full().child(
                 when(
@@ -626,15 +661,9 @@ fn assistant_view(
                 view()
                     .flex_row()
                     .items_center()
-                    .gap(px(2.0))
-                    .mt(px(6.0))
-                    .ml(px(-5.0))
-                    .opacity(0.0)
-                    .pointer_events(PointerEvents::None)
-                    .group_hover(|s| s.opacity(1.0).pointer_events(PointerEvents::Auto))
-                    .group_focus_within(|s| s.opacity(1.0).pointer_events(PointerEvents::Auto))
-                    .transition_opacity()
-                    .duration(150.0)
+                    .w_full()
+                    .gap_2()
+                    .mt_1()
                     .child(when(
                         move || show_copy.get(),
                         move || {
@@ -648,8 +677,20 @@ fn assistant_view(
                     ))
                     .child(when(
                         move || has_time,
-                        move || message_time_view(slot, store, hovered),
+                        move || {
+                            view()
+                                .opacity(0.0)
+                                .pointer_events(PointerEvents::None)
+                                .group_hover(|s| s.opacity(1.0).pointer_events(PointerEvents::Auto))
+                                .group_focus_within(|s| {
+                                    s.opacity(1.0).pointer_events(PointerEvents::Auto)
+                                })
+                                .transition_opacity()
+                                .duration(move || if reduce_motion() { 0.0_f32 } else { 150.0_f32 })
+                                .child(message_time_view(slot, store, hovered))
+                        },
                     ))
+                    .child(view().flex_1())
                     .child(when(
                         move || !stats.get().is_empty(),
                         move || {
@@ -671,17 +712,7 @@ fn assistant_view(
                                             move || stats_exact.get(),
                                         )),
                                 )
-                                .child(when(
-                                    move || has_time,
-                                    move || {
-                                        view()
-                                            .flex_none()
-                                            .w(px(2.5))
-                                            .h(px(2.5))
-                                            .rounded(px(1.25))
-                                            .bg(move || theme().muted_foreground.opacity(0.6))
-                                    },
-                                ))
+                                .flex_shrink(1.0)
                                 .child(
                                     text(move || stats.get())
                                         .min_w(px(0.0))
@@ -768,7 +799,7 @@ fn footer_tooltip_bubble(
     }
     bubble.child(
         text(label)
-            .text_size(px(11.5))
+            .text_size(px(13.0))
             .text_color(move || theme().foreground),
     )
 }

@@ -2709,6 +2709,7 @@ dependencies = [
  "croner",
  "ed25519-dalek",
  "env_logger",
+ "flate2",
  "iana-time-zone",
  "image",
  "log",
@@ -2725,11 +2726,14 @@ dependencies = [
  "peno-chat-presentation",
  "peno-daemon",
  "peno-link",
+ "peno-provider-icons",
  "qrcode",
  "rusqlite",
+ "rustix",
  "serde",
  "serde_json",
  "sha2",
+ "tar",
  "tempfile",
  "tokio",
  "ureq",
@@ -2753,6 +2757,7 @@ dependencies = [
  "objc2-ui-kit",
  "peno-chat-presentation",
  "peno-link",
+ "peno-provider-icons",
  "security-framework",
  "serde",
  "serde_json",
@@ -3696,6 +3701,10 @@ dependencies = [
  "serde_json",
  "url",
 ]
+
+[[package]]
+name = "peno-provider-icons"
+version = "0.1.0"
 
 [[package]]
 name = "percent-encoding"

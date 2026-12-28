@@ -1112,6 +1112,7 @@ dependencies = [
  "peno-chat-presentation",
  "peno-link",
  "peno-protocol",
+ "peno-provider-icons",
  "rusqlite",
  "serde",
  "serde_json",
@@ -1150,6 +1151,10 @@ dependencies = [
  "serde_json",
  "url",
 ]
+
+[[package]]
+name = "peno-provider-icons"
+version = "0.1.0"
 
 [[package]]
 name = "percent-encoding"

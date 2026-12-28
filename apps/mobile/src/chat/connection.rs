@@ -796,6 +796,7 @@ impl Chat {
                             batch(|| {
                                 self.upload.set(None);
                                 self.sending.set(false);
+                                self.pending_usage.set(Vec::new());
                                 self.pending.set(false);
                             });
                             self.refresh.replace(true);
@@ -814,7 +815,11 @@ impl Chat {
                                     self.apply(view, sent);
                                     self.flush_navigation();
                                 });
-                            } else if reply == 0 && !self.pending.get_untracked() {
+                            } else if reply == 0
+                                && (!self.pending.get_untracked() || matches!(view, View::Usage { .. }))
+                            {
+                                // Usage is independent and pushed only on change. Apply it without
+                                // releasing a different request's slot or completing its wake.
                                 batch(|| {
                                     self.apply(view, false);
                                     self.flush_navigation();
@@ -830,6 +835,7 @@ impl Chat {
                     batch(|| {
                         self.upload.set(None);
                         self.sending.set(false);
+                        self.pending_usage.set(Vec::new());
                         self.pending.set(false);
                     });
                     self.refresh.replace(true);
@@ -876,7 +882,6 @@ mod tests {
                     .collect(),
                 agent: None,
                 agents: vec![],
-                agent_icons: Default::default(),
                 capabilities: caps(),
                 more,
             },

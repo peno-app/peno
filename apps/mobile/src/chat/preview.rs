@@ -4,7 +4,6 @@ use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::Path;
 
-const VIEWER: AdaptiveColor = AdaptiveColor::rgb(0x080a10, 0x080a10);
 const CACHE_BYTES: usize = 32 * 1024 * 1024;
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -324,12 +323,7 @@ impl Previews {
         self.sent.set(Vec::new());
     }
 
-    #[cfg(test)]
     pub(super) fn bubble(self, message: Option<Message>) -> impl IntoElement {
-        self.bubble_styled(message, false)
-    }
-
-    pub(super) fn bubble_styled(self, message: Option<Message>, on_blue: bool) -> impl IntoElement {
         let Some(Message::User {
             id,
             text: body,
@@ -367,41 +361,41 @@ impl Previews {
             .child((!caption.is_empty()).then(|| {
                 text(caption)
                     .selectable(true)
-                    .text_size(px(15.))
-                    .line_height(px(21.))
-                    .text_color(if on_blue { WHITE } else { INK })
+                    .text_base()
+                    .line_height(px(23.))
+                    .text_color(INK)
             }))
     }
 
     pub(super) fn card(self, file: AttachmentView, draft: bool) -> impl IntoElement {
         let label = crate::i18n::attachment_action(&file.name, file.image.is_some());
-        let trigger = button()
+        let trigger = crate::ui::process::chat_button("chat-attachment-preview")
             .accessibility_label(label)
-            .rounded_lg()
-            .active(|s| s.opacity(0.7))
-            .focus_visible(|s| s.outline(px(2.)).outline_color(BLUE));
+            .rounded_xl()
+            .active(|s| s.opacity(0.7));
         let content = if !draft && let Some(src) = file.image.clone() {
             trigger.w(px(184.)).max_w(Percentage(1.)).h(px(184.)).child(
                 image(src)
                     .test_id("sent-image")
                     .w_full()
                     .h_full()
-                    .rounded_lg()
+                    .rounded_xl()
                     .object_fit(ResizeMode::Cover),
             )
         } else {
             let thumbnail = match file.image.clone() {
                 Some(src) => image(src)
-                    .w_10()
-                    .h_10()
+                    .test_id("chat-draft-image")
+                    .flex_none()
+                    .w(px(108.))
+                    .h(px(68.))
                     .object_fit(ResizeMode::Cover)
-                    .rounded_lg()
+                    .rounded_xl()
                     .into_element(),
                 None => view()
-                    .w_10()
-                    .h_10()
-                    .rounded_lg()
-                    .bg(BLUE.opacity(0.10))
+                    .size(px(48.))
+                    .rounded_xl()
+                    .bg(QUIET)
                     .items_center()
                     .justify_center()
                     .child(icon(ICON_FILE, 22., BLUE))
@@ -425,11 +419,11 @@ impl Previews {
                         .child(
                             text(file.name.clone())
                                 .truncate()
-                                .text_size(px(14.))
+                                .text_size(px(15.))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(INK),
                         )
-                        .child(text(file.size.clone()).text_size(px(12.)).text_color(MUTED)),
+                        .child(text(file.size.clone()).text_sm().text_color(MUTED)),
                 )
                 .child((!draft).then(|| icon(ICON_CHEVRON_RIGHT, 16., MUTED)))
         };
@@ -446,8 +440,15 @@ impl Previews {
             if let Some(src) = file.image {
                 let size = signal(window());
                 let failed = signal(false);
+                let format = file.mime.trim_start_matches("image/").to_ascii_uppercase();
+                let metadata = if file.size.is_empty() {
+                    format
+                } else {
+                    format!("{}  ·  {format}", file.size)
+                };
                 Some(
                     nsh_base::dialog()
+                        .status_bar(nsh_core::StatusBarStyle::Light)
                         .label(tr("Image preview", "图片预览"))
                         .animation(if reduce_motion() {
                             nsh_core::ModalAnimation::None
@@ -466,30 +467,31 @@ impl Previews {
                                     view()
                                         .flex_row()
                                         .items_center()
-                                        .px_3()
-                                        .gap_2()
+                                        .px_2()
+                                        .min_h_12()
                                         .child(
-                                            text(file.name)
-                                                .flex_1()
-                                                .truncate()
-                                                .text_color(WHITE)
-                                                .text_size(px(15.)),
+                                            crate::ui::icon_control("preview-close")
+                                                .accessibility_label(tr("Close", "关闭"))
+                                                .active(|s| s.bg(IVORY.opacity(0.16)))
+                                                .focus_visible(|s| {
+                                                    s.outline(px(2.)).outline_color(IVORY)
+                                                })
+                                                .on_press(close)
+                                                .child(icon(ICON_CLOSE, 23., IVORY)),
                                         )
                                         .child(
-                                            button()
-                                                .test_id("preview-close")
-                                                .accessibility_label(tr("Close", "关闭"))
-                                                .w_12()
-                                                .h_12()
-                                                .items_center()
-                                                .justify_center()
-                                                .rounded_full()
-                                                .bg(WHITE.opacity(0.14))
-                                                .active(|s| s.opacity(0.65))
-                                                .focus_visible(|s| s.bg(BLUE))
-                                                .on_press(close)
-                                                .child(icon(ICON_CLOSE, 22., WHITE)),
-                                        ),
+                                            text(file.name.clone())
+                                                .test_id("preview-title")
+                                                .role(AccessibilityRole::Header)
+                                                .flex_1()
+                                                .min_w_0()
+                                                .truncate()
+                                                .text_center()
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(IVORY)
+                                                .text_size(px(17.)),
+                                        )
+                                        .child(view().w_12().accessibility_elements_hidden(true)),
                                 )
                                 .child(
                                     scroll()
@@ -511,9 +513,17 @@ impl Previews {
                                 )
                                 .child(when(failed, || {
                                     text(tr("Unable to display this image.", "无法显示这张图片。"))
-                                        .text_color(WHITE)
+                                        .text_color(IVORY)
                                         .text_center()
-                                })),
+                                }))
+                                .child(
+                                    text(metadata)
+                                        .test_id("preview-metadata")
+                                        .text_center()
+                                        .text_sm()
+                                        .text_color(FOG)
+                                        .py_6(),
+                                ),
                         )
                         .into_element(),
                 )
@@ -524,14 +534,9 @@ impl Previews {
                         .close_on_swipe(true)
                         .on_close(close)
                         .accessibility_label(tr("File details", "文件详情"))
-                        .backdrop_style(|s| s.bg(VIEWER.opacity(0.36)))
+                        .backdrop_style(|s| s.bg(VIEWER.opacity(0.46)))
                         .child(
-                            view()
-                                .w_full()
-                                .bg(PANEL)
-                                .px_4()
-                                .pt_4()
-                                .pb_safe_area_plus(px(12.))
+                            controls::sheet_body()
                                 .gap_3()
                                 .items_center()
                                 .child(icon(ICON_FILE, 36., BLUE))

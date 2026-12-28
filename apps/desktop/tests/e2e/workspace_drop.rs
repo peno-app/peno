@@ -43,7 +43,9 @@ fn start_drop_app_with_clock(
         std::env::set_var("NSH_FX_BIN", fake_fx());
         std::env::set_var("NSH_GIT_BIN", fake_git());
         std::env::set_var("NSH_PENO_HOME", &data_dir);
-        std::env::set_var("NSH_PENO_DAEMON_DIR", &data_dir);
+        // EngineConfig below already owns this test's data directory. Do not leak
+        // an override into unrelated tests when the full suite runs in parallel.
+        std::env::remove_var("NSH_PENO_DAEMON_DIR");
         std::env::set_var("NSH_FAKE_CLAUDE_LOG", &log);
         std::env::remove_var("NSH_FAKE_PI_LOG");
         std::env::remove_var("NSH_FAKE_CODEX_LOG");

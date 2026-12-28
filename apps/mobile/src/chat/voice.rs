@@ -1,7 +1,6 @@
 //! Voice input (dictation) into the message composer, built on `nsh-extra`'s
-//! `speech` module. Transcripts write straight into the draft; the UI swaps
-//! the text field for a recording bar while recording so the compact mobile
-//! toolbar keeps all 44 pt touch targets without crowding.
+//! `speech` module. The native input remains mounted between a recording
+//! status and the two actions throughout dictation.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -12,7 +11,160 @@ use peno_chat_presentation::speech::{SpeechInsertSession, byte_index_from_utf16,
 use super::*;
 
 pub(crate) const ICON_MIC: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v5M8 22h8"/></svg>"#;
-pub(crate) const ICON_CHECK_DONE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>"#;
+
+impl Chat {
+    pub(super) fn voice_notice(self) -> impl IntoElement {
+        when(
+            move || self.voice.notice.get().is_some(),
+            move || {
+                let denied = self.voice.permission_denied;
+                view()
+                    .test_id("chat-voice-notice")
+                    .accessibility_live_region(|| nsh_core::LiveRegion::Polite)
+                    .w_full()
+                    .min_h(px(72.))
+                    .flex_row()
+                    .items_center()
+                    .gap_3()
+                    .rounded_2xl()
+                    .bg(move || if denied.get() { DANGER_BG } else { SIDE })
+                    .px_4()
+                    .py_3()
+                    .child(icon(
+                        ICON_MIC,
+                        20.,
+                        move || if denied.get() { RED } else { MUTED },
+                    ))
+                    .child(
+                        text(move || self.voice.notice.get().unwrap_or_default())
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(px(15.))
+                            .line_height(px(20.))
+                            .text_color(INK),
+                    )
+                    .child(when(denied, move || {
+                        crate::ui::process::chat_button("chat-voice-open-settings")
+                            .justify_center()
+                            .px_1()
+                            .accessibility_label(tr("Open system settings", "打开系统设置"))
+                            .on_press(move || {
+                                self.voice.notice.set(None);
+                                self.voice.permission_denied.set(false);
+                                self.owner.run(|| {
+                                    spawn(async move {
+                                        let _ = nsh_core::mobile::open_app_settings().await;
+                                    })
+                                });
+                            })
+                            .child(
+                                text(|| tr("Settings", "设置"))
+                                    .text_sm()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(RED),
+                            )
+                    }))
+            },
+        )
+    }
+
+    pub(super) fn recording_status(self) -> impl IntoElement {
+        when(self.voice.active, move || {
+            view()
+                .test_id("chat-voice-status")
+                .flex_row()
+                .items_center()
+                .gap_3()
+                .min_h(px(32.))
+                .accessibility_live_region(|| nsh_core::LiveRegion::Polite)
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(2.))
+                        .accessibility_elements_hidden(true)
+                        .children([6., 14., 21., 10., 17., 8.].into_iter().enumerate().map(
+                            |(index, height)| {
+                                let wave = motion();
+                                if !reduce_motion() {
+                                    wave.play(
+                                        MotionSpec::new(
+                                            KeyframeTiming::new(920.)
+                                                .easing(Easing::EaseInOut)
+                                                .delay(index as f32 * 120.)
+                                                .infinite(),
+                                        )
+                                        .values(MotionChannel::ScaleY, [0.38, 1., 0.62, 0.38]),
+                                    );
+                                }
+                                view()
+                                    .w(px(3.))
+                                    .h(px(height))
+                                    .rounded_full()
+                                    .bg(BRAND_ORANGE)
+                                    .origin_center()
+                                    .bind_motion(&wave)
+                            },
+                        )),
+                )
+                .child(
+                    text(move || {
+                        if self.voice.listening.get() {
+                            tr("Listening…", "正在聆听…")
+                        } else {
+                            tr("Starting voice input…", "正在启动语音输入…")
+                        }
+                    })
+                    .flex_1()
+                    .min_w_0()
+                    .text_size(px(15.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(BLUE),
+                )
+        })
+    }
+
+    pub(super) fn recording_actions(self) -> impl IntoElement {
+        when(self.voice.active, move || {
+            view()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .pt_2()
+                .child(
+                    crate::ui::process::chat_button("chat-voice-cancel")
+                        .justify_center()
+                        .px_1()
+                        .accessibility_label(tr("Cancel voice input", "取消语音输入"))
+                        .on_press(move || self.cancel_voice())
+                        .child(
+                            text(|| tr("Cancel", "取消"))
+                                .text_base()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(MUTED),
+                        ),
+                )
+                .child(
+                    crate::ui::process::chat_button("chat-voice-finish")
+                        .justify_center()
+                        .min_w_24()
+                        .px_4()
+                        .py_2()
+                        .bg(BLUE_BUTTON)
+                        .hover(|s| s.bg(BLUE_BUTTON.opacity(0.92)))
+                        .active(|s| s.bg(BLUE_BUTTON.opacity(0.84)))
+                        .accessibility_label(tr("Finish voice input", "完成语音输入"))
+                        .on_press(move || self.voice.finish())
+                        .child(
+                            text(|| tr("Done", "完成"))
+                                .text_base()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(BUTTON_TEXT),
+                        ),
+                )
+        })
+    }
+}
 
 pub(crate) type ApplyDraft = Rc<dyn Fn(String, Option<u32>)>;
 

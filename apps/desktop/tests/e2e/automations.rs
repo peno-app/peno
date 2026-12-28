@@ -40,6 +40,8 @@ fn start_automation_app(tag: &str) -> (Headless, PathBuf, PathBuf, PathBuf) {
         std::env::remove_var("NSH_FAKE_CLAUDE_SLOW");
     }
     let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+    config.environment.os = nsh_core::platform::Os::MacOs;
+    config.environment.idiom = nsh_core::platform::Idiom::Desktop;
     config.viewport = Size {
         width: px(1180.0),
         height: px(780.0),
@@ -114,6 +116,20 @@ fn create_automation_and_run_now() {
 
     create_automation_via_ui(&mut app, "Nightly Check", "hello from automation");
 
+    app.wait_for("id:sidebar >> text:Nightly Check").unwrap();
+    create_automation_via_ui(&mut app, "Morning Check", "another automation");
+    app.wait_for("id:sidebar-automation-2").unwrap();
+    app.type_text("id:sidebar-search", "night").unwrap();
+    app.wait_for("id:sidebar >> text:1 result").unwrap();
+    assert!(!app.screen().matches("id:sidebar-automation-2").unwrap());
+    app.press("id:sidebar-automation-1").unwrap();
+    assert!(app.screen().selected("id:sidebar-automation-1").unwrap());
+    assert!(!app.screen().matches("id:automation-card-2").unwrap());
+    app.press("id:sidebar-search-clear").unwrap();
+    app.press("id:sidebar-automation-all").unwrap();
+    app.wait_for("id:automation-card-2").unwrap();
+    app.press("id:sidebar-automation-1").unwrap();
+
     let saved =
         std::fs::read_to_string(data_dir.join("automations.json")).expect("automations.json saved");
     assert!(saved.contains("Nightly Check"), "{saved}");
@@ -184,6 +200,8 @@ fn scheduled_catch_up_runs_after_restart() {
     std::fs::write(&path, serde_json::to_string_pretty(&file).unwrap()).unwrap();
 
     let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+    config.environment.os = nsh_core::platform::Os::MacOs;
+    config.environment.idiom = nsh_core::platform::Idiom::Desktop;
     config.viewport = Size {
         width: px(1180.0),
         height: px(780.0),

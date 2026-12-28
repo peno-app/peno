@@ -221,7 +221,7 @@ fn auto_title_refinement_is_off_by_default_and_can_be_enabled() {
         app.press("id:setting-auto-title-summary").unwrap();
         let state = wait_for_state_text(&data_dir, "\"auto_title_summary\": true");
         assert!(state.contains("\"auto_title_summary\": true"), "{state}");
-        app.press("id:settings-open").unwrap();
+        app.press("id:settings-close").unwrap();
         app.wait_for_gone("id:settings-nav-general", std::time::Duration::from_secs(2))
             .unwrap();
     }

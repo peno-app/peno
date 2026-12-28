@@ -268,6 +268,8 @@ fn usage_page_loads_command_code_quota_and_refreshes() {
 
     app.press("id:usage-open").unwrap();
     app.wait_for("id:usage-window").unwrap();
+    assert!(!app.screen().matches("id:usage-card-claude").unwrap());
+    assert!(!app.screen().matches("id:sidebar-usage-codex").unwrap());
     let node = app
         .screen()
         .accessibility(Some("id:usage-open"))
@@ -280,7 +282,14 @@ fn usage_page_loads_command_code_quota_and_refreshes() {
         |screen| screen.enabled("id:usage-refresh").unwrap_or(false),
     )
     .unwrap();
+    server.set_credits_delay(Duration::from_millis(450));
     app.press("id:usage-refresh").unwrap();
+    app.wait_for("id:usage-card-commandcode >> id:usage-loading")
+        .unwrap();
+    assert!(!app.screen().matches("id:usage-card-claude").unwrap());
+    assert!(!app.screen().matches("id:sidebar-usage-codex").unwrap());
+    assert!(!app.screen().enabled("id:usage-refresh").unwrap());
+    server.set_credits_delay(Duration::ZERO);
     app.wait_for("3.9975 / 10 credits").unwrap();
     app.wait_for("id:usage-card-commandcode").unwrap();
     app.hover("id:usage-refresh").unwrap();
@@ -305,8 +314,9 @@ fn usage_page_loads_command_code_quota_and_refreshes() {
             .any(|text| text.starts_with("Test User · Updated ")),
         "{texts:?}"
     );
-    assert!(texts.contains(&"60% used · 40% remaining"), "{texts:?}");
-    assert!(texts.contains(&"12% used · 88% remaining"), "{texts:?}");
+    assert!(texts.contains(&"Used"), "{texts:?}");
+    assert!(texts.contains(&"60%"), "{texts:?}");
+    assert!(texts.contains(&"12%"), "{texts:?}");
     assert!(
         texts.iter().any(|text| text.contains("Resets in")),
         "{texts:?}"
@@ -315,7 +325,8 @@ fn usage_page_loads_command_code_quota_and_refreshes() {
     server.set_credits(Reply::Ok(credits_fixture(2.5)));
     app.press("id:usage-refresh").unwrap();
     app.wait_for("2.5 / 10 credits").unwrap();
-    app.wait_for("75% used · 25% remaining").unwrap();
+    app.wait_for("id:usage-card-commandcode >> text:75%")
+        .unwrap();
 
     server.set_credits(Reply::Status(503, json!({"error": "down"})));
     app.press("id:usage-refresh").unwrap();
@@ -382,8 +393,8 @@ fn usage_page_shows_multiple_provider_cards() {
 
     let texts = app.screen().texts();
     assert!(texts.contains(&"Codex"), "{texts:?}");
-    assert!(texts.contains(&"12% used · 88% remaining"), "{texts:?}");
-    assert!(texts.contains(&"45% used · 55% remaining"), "{texts:?}");
+    assert!(texts.contains(&"12%"), "{texts:?}");
+    assert!(texts.contains(&"45%"), "{texts:?}");
     assert!(texts.contains(&"DeepSeek Harness"), "{texts:?}");
     assert!(texts.contains(&"Balance (CNY)"), "{texts:?}");
     assert!(texts.contains(&"¥3.35"), "{texts:?}");
@@ -401,21 +412,41 @@ fn usage_page_shows_multiple_provider_cards() {
     let codex = bounds(&app, "id:usage-card-codex");
     let command_code = bounds(&app, "id:usage-card-commandcode");
     let dsh = bounds(&app, "id:usage-card-dsh");
+    let assert_provider_rows = |rows: [Bounds<Points>; 3]| {
+        for pair in rows.windows(2) {
+            let (a, b) = (pair[0], pair[1]);
+            assert!(a.size.height.0 > 0.0 && b.size.height.0 > 0.0);
+            assert!(
+                b.origin.y.0 >= a.origin.y.0 + a.size.height.0 - 1.0,
+                "provider groups stack without overlapping: {a:?} {b:?}"
+            );
+            assert!(
+                (a.origin.x.0 - b.origin.x.0).abs() <= 1.0
+                    && (a.size.width.0 - b.size.width.0).abs() <= 1.0,
+                "provider groups share the same table edges: {a:?} {b:?}"
+            );
+        }
+    };
+    app.wait_for("id:usage-table").unwrap();
+    assert_provider_rows([codex, command_code, dsh]);
+    app.wait_for("id:sidebar >> text:Command Code").unwrap();
+    app.type_text("id:sidebar-search", "command").unwrap();
+    app.wait_for("id:sidebar >> text:1 result").unwrap();
+    assert!(!app.screen().matches("id:sidebar >> text:Codex").unwrap());
+    app.press("id:sidebar-usage-commandcode").unwrap();
     assert!(
-        (codex.origin.y.0 - command_code.origin.y.0).abs() <= 1.0,
-        "default viewport should put two cards on the first row: {codex:?} {command_code:?}"
+        app.screen()
+            .selected("id:sidebar-usage-commandcode")
+            .unwrap()
     );
+    app.wait_for("id:usage-card-commandcode").unwrap();
+    assert!(!app.screen().matches("id:usage-card-codex").unwrap());
+    app.press("id:sidebar-search-clear").unwrap();
+    app.press("id:sidebar-usage-all").unwrap();
+    app.wait_for("id:usage-card-codex").unwrap();
     assert!(
-        command_code.origin.x.0 >= codex.origin.x.0 + codex.size.width.0 - 1.0,
-        "default cards should sit side by side: {codex:?} {command_code:?}"
-    );
-    assert!(
-        dsh.origin.y.0 >= codex.origin.y.0 + codex.size.height.0 - 1.0,
-        "the third card should wrap to the next row: {codex:?} {dsh:?}"
-    );
-    assert!(
-        codex.size.width.0 < 500.0 && command_code.size.width.0 < 500.0,
-        "cards should stay near half width: {codex:?} {command_code:?}"
+        (codex.size.width.0 - 792.0).abs() <= 2.0,
+        "bounded table: {codex:?}"
     );
 
     server.set_credits(Reply::Ok(credits_fixture(2.5)));
@@ -502,19 +533,27 @@ fn usage_page_shows_multiple_provider_cards() {
     let codex_wide = bounds(&app, "id:usage-card-codex");
     let command_wide = bounds(&app, "id:usage-card-commandcode");
     let dsh_wide = bounds(&app, "id:usage-card-dsh");
+    assert_provider_rows([codex_wide, command_wide, dsh_wide]);
     assert!(
-        (codex_wide.origin.y.0 - command_wide.origin.y.0).abs() <= 1.0
-            && (command_wide.origin.y.0 - dsh_wide.origin.y.0).abs() <= 1.0,
-        "wide viewport should put three cards on one row: {codex_wide:?} {command_wide:?} {dsh_wide:?}"
+        (codex_wide.size.width.0 - codex.size.width.0).abs() <= 1.0,
+        "resizing beyond the reading width should increase margins, not stretch the table"
     );
+    assert!(codex_wide.origin.x.0 > codex.origin.x.0);
+    app.set_viewport(Size {
+        width: px(880.0),
+        height: px(640.0),
+    })
+    .unwrap();
+    let narrow = bounds(&app, "id:usage-card-codex");
+    assert_provider_rows([
+        narrow,
+        bounds(&app, "id:usage-card-commandcode"),
+        bounds(&app, "id:usage-card-dsh"),
+    ]);
+    assert!(narrow.size.width.0 < 640.0);
+    let refresh = bounds(&app, "id:usage-card-refresh-codex");
     assert!(
-        command_wide.origin.x.0 >= codex_wide.origin.x.0 + codex_wide.size.width.0 - 1.0
-            && dsh_wide.origin.x.0 >= command_wide.origin.x.0 + command_wide.size.width.0 - 1.0,
-        "wide cards should flow left to right: {codex_wide:?} {command_wide:?} {dsh_wide:?}"
-    );
-    assert!(
-        codex_wide.size.width.0 > 300.0 && codex_wide.size.width.0 < 470.0,
-        "wide cards should be roughly a third of the content: {codex_wide:?}"
+        refresh.origin.x.0 + refresh.size.width.0 <= narrow.origin.x.0 + narrow.size.width.0 + 1.0
     );
 
     let _ = std::fs::remove_dir_all(dir);
@@ -555,7 +594,7 @@ fn usage_provider_selection_follows_enabled_agents_and_filters_cards() {
     app.wait_for("Local Agents").unwrap();
     app.press("id:agent-toggle-dsh").unwrap();
     app.wait_for("Disabled").unwrap();
-    app.press("id:settings-open").unwrap();
+    app.press("id:settings-close").unwrap();
     app.wait_for_gone("id:settings-nav-agents", Duration::from_secs(2))
         .unwrap();
 

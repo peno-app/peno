@@ -182,7 +182,6 @@ pub enum View {
         workspaces: Vec<Workspace>,
         agent: Option<String>,
         agents: Vec<AgentOption>,
-        agent_icons: std::collections::BTreeMap<String, String>,
         capabilities: Capabilities,
         /// The next frame continues this same directory snapshot.
         more: bool,
@@ -193,9 +192,6 @@ pub enum View {
         workspace_count: usize,
         agent: Option<String>,
         agents: Vec<AgentOption>,
-        /// Inline SVG by provider ID, including agents not selectable for new sessions.
-        #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
-        agent_icons: std::collections::BTreeMap<String, String>,
         sessions: Vec<Session>,
         truncated: bool,
         capabilities: Capabilities,
@@ -223,9 +219,6 @@ pub enum View {
     },
     Usage {
         quotas: Vec<ProviderQuota>,
-        /// Monochrome inline SVGs keyed by provider ID, budget-checked last.
-        #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
-        provider_icons: std::collections::BTreeMap<String, String>,
         capabilities: Capabilities,
     },
     Error {

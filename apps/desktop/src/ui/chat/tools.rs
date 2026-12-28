@@ -55,7 +55,7 @@ pub(super) fn tool_expanded_content(slot: ItemSlot, store: Store) -> impl IntoEl
     view()
         .w_full()
         .test_id("tool-detail")
-        .pl(px(28.0))
+        .pl(px(BODY_INSET))
         .pb(px(8.0))
         .pt(px(2.0))
         .pr(px(4.0))
@@ -76,10 +76,10 @@ pub(super) fn tool_expanded_content(slot: ItemSlot, store: Store) -> impl IntoEl
                     move || {
                         view()
                             .w_full()
-                            .rounded(px(10.0))
-                            .bg(move || theme().muted)
-                            .px(px(12.0))
-                            .py(px(10.0))
+                            .rounded_xl()
+                            .bg(ui_theme::code_bg)
+                            .px_5()
+                            .py_4()
                             .flex_col()
                             .gap(px(8.0))
                             .child(when(
@@ -104,16 +104,9 @@ pub(super) fn tool_expanded_content(slot: ItemSlot, store: Store) -> impl IntoEl
                                                 })
                                             })
                                             .font_family("monospace")
-                                            .text_size(px(12.5))
-                                            .line_height(px(19.0))
-                                            .text_color(move || {
-                                                data.with(|item| match item {
-                                                    ItemData::Tool(tool) if tool.is_error => {
-                                                        theme().destructive
-                                                    }
-                                                    _ => theme().foreground,
-                                                })
-                                            })
+                                            .text_size(px(13.0))
+                                            .line_height(px(22.0))
+                                            .text_color(ui_theme::code_foreground)
                                             .select_text(),
                                         )
                                         .child(view().w_full().flex_row().justify_end().child(
@@ -147,9 +140,9 @@ pub(super) fn tool_expanded_content(slot: ItemSlot, store: Store) -> impl IntoEl
                                         })
                                     })
                                     .font_family("monospace")
-                                    .text_size(px(11.5))
-                                    .line_height(px(17.0))
-                                    .text_color(move || theme().muted_foreground)
+                                    .text_size(px(13.0))
+                                    .line_height(px(20.0))
+                                    .text_color(move || ui_theme::code_foreground().opacity(0.85))
                                     .select_text()
                                 },
                             ))
@@ -207,7 +200,7 @@ pub(super) fn tool_view(slot: ItemSlot, store: Store) -> impl IntoElement {
     view().w_full().child(
         collapsible()
             .open(open)
-            .reveal(true)
+            .reveal(move || !reduce_motion())
             .content(dynamic(move || tool_expanded_content(slot, store)))
             .child(
                 RowButton::new(move || {
@@ -222,14 +215,18 @@ pub(super) fn tool_view(slot: ItemSlot, store: Store) -> impl IntoElement {
                         _ => String::new(),
                     })
                 })
-                .size(ControlSize::Xs)
+                .size(ControlSize::Md)
+                .test_id(format!("tool-step-{}", slot.key))
                 .expanded(move || open.get())
                 .on_press(move || open.update(|v| *v = !*v))
                 .child(
                     view()
                         .flex_none()
-                        .w(px(20.0))
-                        .h(px(20.0))
+                        .ml(px(-4.0))
+                        .size(px(24.0))
+                        .mr_6()
+                        .rounded_full()
+                        .bg(move || theme().background)
                         .text_color(move || theme().muted_foreground)
                         .items_center()
                         .justify_center()
@@ -259,7 +256,8 @@ pub(super) fn tool_view(slot: ItemSlot, store: Store) -> impl IntoElement {
                             })
                             .flex_shrink(1.0)
                             .truncate()
-                            .text_size(px(13.0))
+                            .text_sm()
+                            .font_weight(FontWeight::MEDIUM)
                             .text_color(move || {
                                 data.with(|item| match item {
                                     ItemData::Tool(tool) => tool_row_color(tool.status),
@@ -268,6 +266,22 @@ pub(super) fn tool_view(slot: ItemSlot, store: Store) -> impl IntoElement {
                             }),
                         )
                         .child(view().flex_1().min_w(px(4.0)))
+                        .child(
+                            text(move || {
+                                slot.started_at
+                                    .zip(slot.finished_at.get())
+                                    .map(|(start, end)| {
+                                        format!(
+                                            "{:.1} s",
+                                            end.saturating_duration_since(start).as_secs_f32()
+                                        )
+                                    })
+                                    .unwrap_or_default()
+                            })
+                            .text_xs()
+                            .tabular_nums()
+                            .text_color(move || theme().muted_foreground),
+                        )
                         .child(
                             view()
                                 .flex_none()
@@ -284,7 +298,7 @@ pub(super) fn tool_view(slot: ItemSlot, store: Store) -> impl IntoElement {
                                         ToolStatus::Running => view()
                                             .bind_motion(&spin)
                                             .text_color(crate::ui::theme::brand_accent())
-                                            .child(stroke_icon(LOADER_ICON, 14.0))
+                                            .child(stroke_icon(ui_theme::signal_icon(), 16.0))
                                             .into_element(),
                                         ToolStatus::AwaitingPermission => view()
                                             .text_color(ui_theme::warning_color())
@@ -328,7 +342,7 @@ fn tool_image_view(store: Store, tool_image: crate::agent::events::ToolImage) ->
         .border_1()
         .border_color(move || theme().border)
         .bg(move || theme().muted)
-        .cursor_pointer()
+        .focus_visible(|s| s.outline(px(2.0)).outline_color(move || theme().ring))
         .hover(|s| s.opacity(0.9))
         .active(|s| s.opacity(0.75))
         .on_press(move || {

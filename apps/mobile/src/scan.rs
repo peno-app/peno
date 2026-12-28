@@ -1,9 +1,7 @@
-//! In-app QR scanning for `peno://pair?v=2` desktop invitations.
-//! Uses `nsh-scanner` for the live camera viewfinder (iOS/Android) and also
-//! decodes a QR code picked from the photo library so simulator users can
-//! import a screenshot of the desktop's QR code.
-
-use nsh_base::{button, dialog, nav_page, nav_stack};
+//! Live camera and photo-library QR scanning for Link v2 desktop invitations.
+use crate::ui::{self, ActionStyle, action_button, icon, icon_control};
+use crate::{BRAND_ORANGE, FOG, HERO_DARK, IVORY, VIEWER, i18n, tr};
+use nsh_base::{dialog, nav_page, nav_stack};
 use nsh_core::LiveRegion;
 use nsh_core::animation::Easing;
 use nsh_core::mobile::{app_settings_available, open_app_settings};
@@ -11,19 +9,13 @@ use nsh_core::picker::{PickRequest, PickedStatus};
 use nsh_core::prelude::*;
 use nsh_scanner::{
     BarcodeFormat, CameraFacing, DENIED, Decoder, DecoderOptions, Effort, LumaImage, Region,
-    ScannerViewEvent, UNAVAILABLE, UNDECLARED, scan_area, scanner_view,
+    ScannerViewEvent, UNAVAILABLE, scan_area, scanner_view,
 };
+use std::time::Duration;
 
-use crate::{
-    ACCENT_TINT, BLUE, BRAND_ORANGE, HERO_DARK, INK, MUTED, PANEL, PAPER, RED, VIEWER, WHITE, tr,
-};
+const SWEEP_MS: f32 = 2400.;
 
-const ICON_FLASH: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 3 14h8l-1 8 10-12h-8l1-8z"/></svg>"#;
-
-const FRAME: f32 = 248.;
-const INSTANT_MS: f32 = 120.;
-
-#[derive(Clone, PartialEq)]
+#[derive(Clone, Copy, PartialEq)]
 enum ScanStatus {
     Starting,
     Ready,
@@ -32,7 +24,7 @@ enum ScanStatus {
     Failed,
 }
 
-/// Outcome of looking at one decoded QR string. Never acts on non-invites.
+/// Never act on an unvalidated QR string.
 pub(crate) fn classify_invite(raw: &str) -> Result<String, &'static str> {
     let trimmed = raw.trim();
     if peno_link::Invite::parse(trimmed).is_ok() {
@@ -44,91 +36,62 @@ pub(crate) fn classify_invite(raw: &str) -> Result<String, &'static str> {
     }
 }
 
-pub(crate) fn scan_notice(kind: &str) -> String {
-    match kind {
-        "invalid_invite" => tr(
-            "This Peno pairing code is incomplete, expired or unsupported. Scan a fresh code from Settings → Remote connection.",
-            "这个 Peno 配对码不完整、已过期或版本不支持，请扫描桌面端「设置 → 远程连接」里的最新二维码。",
-        )
-        .to_owned(),
-        "no_qr" => tr(
-            "No QR code found in this picture. Try a clearer screenshot or point the camera at the desktop.",
-            "这张图片里没有识别到二维码，请换一张更清晰的截图，或直接对准电脑屏幕扫码。",
-        )
-        .to_owned(),
-        _ => tr(
-            "Not a Peno pairing QR code. Point at the pairing QR in desktop Settings → Remote connection.",
-            "这不是 Peno 配对二维码，请对准电脑端「设置 → 远程连接」中的配对二维码。",
-        )
-        .to_owned(),
+/// Prefer a valid invitation when multiple codes are in view.
+fn first_invitation<'a>(
+    codes: impl Iterator<Item = &'a [u8]>,
+) -> Option<Result<String, &'static str>> {
+    let mut rejected = None;
+    for raw in codes {
+        let result = classify_invite(std::str::from_utf8(raw).unwrap_or_default());
+        if result.is_ok() {
+            return Some(result);
+        }
+        rejected.get_or_insert(result);
     }
+    rejected
 }
 
-fn qr_string_from_bytes(bytes: &[u8]) -> Option<String> {
-    if let Ok(text) = std::str::from_utf8(bytes) {
-        return Some(text.to_owned());
-    }
-    None
-}
-
-/// Decodes the first Peno invitation QR (or the first QR string) in an encoded
-/// image picked from the photo library. Runs on a blocking worker.
+/// Runs off the UI thread. Limit decode cost but keep the QR modules crisp.
 fn decode_image_invite(data: &[u8]) -> Option<Result<String, &'static str>> {
     let image = image::load_from_memory(data).ok()?.to_luma8();
     let (w, h) = image.dimensions();
-    // Cap decode cost on very large photos while keeping QR modules crisp.
     let luma = if w.max(h) > 1600 {
-        let target = (w.max(h) as f32 / 1600.0).max(1.0);
-        let nw = (w as f32 / target) as u32;
-        let nh = (h as f32 / target) as u32;
+        let scale = w.max(h) as f32 / 1600.;
         image::imageops::resize(
             &image,
-            nw.max(1),
-            nh.max(1),
+            ((w as f32 / scale) as u32).max(1),
+            ((h as f32 / scale) as u32).max(1),
             image::imageops::FilterType::Triangle,
         )
     } else {
         image
     };
-    let (lw, lh) = luma.dimensions();
-    let img = LumaImage::new(luma.as_raw(), lw, lh).ok()?;
+    let img = LumaImage::new(luma.as_raw(), luma.width(), luma.height()).ok()?;
     let options = DecoderOptions::default()
         .with_formats([BarcodeFormat::QrCode])
         .with_effort(Effort::Thorough)
         .with_region(Region::WHOLE);
     let codes = Decoder::new(options).decode(&img);
-    let strings: Vec<String> = codes
-        .iter()
-        .filter_map(|c| qr_string_from_bytes(&c.bytes))
-        .collect();
-    for raw in &strings {
-        if let Ok(url) = classify_invite(raw) {
-            return Some(Ok(url));
-        }
-    }
-    strings.first().map(|raw| classify_invite(raw.as_str()))
+    first_invitation(codes.iter().map(|code| code.bytes.as_ref()))
 }
 
 #[derive(Clone, Copy)]
 pub(crate) struct ScanSheet {
     pub open: Signal<bool>,
-    /// Where a scanned (or picked) valid invitation should go.
     pub target: Signal<ScanTarget>,
     status: Signal<ScanStatus>,
     torch: Signal<bool>,
     has_torch: Signal<bool>,
     picking: Signal<bool>,
-    notice: Signal<String>,
+    // Store the failure kind, never scanned content or a stale translation.
+    notice: Signal<Option<&'static str>>,
     can_open_settings: Signal<bool>,
-    last_seen: Stored<Option<(String, std::time::Instant)>>,
     on_invite: Stored<Box<dyn Fn(String, ScanTarget)>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ScanTarget {
-    /// Root pairing flow (`Chat::accept_invitation`).
     Main,
-    /// Add-desktop modal (`Chat::connect_add` with the invitation filled in).
     AddDesktop,
 }
 
@@ -141,9 +104,8 @@ impl ScanSheet {
             torch: signal(false),
             has_torch: signal(false),
             picking: signal(false),
-            notice: signal(String::new()),
+            notice: signal(None),
             can_open_settings: signal(false),
-            last_seen: stored(None),
             on_invite: stored(Box::new(on_invite) as Box<dyn Fn(String, ScanTarget)>),
         }
     }
@@ -151,70 +113,37 @@ impl ScanSheet {
     pub(crate) fn launch(self, target: ScanTarget) {
         dismiss_keyboard();
         self.target.set(target);
-        self.reset_state();
-        self.open.set(true);
-    }
-
-    fn reset_state(self) {
         self.status.set(ScanStatus::Starting);
-        self.torch.set(false);
         self.has_torch.set(false);
-        self.picking.set(false);
-        self.notice.set(String::new());
-        self.last_seen.replace(None);
-        self.can_open_settings.set(true);
+        self.can_open_settings.set(false);
+        self.open.set(true);
     }
 
     pub(crate) fn close(self) {
         self.open.set(false);
+        self.torch.set(false);
         self.picking.set(false);
-        self.notice.set(String::new());
+        self.notice.set(None);
     }
 
-    fn deliver(self, raw: String) {
-        self.close();
-        self.on_invite
-            .with(|cb| cb(raw, self.target.get_untracked()));
-    }
-
-    fn handle_text(self, raw: &str) {
+    fn handle(self, result: Result<String, &'static str>) {
         if !self.open.get_untracked() || self.picking.get_untracked() {
-            // While picking from Photos, camera hits must not race the pick result.
             return;
         }
-        if let Some((last, at)) = self.last_seen.with(|v| v.clone())
-            && last == raw
-            && at.elapsed() < std::time::Duration::from_secs(5)
-        {
-            return;
-        }
-        self.last_seen
-            .replace(Some((raw.to_owned(), std::time::Instant::now())));
-        match classify_invite(raw) {
+        match result {
             Ok(url) => {
-                self.picking.set(false);
-                self.deliver(url);
+                let target = self.target.get_untracked();
+                self.close();
+                self.on_invite.with(|cb| cb(url, target));
             }
-            Err(kind) => self.reject(kind),
-        }
-    }
-
-    fn reject(self, kind: &str) {
-        let message = scan_notice(kind);
-        self.notice.set(message.clone());
-        announce_for_accessibility(message);
-        if !matches!(
-            self.status.get_untracked(),
-            ScanStatus::Starting | ScanStatus::Ready
-        ) {
-            self.status.set(ScanStatus::Ready);
-        }
-        set_timeout(std::time::Duration::from_secs(3), move || {
-            if self.open.get_untracked() && !self.picking.get_untracked() {
-                self.notice.set(String::new());
-                self.last_seen.replace(None);
+            Err(kind) => {
+                // A bad photo must not change the permission state of the live camera.
+                if self.notice.get_untracked() != Some(kind) {
+                    self.notice.set(Some(kind));
+                    announce_for_accessibility(i18n::scan_message(kind));
+                }
             }
-        });
+        }
     }
 
     fn pick_from_photos(self) {
@@ -222,543 +151,439 @@ impl ScanSheet {
             return;
         }
         self.picking.set(true);
-        self.notice.set(String::new());
-        self.owner_spawn_pick();
-    }
-
-    fn owner_spawn_pick(self) {
-        Owner::current().run(|| {
-            spawn(async move {
-                let mut request = PickRequest::new(false, 1);
-                request.max_dimension = Some(DevicePixels(1800));
-                request.quality = Some(Percentage(0.95));
-                let files = pick_images(request).await;
+        self.notice.set(None);
+        // Keep the live scanner paused through the decode, not just through the system picker.
+        spawn(async move {
+            let mut request = PickRequest::new(false, 1);
+            request.max_dimension = Some(DevicePixels(1800));
+            request.quality = Some(Percentage(0.95));
+            let files = pick_images(request).await;
+            let Some(file) = files.into_iter().next() else {
                 self.picking.set(false);
-                let Some(file) = files.into_iter().next() else {
-                    return;
-                };
-                if file.status != PickedStatus::Read && file.data.is_empty() {
-                    self.reject("no_qr");
-                    return;
-                }
+                return;
+            };
+            let result = if file.status == PickedStatus::Read && !file.data.is_empty() {
                 let bytes = file.data.bytes().to_vec();
-                let result: Option<Result<String, &'static str>> =
-                    blocking(move || decode_image_invite(&bytes))
-                        .await
-                        .unwrap_or_default();
-                match result {
-                    Some(Ok(url)) => {
-                        self.picking.set(false);
-                        self.deliver(url);
-                    }
-                    Some(Err(kind)) => {
-                        self.reject(kind);
-                    }
-                    None => self.reject("no_qr"),
-                }
-            });
+                blocking(move || decode_image_invite(&bytes))
+                    .await
+                    .unwrap_or_default()
+            } else {
+                None
+            };
+            self.picking.set(false);
+            self.handle(result.unwrap_or(Err("no_qr")));
         });
     }
 
     pub(crate) fn sheet(self) -> impl IntoElement {
-        when(
-            move || self.open.get(),
-            move || {
-                dialog()
-                    .test_id("scan-sheet")
-                    .presentation(ModalPresentation::FullScreen)
-                    .animation(if reduce_motion() {
-                        ModalAnimation::None
-                    } else {
-                        ModalAnimation::Slide
-                    })
-                    .label(tr("Scan pairing QR code", "扫描配对二维码"))
-                    .close_on_swipe(true)
-                    .close_on_escape(true)
-                    .on_cancel(move || self.close())
-                    .flex_1()
-                    .w_full()
-                    .bg(PAPER)
-                    .child(
-                        nav_stack().flex_1().w_full().child(
-                            nav_page()
-                                .title(tr("Scan QR code", "扫描二维码"))
-                                .header_back_visible(false)
-                                .header_style_with(|s| s.bg(PAPER).text_color(INK).tint_color(BLUE))
-                                .header_left_system_item(nsh_core::HeaderSystemItem::Close)
-                                .header_left(crate::ui::close_icon_button(
-                                    "scan-cancel",
-                                    tr("Close scanner", "关闭扫码"),
-                                    move || self.close(),
-                                ))
-                                .child(
-                                    scroll()
-                                        .test_id("scan-scroll")
-                                        .flex_1()
-                                        .w_full()
-                                        .bg(PAPER)
-                                        .child(
-                                            view().w_full().items_center().child(
-                                                view()
-                                                    .w_full()
-                                                    .max_w(px(520.))
-                                                    .p_4()
-                                                    .pb_safe_area_plus(px(24.))
-                                                    .gap_4()
-                                                    .child(self.viewport())
-                                                    .child(self.guide_card()),
-                                            ),
-                                        ),
-                                ),
-                        ),
-                    )
-            },
-        )
+        when(self.open, move || {
+            effect(move || {
+                if self.notice.get().is_some() {
+                    set_timeout(Duration::from_secs(3), move || self.notice.set(None));
+                }
+            });
+            effect(move || {
+                if self.status.get() == ScanStatus::Denied {
+                    spawn(async move {
+                        self.can_open_settings.set(app_settings_available().await);
+                    });
+                }
+            });
+            dialog()
+                .test_id("scan-sheet")
+                .presentation(ModalPresentation::FullScreen)
+                .animation(if reduce_motion() {
+                    ModalAnimation::None
+                } else {
+                    ModalAnimation::Slide
+                })
+                .label(tr("Scan pairing QR code", "扫描配对二维码"))
+                .status_bar(nsh_core::StatusBarStyle::Light)
+                .close_on_swipe(true)
+                .close_on_escape(true)
+                .on_cancel(move || self.close())
+                .flex_1()
+                .w_full()
+                .bg(VIEWER)
+                .child(
+                    nav_stack().flex_1().w_full().child(
+                        nav_page()
+                            .title(tr("Scan pairing QR code", "扫描配对二维码"))
+                            .status_bar(nsh_core::StatusBarStyle::Light)
+                            .header_back_visible(false)
+                            .header_shadow_visible(false)
+                            .header_style_with(|s| s.bg(VIEWER).text_color(IVORY).tint_color(IVORY))
+                            .header_left_system_item(nsh_core::HeaderSystemItem::Close)
+                            .header_left(
+                                icon_control("scan-cancel")
+                                    .accessibility_label(tr("Close scanner", "关闭扫码"))
+                                    .active(|s| s.bg(HERO_DARK))
+                                    .on_press(move || self.close())
+                                    .child(icon(ui::ICON_CLOSE, 24., IVORY)),
+                            )
+                            .child(
+                                scroll()
+                                    .test_id("scan-scroll")
+                                    .flex_1()
+                                    .w_full()
+                                    .bg(VIEWER)
+                                    .child(
+                                        view()
+                                            .w_full()
+                                            .max_w(px(520.))
+                                            .self_center()
+                                            .pt_5()
+                                            .pb_safe_area()
+                                            .gap_9()
+                                            .style_when(
+                                                move || {
+                                                    self.show_settings()
+                                                        && safe_area().bottom > px(20.)
+                                                },
+                                                |s| s.gap_6(),
+                                            )
+                                            .style_when(compact, |s| s.pt_2().gap_4())
+                                            .child(self.viewport())
+                                            .child(self.guidance()),
+                                    ),
+                            ),
+                    ),
+                )
+        })
     }
 
     fn viewport(self) -> impl IntoElement {
+        let available =
+            move || matches!(self.status.get(), ScanStatus::Starting | ScanStatus::Ready);
+        let shade = move || {
+            if available() {
+                VIEWER.opacity(0.56)
+            } else {
+                VIEWER
+            }
+        };
+        let mask = move || {
+            view()
+                .flex_1()
+                .bg(shade)
+                .pointer_events(PointerEvents::None)
+                .accessibility_elements_hidden(true)
+        };
         view()
             .test_id("scan-viewport")
             .w_full()
-            .max_w(px(420.))
-            .aspect_ratio(0.96)
-            .rounded(px(28.))
+            .h(viewport_height)
             .bg(VIEWER)
             .overflow_hidden()
-            .child(self.camera_layer())
-    }
-
-    fn camera_layer(self) -> impl IntoElement {
-        let active = move || self.open.get();
-        scanner_view()
-            .test_id("scan-camera")
-            .w_full()
-            .h_full()
-            .active(active)
-            .paused(move || self.picking.get())
-            .formats(vec![BarcodeFormat::QrCode])
-            .torch(move || self.torch.get())
-            .facing(CameraFacing::Back)
-            .tap_to_focus(true)
-            .accessibility_label(Some(SharedString::from(tr(
-                "Camera viewfinder",
-                "相机取景器",
-            ))))
-            .on_ready(move |event: &ScannerViewEvent| {
-                if let ScannerViewEvent::Ready { torch, .. } = event {
-                    self.has_torch.set(*torch);
-                    self.status.set(ScanStatus::Ready);
-                }
-            })
-            .on_scan(move |event: &ScannerViewEvent| {
-                if let ScannerViewEvent::Scan { codes, .. } = event {
-                    for code in codes {
-                        if let Some(text) = qr_string_from_bytes(&code.bytes)
-                            && classify_invite(&text).is_ok()
-                        {
-                            self.handle_text(&text);
-                            return;
-                        }
-                    }
-                    if let Some(first) = codes.first()
-                        && let Some(text) = qr_string_from_bytes(&first.bytes)
-                    {
-                        self.handle_text(&text);
-                    }
-                }
-            })
-            .on_error(move |event: &ScannerViewEvent| {
-                if let ScannerViewEvent::Error { code, .. } = event {
-                    self.torch.set(false);
-                    self.status.set(match code.as_str() {
-                        DENIED => ScanStatus::Denied,
-                        UNAVAILABLE => ScanStatus::Unavailable,
-                        UNDECLARED => ScanStatus::Failed,
-                        _ => ScanStatus::Failed,
-                    });
-                }
-            })
             .child(
-                view()
+                scanner_view()
+                    .test_id("scan-camera")
                     .w_full()
                     .h_full()
-                    .p_4()
-                    .flex_col()
-                    .items_center()
-                    .child(view().flex_1().min_h(px(24.)))
-                    .child(
-                        scan_area()
-                            .w_full()
-                            .max_w(px(FRAME))
-                            .aspect_ratio(1.0)
-                            .flex_none()
-                            .child(self.brackets()),
-                    )
+                    .active(self.open)
+                    .paused(self.picking)
+                    .formats(vec![BarcodeFormat::QrCode])
+                    .torch(self.torch)
+                    .facing(CameraFacing::Back)
+                    .tap_to_focus(true)
+                    .accessibility_label(Some(SharedString::from(tr(
+                        "Camera viewfinder",
+                        "相机取景器",
+                    ))))
+                    .on_ready(move |event: &ScannerViewEvent| {
+                        if let ScannerViewEvent::Ready { torch, .. } = event {
+                            self.has_torch.set(*torch);
+                            self.status.set(ScanStatus::Ready);
+                        }
+                    })
+                    .on_scan(move |event: &ScannerViewEvent| {
+                        if let ScannerViewEvent::Scan { codes, .. } = event
+                            && let Some(result) =
+                                first_invitation(codes.iter().map(|code| code.bytes.as_ref()))
+                        {
+                            self.handle(result);
+                        }
+                    })
+                    .on_error(move |event: &ScannerViewEvent| {
+                        if let ScannerViewEvent::Error { code, .. } = event {
+                            self.notice.set(None);
+                            self.torch.set(false);
+                            self.has_torch.set(false);
+                            self.status.set(match code.as_str() {
+                                DENIED => ScanStatus::Denied,
+                                UNAVAILABLE => ScanStatus::Unavailable,
+                                _ => ScanStatus::Failed,
+                            });
+                        }
+                    })
                     .child(
                         view()
                             .w_full()
-                            .px(px(4.))
-                            .pb(px(4.))
-                            .flex_row()
-                            .items_end()
-                            .justify_between()
+                            .h_full()
+                            // Keep the visible sweep centered on the measured decoding region.
+                            .bg(move || {
+                                if available() {
+                                    AdaptiveColor::TRANSPARENT
+                                } else {
+                                    VIEWER
+                                }
+                            })
+                            .pointer_events(PointerEvents::BoxNone)
+                            .child(mask())
                             .child(
                                 view()
-                                    .max_w(px(190.))
-                                    .rounded_full()
-                                    .bg(VIEWER.opacity(0.78))
-                                    .px(px(12.))
-                                    .py(px(7.))
+                                    .w_full()
+                                    .flex_row()
+                                    .pointer_events(PointerEvents::BoxNone)
+                                    .child(mask())
                                     .child(
-                                        text(|| {
-                                            tr(
-                                                "Align QR code inside the frame",
-                                                "将二维码放入框内自动识别",
-                                            )
-                                        })
-                                        .text_xs()
-                                        .text_color(WHITE),
-                                    ),
+                                        scan_area()
+                                            .w(frame_size)
+                                            .h(frame_size)
+                                            .flex_none()
+                                            .child(self.brackets(available)),
+                                    )
+                                    .child(mask()),
                             )
-                            .child(self.torch_control_inline()),
+                            .child(mask())
+                            .child(when(
+                                move || self.has_torch.get() && !self.picking.get(),
+                                move || self.torch_control(),
+                            )),
                     ),
             )
-            .into_element()
     }
 
-    fn brackets(self) -> impl IntoElement {
-        let arm = |left: bool, top: bool| {
-            let v = view().absolute().w(px(28.)).h(px(28.));
-            let v = if left {
-                v.left(px(0.)).border_l(px(4.)).border_l_color(BRAND_ORANGE)
-            } else {
-                v.right(px(0.))
-                    .border_r(px(4.))
-                    .border_r_color(BRAND_ORANGE)
-            };
-            let v = if top {
-                v.top(px(0.)).border_t(px(4.)).border_t_color(BRAND_ORANGE)
-            } else {
-                v.bottom(px(0.))
-                    .border_b(px(4.))
-                    .border_b_color(BRAND_ORANGE)
-            };
-            let v = match (left, top) {
-                (true, true) => v.rounded_tl(px(12.)),
-                (false, true) => v.rounded_tr(px(12.)),
-                (false, false) => v.rounded_br(px(12.)),
-                (true, false) => v.rounded_bl(px(12.)),
-            };
-            v.accessibility_elements_hidden(true)
-        };
+    fn brackets(self, available: impl Fn() -> bool + Copy + 'static) -> impl IntoElement {
+        const CORNERS: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 270 270" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="5"><path d="M40 3H17Q3 3 3 17V40M230 3H253Q267 3 267 17V40M3 230V253Q3 267 17 267H40M230 267H253Q267 267 267 253V230"/></svg>"#;
         view()
             .w_full()
             .h_full()
             .pointer_events(PointerEvents::None)
             .accessibility_elements_hidden(true)
-            .child(arm(true, true))
-            .child(arm(false, true))
-            .child(arm(true, false))
-            .child(arm(false, false))
-            .child(self.scan_line())
+            .items_center()
+            .justify_center()
+            .child(
+                nsh_core::element::svg(nsh_core::element::ImageSrc::svg_markup(CORNERS))
+                    .absolute()
+                    .inset_0()
+                    .w_full()
+                    .h_full()
+                    .text_color(BRAND_ORANGE),
+            )
+            .child(
+                when(available, move || self.scan_line())
+                    .otherwise(|| icon(ui::ICON_CAMERA, 56., FOG)),
+            )
     }
 
     fn scan_line(self) -> impl IntoElement {
-        let line_motion = motion();
+        let line = motion();
         effect(move || {
-            line_motion.stop();
-            if !reduce_motion() && self.notice.get().is_empty() {
-                let sweep = MotionSpec::new(
-                    KeyframeTiming::new(2400.0)
-                        .easing(Easing::EaseInOut)
-                        .infinite()
-                        .direction(PlaybackDirection::Alternate),
-                )
-                .values(MotionChannel::TranslateY, [8.0, (FRAME - 24.0).max(8.0)]);
-                line_motion.play(sweep);
+            line.stop();
+            if !reduce_motion()
+                && self.status.get() == ScanStatus::Ready
+                && self.notice.get().is_none()
+                && !self.picking.get()
+            {
+                let travel = frame_size().0 / 2. - 12.;
+                line.play(
+                    MotionSpec::new(
+                        KeyframeTiming::new(SWEEP_MS)
+                            .easing(Easing::EaseInOut)
+                            .infinite()
+                            .direction(PlaybackDirection::Alternate),
+                    )
+                    .values(MotionChannel::TranslateY, [-travel, travel]),
+                );
             } else {
-                line_motion.reset();
+                line.reset();
             }
         });
         view()
-            .pointer_events(PointerEvents::None)
-            .w_full()
-            .h_full()
-            .items_center()
-            .child(
-                view()
-                    .w_full()
-                    .h(px(2.5))
-                    .rounded_full()
-                    .bg(BRAND_ORANGE)
-                    .bind_motion(&line_motion),
-            )
+            .test_id("scan-line")
+            .w(relative(0.9))
+            .h(px(2.5))
+            .rounded_full()
+            .bg(BRAND_ORANGE)
+            .bind_motion(&line)
     }
 
-    fn torch_control_inline(self) -> impl IntoElement {
-        view()
-            .flex_none()
-            .size(px(44.))
-            .flex_row()
-            .items_center()
-            .justify_center()
-            .child(when(
-                move || self.has_torch.get() && !self.picking.get(),
-                move || {
-                    button()
-                        .test_id("scan-torch")
-                        .accessibility_label(move || {
-                            Some(
-                                if self.torch.get() {
-                                    tr("Turn flashlight off", "关闭手电筒")
-                                } else {
-                                    tr("Turn flashlight on", "打开手电筒")
-                                }
-                                .into(),
-                            )
-                        })
-                        .size(px(44.))
-                        .rounded_full()
-                        .items_center()
-                        .justify_center()
-                        .transition_colors()
-                        .duration(INSTANT_MS)
-                        .ease_out()
-                        .bg(move || {
-                            if self.torch.get() {
-                                BRAND_ORANGE
-                            } else {
-                                WHITE.opacity(0.18)
-                            }
-                        })
-                        .active(|s| s.scale(0.95).bg(BLUE.opacity(0.85)))
-                        .focus_visible(|s| s.outline(px(2.)).outline_color(WHITE))
-                        .selected(move || self.torch.get())
-                        .accessibility_state(move || AccessibilityState {
-                            pressed: Some(if self.torch.get() {
-                                nsh_core::Checked::True
-                            } else {
-                                nsh_core::Checked::False
-                            }),
-                            ..AccessibilityState::default()
-                        })
-                        .on_press(move || self.torch.update(|t| *t = !*t))
-                        .child(dynamic(move || {
-                            icon(if self.torch.get() { HERO_DARK } else { WHITE }, ICON_FLASH)
-                        }))
-                        .into_element()
-                },
-            ))
+    fn torch_control(self) -> impl IntoElement {
+        icon_control("scan-torch")
+            .absolute()
+            .right(px(16.))
+            .bottom(px(12.))
+            .accessibility_label(move || {
+                Some(SharedString::from(if self.torch.get() {
+                    tr("Turn flashlight off", "关闭手电筒")
+                } else {
+                    tr("Turn flashlight on", "打开手电筒")
+                }))
+            })
+            .bg(move || {
+                if self.torch.get() {
+                    BRAND_ORANGE
+                } else {
+                    HERO_DARK
+                }
+            })
+            .active(|s| s.opacity(0.75))
+            .focus_visible(|s| s.outline(px(2.)).outline_color(IVORY))
+            .selected(self.torch)
+            .accessibility_state(move || AccessibilityState {
+                pressed: Some(if self.torch.get() {
+                    nsh_core::Checked::True
+                } else {
+                    nsh_core::Checked::False
+                }),
+                ..AccessibilityState::default()
+            })
+            .on_press(move || self.torch.update(|on| *on = !*on))
+            .child(icon(ui::ICON_FLASH, 22., move || {
+                if self.torch.get() { HERO_DARK } else { IVORY }
+            }))
     }
 
-    fn guide_card(self) -> impl IntoElement {
+    fn show_settings(self) -> bool {
+        self.status.get() == ScanStatus::Denied && self.can_open_settings.get()
+    }
+
+    fn guidance(self) -> impl IntoElement {
+        let settings = move || self.show_settings();
         view()
             .w_full()
-            .rounded(px(20.))
-            .bg(PANEL)
-            .border_1()
-            .border_color(MUTED.opacity(0.14))
-            .p_4()
-            .gap_3()
-            .role(AccessibilityRole::Status)
-            .accessibility_live_region(|| LiveRegion::Polite)
+            .pl_safe_area_plus(px(22.))
+            .pr_safe_area_plus(px(22.))
+            .gap_6()
+            .style_when(compact, |s| s.gap_3())
             .child(
                 view()
-                    .w_full()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(12.))
-                    .child(
-                        view()
-                            .flex_none()
-                            .size(px(36.))
-                            .rounded(px(11.))
-                            .bg(BLUE.opacity(0.10))
-                            .items_center()
-                            .justify_center()
-                            .accessibility_elements_hidden(true)
-                            .child(icon_sized(BLUE, crate::ui::ICON_QR_CODE, 19.)),
-                    )
+                    .gap_3()
+                    .role(AccessibilityRole::Status)
+                    .accessibility_live_region(|| LiveRegion::Polite)
                     .child(
                         text(move || match self.status.get() {
-                            ScanStatus::Denied => tr("Camera access is off", "相机权限未开启"),
-                            ScanStatus::Unavailable => tr("Camera unavailable here", "当前环境无法使用相机"),
-                            ScanStatus::Failed => tr("Camera couldn't start", "相机暂时无法启动"),
-                            _ if !self.notice.get().is_empty() => {
+                            _ if self.notice.get() == Some("no_qr") => {
+                                tr("No QR code found", "未找到二维码")
+                            }
+                            _ if self.notice.get().is_some() => {
                                 tr("Not a valid pairing code", "不是有效的配对码")
                             }
-                            _ => tr("Scan pairing QR code", "扫描配对二维码"),
+                            ScanStatus::Denied => tr("Camera access is off", "相机权限未开启"),
+                            ScanStatus::Unavailable => tr("Camera unavailable", "当前无法使用相机"),
+                            ScanStatus::Failed => tr("Camera couldn’t start", "相机暂时无法启动"),
+                            _ => tr("Point at the desktop code", "对准电脑上的二维码"),
                         })
-                        .flex_1()
-                        .min_w_0()
+                        .text_xl()
+                        .text_center()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(IVORY),
+                    )
+                    .child(
+                        text(move || match (self.notice.get(), self.status.get()) {
+                            (Some(kind), _) => i18n::scan_message(kind),
+                            (_, ScanStatus::Denied) => i18n::scan_camera_denied(),
+                            (_, ScanStatus::Unavailable) => tr(
+                                "Choose a screenshot of the desktop pairing code from Photos.",
+                                "请从相册选择电脑端配对二维码的截图。",
+                            ),
+                            (_, ScanStatus::Failed) => tr(
+                                "Reopen the scanner or choose a QR screenshot from Photos.",
+                                "请重新打开扫码页，或从相册选择二维码截图。",
+                            ),
+                            _ => i18n::scan_instructions(),
+                        })
+                        .test_id("scan-hint")
                         .text_base()
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(INK),
+                        .line_height(px(23.))
+                        .text_center()
+                        .text_color(FOG),
                     ),
             )
-            .child(dynamic(move || {
-                let detail = match self.status.get() {
-                    ScanStatus::Denied => tr(
-                        "Allow camera access in system settings, or import a QR screenshot from Photos instead.",
-                        "请在系统设置中开启相机权限，或改为从相册导入二维码截图。",
-                    )
-                    .to_owned(),
-                    ScanStatus::Unavailable => tr(
-                        "This environment has no live camera (such as the simulator). Choose a screenshot of the desktop's QR code from Photos.",
-                        "当前环境没有可用摄像头（如模拟器），请从相册选择电脑端二维码截图完成配对。",
-                    )
-                    .to_owned(),
-                    ScanStatus::Failed => tr(
-                        "The camera could not start. Reopen the scanner or import a QR screenshot from Photos.",
-                        "相机未能启动，请重新进入扫码页，或从相册导入二维码截图。",
-                    )
-                    .to_owned(),
-                    _ if !self.notice.get().is_empty() => self.notice.get(),
-                    _ => tr(
-                        "In desktop Settings → Remote connection, generate a pairing QR code and scan it within 5 minutes.",
-                        "请在电脑端「设置 → 远程连接」生成配对二维码，并在 5 分钟内完成扫描。",
-                    )
-                    .to_owned(),
-                };
-                text(detail)
-                    .test_id("scan-hint")
-                    .text_sm()
-                    .line_height(px(20.))
-                    .text_color(if self.notice.get().is_empty() {
-                        MUTED
-                    } else {
-                        RED
-                    })
-                    .into_element()
-            }))
-            .child(when(
-                move || self.status.get() == ScanStatus::Denied && self.can_open_settings.get(),
-                move || {
-                    button()
-                        .test_id("scan-open-settings")
-                        .min_h(px(44.))
-                        .w_full()
-                        .px_3()
-                        .rounded_xl()
-                        .items_center()
-                        .justify_center()
-                        .transition_colors()
-                        .duration(INSTANT_MS)
-                        .ease_out()
-                        .bg(BLUE.opacity(0.10))
-                        .active(|s| s.scale(0.97).bg(BLUE.opacity(0.18)))
-                        .focus_visible(|s| s.outline(px(2.)).outline_color(BLUE))
-                        .on_press(move || {
-                            Owner::current().run(|| {
-                                spawn(async move {
-                                    if app_settings_available().await {
-                                        let _ = open_app_settings().await;
-                                    }
-                                });
+            .child(
+                view()
+                    .gap_1()
+                    .child(when(settings, move || {
+                        action_button(
+                            "scan-open-settings",
+                            i18n::open_system_settings,
+                            Some(ui::ICON_SETTINGS),
+                            || ActionStyle::Inverse,
+                        )
+                        .on_press(|| {
+                            spawn(async {
+                                let _ = open_app_settings().await;
                             });
                         })
-                        .child(
-                            text(|| tr("Open system settings", "打开系统设置"))
-                                .text_base()
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(BLUE),
-                        )
-                        .into_element()
-                },
-            ))
-            .child(
-                button()
-                    .test_id("scan-photos")
-                    .min_h(px(50.))
-                    .w_full()
-                    .px_4()
-                    .rounded_xl()
-                    .flex_row()
-                    .items_center()
-                    .justify_center()
-                    .gap_2()
-                    .transition_colors()
-                    .duration(INSTANT_MS)
-                    .ease_out()
-                    .bg(ACCENT_TINT)
-                    .disabled(move || self.picking.get())
-                    .disabled_style(|s| s.opacity(0.5))
-                    .active(|s| s.bg(BLUE.opacity(0.18)))
-                    .focus_visible(|s| s.outline(px(2.)).outline_color(BLUE))
-                    .accessibility_state(move || AccessibilityState {
-                        busy: self.picking.get(),
-                        disabled: self.picking.get(),
-                        ..AccessibilityState::default()
-                    })
-                    .on_press(move || self.pick_from_photos())
-                    .child(icon(BLUE, crate::ui::ICON_IMAGE_PICK))
+                    }))
                     .child(
-                        text(move || {
-                            if self.picking.get() {
-                                tr("Reading image…", "正在识别图片…")
-                            } else {
-                                tr("Import QR from Photos…", "从相册选择二维码…")
-                            }
-                        })
-                        .text_base()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(BLUE),
+                        action_button(
+                            "scan-photos",
+                            move || {
+                                if self.picking.get() {
+                                    tr("Reading image…", "正在识别图片…")
+                                } else {
+                                    i18n::scan_photos()
+                                }
+                            },
+                            Some(ui::ICON_IMAGE_PICK),
+                            move || {
+                                if settings() {
+                                    ActionStyle::InverseGhost
+                                } else {
+                                    ActionStyle::Inverse
+                                }
+                            },
+                        )
+                        .disabled(self.picking)
+                        .busy(self.picking)
+                        .on_press(move || self.pick_from_photos()),
                     ),
-            )
-            .child(
-                text(|| tr("End-to-end encrypted · Accepts only Peno pairing QR codes", "端到端加密 · 仅识别 Peno 配对二维码"))
-                    .w_full()
-                    .text_xs()
-                    .text_color(MUTED),
             )
     }
 }
 
-fn icon(color: AdaptiveColor, markup: &'static str) -> impl IntoElement {
-    icon_sized(color, markup, 18.)
+fn compact() -> bool {
+    window().height < px(740.) || font_scale() > 1.3
 }
-
-fn icon_sized(color: AdaptiveColor, markup: &'static str, size: f32) -> impl IntoElement {
-    nsh_core::element::svg(nsh_core::element::ImageSrc::svg_markup(markup))
-        .size(px(size))
-        .text_color(color)
+fn viewport_height() -> Points {
+    px((window().height.0 * if compact() { 0.42 } else { 0.525 }).clamp(212., 480.))
+}
+fn frame_size() -> Points {
+    px((window().width.0 * 0.70)
+        .min(270.)
+        .min(viewport_height().0 - 120.))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use nsh_base::button;
+    use nsh_core::image::ImageData;
+    use qrcode::{EcLevel, QrCode};
+    use std::sync::{Arc, Mutex};
 
     #[test]
     fn scan_sheet_labels_meet_45_contrast_on_their_own_backgrounds() {
-        use nsh_engine::EngineConfig;
-        // White text on VIEWER.opacity(0.78) (blended over VIEWER) has high contrast; token checks:
-        // Guide card INK (#312f2c) on PANEL (#fff) and ACCENT_TINT (#ffebd5) with BLUE (#984909):
-        let dark = 0x23211eff;
-        let hint_bg = {
-            let fg = 0x23211effu32;
-            let mix = |f: u32, b: u32| ((f as f64 * 0.78 + b as f64 * 0.22).round() as u32) & 0xff;
-            (mix((fg >> 24) & 0xff, (dark >> 24) & 0xff) << 24)
-                | (mix((fg >> 16) & 0xff, (dark >> 16) & 0xff) << 16)
-                | (mix((fg >> 8) & 0xff, (dark >> 8) & 0xff) << 8)
-                | 0xffu32
+        let luminance = |color: nsh_core::Color| {
+            let lum = |c: u32| {
+                let ch = (c & 255) as f64 / 255.0;
+                if ch <= 0.04045 {
+                    ch / 12.92
+                } else {
+                    ((ch + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * lum(color.0 >> 24) + 0.7152 * lum(color.0 >> 16) + 0.0722 * lum(color.0 >> 8)
         };
-        let lum = |c: u32| {
-            let ch = c as f64 / 255.0;
-            if ch <= 0.03928 {
-                ch / 12.92
-            } else {
-                ((ch + 0.055) / 1.055).powf(2.4)
+        for (fg, bg) in [(IVORY, VIEWER), (FOG, VIEWER), (IVORY, HERO_DARK)] {
+            for (a, b) in [(fg.light, bg.light), (fg.dark, bg.dark)] {
+                assert!((luminance(a.into()) + 0.05) / (luminance(b.into()) + 0.05) >= 4.5);
             }
-        };
-        let l1 = 0.2126 * lum(0xff) + 0.7152 * lum(0xff) + 0.0722 * lum(0xff);
-        let l2 = 0.2126 * lum((hint_bg >> 24) & 0xff)
-            + 0.7152 * lum((hint_bg >> 16) & 0xff)
-            + 0.0722 * lum((hint_bg >> 8) & 0xff);
-        assert!(
-            (l1 + 0.05) / (l2 + 0.05) > 4.5,
-            "scan hint pill must exceed 4.5:1"
-        );
-        let mut cfg = EngineConfig::new(nsh_testing::windowed_root::<ScanOnlyHarness>());
+        }
+        let mut cfg =
+            nsh_engine::EngineConfig::new(nsh_testing::windowed_root::<ScanOnlyHarness>());
         cfg.environment.reduce_motion = true;
         cfg.viewport = Size::new(px(390.), px(844.));
         let mut app = nsh_testing::Headless::start(cfg).unwrap();
@@ -770,6 +595,15 @@ mod tests {
                 .unwrap()
                 .clipped
         );
+        let camera = app
+            .screen()
+            .layout("id:scan-viewport")
+            .unwrap()
+            .unwrap()
+            .bounds;
+        let line = app.screen().layout("id:scan-line").unwrap().unwrap().bounds;
+        assert!((camera.center().y.0 - line.center().y.0).abs() <= 1.);
+        assert_eq!(camera.size.width, px(390.));
     }
 
     #[component]
@@ -778,10 +612,6 @@ mod tests {
         sheet.launch(ScanTarget::Main);
         sheet.sheet()
     }
-    use nsh_core::image::ImageData;
-    use qrcode::{EcLevel, QrCode};
-    use std::sync::{Arc, Mutex};
-    use std::time::Duration;
 
     fn sample_url() -> String {
         peno_link::Invite {
@@ -830,10 +660,8 @@ mod tests {
         let url = sample_url();
         let png = qr_png(&url);
         assert_eq!(decode_image_invite(&png), Some(Ok(url.clone())));
-
         let wrong = qr_png("https://example.com/not-peno");
         assert_eq!(decode_image_invite(&wrong), Some(Err("not_peno")));
-
         let broken = qr_png("peno://pair?v=2&host=broken");
         assert_eq!(decode_image_invite(&broken), Some(Err("invalid_invite")));
     }
@@ -870,11 +698,10 @@ mod tests {
             nsh_engine::EngineConfig::new(nsh_testing::windowed_root::<ModalHarness>());
         config.environment.os = nsh_core::platform::Os::Ios;
         config.environment.reduce_motion = true;
-        config.viewport = nsh_core::geometry::Size::new(px(390.), px(844.));
+        config.viewport = Size::new(px(390.), px(844.));
         config.ui_sets = vec![nsh_scanner::registry()];
         let mut app = nsh_testing::Headless::start(config).map_err(|e| e.to_string())?;
         app.wait_for("Open scanner")?;
-
         let clear_view = |app: &mut nsh_testing::Headless| {
             app.call_fake("nsh-scanner/camera", "show", &[serde_json::json!([])])
                 .unwrap();
@@ -889,9 +716,11 @@ mod tests {
             app.wait_for_gone("id:scan-photos", Duration::from_secs(5))?;
             Ok(())
         };
-
         open_scan(&mut app)?;
-        assert!(app.shows("Scan pairing QR code"));
+        assert!(app.shows("Point at the desktop code"));
+        app.wait_for("id:scan-torch")?;
+        app.press("id:scan-torch")?;
+        app.wait_for("role:button[Turn flashlight off]")?;
         let url = sample_url();
         app.call_fake(
             "nsh-scanner/camera",
@@ -900,8 +729,6 @@ mod tests {
         )?;
         close_scan(&mut app)?;
         assert_eq!(&*got.lock().unwrap(), &[url]);
-
-        // A non-Peno QR shows a helpful notice and keeps the scanner open.
         open_scan(&mut app)?;
         app.call_fake(
             "nsh-scanner/camera",
@@ -909,10 +736,9 @@ mod tests {
             &[serde_json::json!([{ "rawValue": "https://example.com" }])],
         )?;
         app.wait_for("Not a valid pairing code")?;
+        app.wait_for("Scan a new pairing QR code from Remote connection in Peno’s sidebar.")?;
         assert_eq!(got.lock().unwrap().len(), 1);
         clear_view(&mut app);
-
-        // Photo-library fallback decodes a real QR PNG via the headless pick driver.
         let png = qr_png(&sample_url());
         app.on_pick(move |_| {
             vec![nsh_core::picker::PickedFile::new(
@@ -928,8 +754,13 @@ mod tests {
             assert_eq!(items.len(), 2);
             assert_eq!(items[1], sample_url());
         }
-
         open_scan(&mut app)?;
+        app.wait_for("id:scan-torch")?;
+        app.call_fake("nsh-scanner/camera", "fail", &[serde_json::json!(DENIED)])?;
+        app.wait_for("Camera access is off")?;
+        assert!(!app.screen().matches("id:scan-line")?);
+        assert!(!app.screen().matches("id:scan-torch")?);
+        assert!(app.screen().enabled("id:scan-photos")?);
         app.press("id:scan-cancel")?;
         close_scan(&mut app)?;
         Ok(())

@@ -20,21 +20,6 @@ enum AddPage {
     Commands,
 }
 
-fn tooltip_bubble(label: impl Fn() -> String + 'static) -> impl IntoElement {
-    view()
-        .px(px(9.0))
-        .py(px(6.0))
-        .rounded(px(7.0))
-        .border_1()
-        .border_color(move || theme().border)
-        .bg(move || theme().card)
-        .child(
-            text(label)
-                .text_size(px(11.0))
-                .text_color(move || theme().foreground),
-        )
-}
-
 pub(super) fn add_menu(
     store: Store,
     session: SessionModel,
@@ -144,6 +129,9 @@ pub(super) fn add_menu(
     });
 
     popover()
+        .popup_class("transition-opacity duration-150 motion-reduce:duration-0")
+        .popup_starting_class("opacity-0")
+        .popup_ending_class("opacity-0")
         .open(move || Some(open.get()))
         .on_open_change(move |event: &PopoverEvent| {
             if let PopoverEvent::OpenChange(next, _) = event {
@@ -203,6 +191,7 @@ fn add_trigger(open: Signal<bool>) -> impl IntoElement {
         .border_curve(BorderCurve::Continuous)
         .border_1()
         .border_color(AdaptiveColor::TRANSPARENT)
+        .focus_visible(|s| s.outline(px(2.0)).outline_color(move || theme().ring))
         .bg(move || {
             if open.get() {
                 theme().accent
@@ -224,7 +213,6 @@ fn add_trigger(open: Signal<bool>) -> impl IntoElement {
         .active(|s| s.opacity(0.75))
         .items_center()
         .justify_center()
-        .cursor_pointer()
         .tooltip(tooltip().child(tooltip_bubble(move || tr("Add to message", "添加到消息"))))
         .child(
             view()
@@ -259,11 +247,11 @@ fn add_panel(
             }
         })
         .flex_col()
-        .rounded(px(12.0))
+        .rounded_2xl()
         .border_curve(BorderCurve::Continuous)
         .border_1()
-        .border_color(move || theme().border.opacity(0.55))
-        .bg(move || theme().card)
+        .border_color(move || theme().border)
+        .bg(move || theme().popover)
         .shadow_md()
         .child(dynamic(move || {
             let current = page.get();
@@ -463,7 +451,7 @@ fn add_menu_row(
             move || {
                 text(detail.clone())
                     .flex_none()
-                    .text_size(px(10.5))
+                    .text_size(px(12.0))
                     .text_color(move || theme().muted_foreground)
             },
         ))
@@ -607,7 +595,7 @@ fn picker_page(
                     .py(px(8.0))
                     .child(
                         text(message)
-                            .text_size(px(11.5))
+                            .text_size(px(13.0))
                             .text_color(move || theme().muted_foreground),
                     )
                     .into_element();
@@ -704,7 +692,7 @@ fn picker_page(
                             text(detail)
                                 .flex_1()
                                 .min_w(px(0.0))
-                                .text_size(px(11.0))
+                                .text_size(px(13.0))
                                 .text_color(move || theme().muted_foreground)
                                 .truncate(),
                         )

@@ -1,7 +1,6 @@
 //! Sidebar session rows.
 
 use super::menus::{session_actions_menu, session_menu_items};
-use super::rename::session_rename_editor;
 use nsh_base::theme;
 use nsh_base::{ContextMenuEvents, context_menu};
 use nsh_core::prelude::*;
@@ -9,34 +8,31 @@ use nsh_core::prelude::*;
 use crate::i18n::tr;
 use crate::state::{SessionEntry, SessionStatus, Store, WorkspaceModel};
 use crate::ui::controls::{ControlSize, RowButton, RowTone};
-use crate::ui::theme::{rail_bg, rail_foreground, rail_muted, warning_color};
+use crate::ui::theme::{accent_ink, signal_icon, warning_color};
 
 pub(super) fn session_row(
     store: Store,
     workspace: WorkspaceModel,
     entry: SessionEntry,
-    workspace_index: usize,
 ) -> impl IntoElement {
     let model = entry.model;
-    let active_workspace = store.active_workspace_index_signal();
     let selected = move || {
-        active_workspace.get() == Some(workspace_index) && workspace.active.get() == Some(entry.id)
+        store.active_workspace() == Some(workspace) && workspace.active.get() == Some(entry.id)
     };
     let menu_open = signal(false);
     let context_open = signal(false);
-    let renaming = signal(false);
-    let rename_draft = signal(String::new());
-    let rename_request = store.session_rename_request_signal();
-    effect(move || {
-        if rename_request.get() == Some(entry.id) {
-            store.clear_session_rename_request();
-            if !renaming.get_untracked() {
-                rename_draft.set(model.meta.with_untracked(|meta| meta.title.clone()));
-                renaming.set(true);
-            }
-        }
-    });
-    let provider = model.meta.with_untracked(|meta| meta.provider);
+    let provider = computed(move || model.meta.with(|meta| meta.provider));
+    let waiting = move || {
+        model.attention.get()
+            || model
+                .meta
+                .with(|meta| meta.status == SessionStatus::WaitingPermission)
+    };
+    let running = move || {
+        model
+            .meta
+            .with(|meta| meta.status == SessionStatus::Running)
+    };
 
     let row = RowButton::new(move || {
         let meta = model.meta.get();
@@ -55,112 +51,118 @@ pub(super) fn session_row(
     .size(ControlSize::Lg)
     .selected(selected)
     .highlighted(move || model.attention.get())
-    .on_press(move || {
-        if !renaming.get_untracked() {
-            store.select_in_workspace(workspace, entry.id);
-        }
-    })
-    .child(when(
-        move || renaming.get(),
-        move || session_rename_editor(store, workspace, entry, renaming, rename_draft),
-    ))
-    .child(when(
-        move || !renaming.get(),
-        move || {
-            let badge = view()
-                .absolute()
-                .bottom(px(-1.0))
-                .right(px(-1.0))
-                .w(px(7.0))
-                .h(px(7.0))
-                .rounded_full()
-                .bg(move || {
-                    if model.attention.get()
-                        || model.meta.get().status == SessionStatus::WaitingPermission
-                    {
-                        warning_color()
-                    } else {
-                        crate::ui::theme::brand_accent()
-                    }
-                })
-                .border_1()
-                .border_color(rail_bg);
-
-            view()
-                .flex_row()
-                .items_center()
-                .gap(px(10.0))
-                .flex_1()
-                .min_w(px(0.0))
-                .child(
+    .on_press(move || store.select_in_workspace(workspace, entry.id))
+    .child(
+        view()
+            .flex_row()
+            .items_center()
+            .gap(px(8.0))
+            .flex_1()
+            .min_w(px(0.0))
+            .child(
+                view()
+                    .flex_none()
+                    .text_color(move || {
+                        if selected() {
+                            theme().sidebar_foreground
+                        } else {
+                            theme().muted_foreground
+                        }
+                    })
+                    .child(dynamic(move || {
+                        crate::ui::controls::provider_icon_view(provider.get(), 16.0).into_element()
+                    })),
+            )
+            .child(when(
+                move || model.meta.with(|meta| meta.automation_id.is_some()),
+                move || {
                     view()
-                        .relative()
                         .flex_none()
-                        .w(px(20.0))
-                        .h(px(20.0))
-                        .items_center()
-                        .justify_center()
-                        .child(crate::ui::controls::agent_icon_tile(provider, 20.0))
-                        .child(when(
-                            move || {
-                                model.attention.get()
-                                    || model.meta.with(|meta| {
-                                        matches!(
-                                            meta.status,
-                                            SessionStatus::Running
-                                                | SessionStatus::WaitingPermission
-                                        )
-                                    })
-                            },
-                            move || badge.clone(),
-                        )),
-                )
-                .child(when(
-                    move || model.meta.with(|meta| meta.automation_id.is_some()),
-                    move || {
-                        view()
-                            .flex_none()
-                            .text_color(rail_muted)
-                            .child(super::icons::icon_sized(super::icons::CLOCK_ICON, 12.0))
-                    },
-                ))
-                .child(
-                    text(move || model.meta.with(|meta| meta.title.clone()))
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .text_size(px(13.0))
-                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(move || theme().muted_foreground)
+                        .child(super::icons::icon_sized(super::icons::CLOCK_ICON, 12.0))
+                },
+            ))
+            .child(
+                text(move || model.meta.with(|meta| meta.title.clone()))
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .text_size(px(13.0))
+                    .style_when(selected, |s| s.font_weight(FontWeight::MEDIUM))
+                    .text_color(move || {
+                        if selected() {
+                            theme().sidebar_foreground
+                        } else {
+                            theme().muted_foreground
+                        }
+                    })
+                    .truncate(),
+            )
+            .child(when(
+                move || waiting() || running(),
+                move || {
+                    view()
+                        .flex_none()
                         .text_color(move || {
-                            if selected() {
-                                AdaptiveColor::rgb(0xFFF9EF, 0xFFF9EF)
+                            if waiting() {
+                                warning_color()
                             } else {
-                                rail_foreground().opacity(0.92)
+                                accent_ink()
                             }
                         })
-                        .truncate(),
-                )
-                .child(
-                    text(move || format_relative_time(model.meta.with(|meta| meta.updated_at)))
-                        .flex_none()
-                        .text_size(px(11.0))
-                        .text_color(move || rail_muted().opacity(0.85)),
-                )
-                .child(session_actions_menu(
-                    store,
-                    workspace,
-                    entry,
-                    menu_open,
-                    renaming,
-                    rename_draft,
-                ))
-        },
-    ))
+                        .child(dynamic(move || {
+                            let mark = if waiting() {
+                                crate::ui::controls::SHIELD_ICON
+                            } else {
+                                signal_icon()
+                            };
+                            super::icons::icon_sized(mark, 16.0)
+                        }))
+                },
+            ))
+            .child(
+                view()
+                    .relative()
+                    .flex_none()
+                    .min_w(px(24.0))
+                    .h(px(24.0))
+                    .justify_center()
+                    .items_end()
+                    .child(when(
+                        move || !selected() && !waiting() && !running(),
+                        move || {
+                            text(move || {
+                                format_relative_time(model.meta.with(|meta| meta.updated_at))
+                            })
+                            .text_size(px(12.0))
+                            .text_color(move || theme().muted_foreground)
+                            .opacity(move || if menu_open.get() { 0.0_f32 } else { 1.0 })
+                            .group_hover(|s| s.opacity(0.0))
+                            .group_focus_within(|s| s.opacity(0.0))
+                        },
+                    ))
+                    .child(
+                        view()
+                            .absolute()
+                            .right(px(0.0))
+                            .top(px(0.0))
+                            .opacity(move || {
+                                if selected() || menu_open.get() {
+                                    1.0_f32
+                                } else {
+                                    0.0
+                                }
+                            })
+                            .group_hover(|s| s.opacity(1.0))
+                            .group_focus_within(|s| s.opacity(1.0))
+                            .child(session_actions_menu(store, workspace, entry, menu_open)),
+                    ),
+            ),
+    )
     .into_element();
     let row = view().my(px(2.0)).child(row);
     context_menu()
         .open(move || context_open.get())
         .close_on_press_outside(false)
-        .disabled(move || renaming.get())
         .on_open_change(move |event: &ContextMenuEvents| {
             if let ContextMenuEvents::OpenChange(open, _) = event {
                 context_open.set(*open);
@@ -168,7 +170,7 @@ pub(super) fn session_row(
         })
         .on_cancel(move || context_open.set(false))
         .popup_style(|s| {
-            s.w(px(186.0))
+            s.w(px(246.0))
                 .p(px(6.0))
                 .rounded(px(14.0))
                 .border_curve(BorderCurve::Continuous)
@@ -180,14 +182,7 @@ pub(super) fn session_row(
                 .gap(px(2.0))
         })
         .trigger(row)
-        .child(session_menu_items(
-            store,
-            workspace,
-            entry,
-            context_open,
-            renaming,
-            rename_draft,
-        ))
+        .child(session_menu_items(store, workspace, entry, context_open))
 }
 
 pub(super) fn format_relative_time(timestamp_ms: u64) -> String {

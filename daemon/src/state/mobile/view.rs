@@ -7,8 +7,6 @@ use super::conversation::conversation;
 use super::{CAPABILITIES, HistoryPreview, MISSING, SharedWorkspace};
 
 use crate::agent::events::ModelInfo;
-use crate::agent::icons::provider_icon;
-use crate::agent::provider::ALL_PROVIDERS;
 use peno_link::app::{
     AgentOption, EffortOption, MAX_FRAME_BYTES, ModelOption, Session, SessionControls, SlashGroup,
     SlashOption, Update, View, Workspace,
@@ -254,7 +252,6 @@ pub(super) fn sessions(store: Store, workspace: WorkspaceModel) -> View {
         }),
         agent: new_agent(store).map(|kind| kind.display_name().to_owned()),
         agents: agent_options(store),
-        agent_icons: Default::default(),
         sessions,
         truncated,
         capabilities: CAPABILITIES,
@@ -263,8 +260,8 @@ pub(super) fn sessions(store: Store, workspace: WorkspaceModel) -> View {
 }
 
 fn with_list_details(view: View, preview: impl Fn(u64) -> Option<String>) -> View {
-    // Charge escaped JSON and the widest reply ID. Reserve rows first, then
-    // icons, so a long reply never displaces a session or its agent mark.
+    // Charge escaped JSON and the widest reply ID. Reserve session rows first
+    // so a long reply preview never displaces a session.
     let mut update = Update {
         reply: u64::MAX,
         view,
@@ -273,7 +270,6 @@ fn with_list_details(view: View, preview: impl Fn(u64) -> Option<String>) -> Vie
         .expect("serialize session list")
         .len();
     let View::Sessions {
-        agent_icons,
         sessions,
         truncated,
         ..
@@ -291,23 +287,7 @@ fn with_list_details(view: View, preview: impl Fn(u64) -> Option<String>) -> Vie
         *truncated = true;
     }
 
-    // Historical providers need not be eligible for new sessions. A serialized
-    // (id, svg) tuple conservatively covers an escaped map entry and its comma.
-    let mut remaining = MAX_FRAME_BYTES.saturating_sub(used + r#","agent_icons":{}"#.len());
-    for &kind in ALL_PROVIDERS {
-        let id = kind.as_str();
-        if !sessions.iter().any(|s| s.agent_id.as_deref() == Some(id)) {
-            continue;
-        }
-        let svg = provider_icon(kind);
-        let cost = serde_json::to_vec(&(id, svg))
-            .expect("serialize agent icon")
-            .len();
-        if cost <= remaining {
-            remaining -= cost;
-            agent_icons.insert(id.to_owned(), svg.to_owned());
-        }
-    }
+    let mut remaining = MAX_FRAME_BYTES.saturating_sub(used);
     for row in sessions {
         const FIELD: usize = r#","last_message":"#.len();
         if remaining <= FIELD + 2 {
@@ -329,7 +309,6 @@ fn with_list_details(view: View, preview: impl Fn(u64) -> Option<String>) -> Vie
 
 impl SharedWorkspace {
     pub(super) fn directory(&mut self, store: Store) -> View {
-        let mut agent_icons = std::collections::BTreeMap::new();
         let workspaces = store.workspaces_signal().with_untracked(|entries| {
             entries
                 .iter()
@@ -339,12 +318,6 @@ impl SharedWorkspace {
                     let (mut sessions, _) = session_rows(store, workspace, usize::MAX);
                     for row in &mut sessions {
                         row.last_message = last_message(store, row.id);
-                        if let Some(id) = &row.agent_id
-                            && !agent_icons.contains_key(id)
-                            && let Some(kind) = ProviderKind::from_name(id)
-                        {
-                            agent_icons.insert(id.clone(), provider_icon(kind).to_owned());
-                        }
                     }
                     Workspace {
                         id: workspace.id,
@@ -368,7 +341,6 @@ impl SharedWorkspace {
             workspaces,
             agent: new_agent(store).map(|kind| kind.display_name().to_owned()),
             agents: agent_options(store),
-            agent_icons,
             capabilities: CAPABILITIES,
             more: false,
         }
@@ -448,7 +420,33 @@ pub(super) fn controls(model: SessionModel) -> SessionControls {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::agent::provider::ALL_PROVIDERS;
     use peno_link::app::Status;
+
+    #[test]
+    fn session_lists_advertise_all_selectable_agents_without_icon_payloads() {
+        let list = View::Sessions {
+            workspace: "Empty".into(),
+            workspace_count: 1,
+            agent: None,
+            agents: ALL_PROVIDERS
+                .iter()
+                .map(|kind| AgentOption {
+                    id: kind.as_str().into(),
+                    name: kind.display_name().into(),
+                })
+                .collect(),
+            sessions: vec![],
+            truncated: false,
+            capabilities: CAPABILITIES,
+        };
+        let view = with_list_details(list, |_| None);
+        assert!(
+            matches!(&view, View::Sessions { agents, .. } if agents.len() == ALL_PROVIDERS.len())
+        );
+        let value = serde_json::to_value(Update { reply: 1, view }).unwrap();
+        assert!(value["view"].get("agent_icons").is_none());
+    }
 
     fn snapshot(providers: &[ProviderKind], title: &str) -> View {
         let sessions = providers
@@ -473,7 +471,6 @@ mod tests {
             workspace_count: 1,
             agent: None,
             agents: vec![],
-            agent_icons: Default::default(),
             sessions,
             truncated: false,
             capabilities: CAPABILITIES,
@@ -535,30 +532,26 @@ mod tests {
     }
 
     #[test]
-    fn list_shares_desktop_icons_even_for_read_only_agents() {
-        let View::Sessions {
-            sessions,
-            agent_icons,
-            ..
-        } = snapshot(ALL_PROVIDERS, "Review")
-        else {
+    fn session_rows_keep_provider_ids_and_previews_within_budget() {
+        let View::Sessions { sessions, .. } = snapshot(ALL_PROVIDERS, "Review") else {
             panic!()
         };
         assert_eq!(sessions.len(), MAX_SESSIONS);
-        assert_eq!(agent_icons.len(), ALL_PROVIDERS.len());
         assert!(sessions.first().unwrap().last_message.is_some());
-        assert!(sessions.last().unwrap().last_message.is_none());
         for &kind in ALL_PROVIDERS {
-            assert_eq!(agent_icons[kind.as_str()], provider_icon(kind));
+            assert!(
+                sessions
+                    .iter()
+                    .any(|row| { row.agent_id.as_deref() == Some(kind.as_str()) && !row.writable })
+            );
         }
     }
 
     #[test]
-    fn crowded_lists_prioritize_rows_over_icons_and_respect_json_escaping() {
+    fn crowded_lists_prioritize_rows_over_previews_and_respect_json_escaping() {
         let providers = &[ProviderKind::Qoder];
         let View::Sessions {
             sessions,
-            agent_icons,
             truncated,
             ..
         } = snapshot(providers, &"\0".repeat(72))
@@ -566,7 +559,6 @@ mod tests {
             panic!()
         };
         assert_eq!(sessions.len(), MAX_SESSIONS);
-        assert!(agent_icons.is_empty());
         assert!(!truncated);
         let view = snapshot(providers, &"\0".repeat(MAX_LABEL_CHARS));
         assert!(matches!(

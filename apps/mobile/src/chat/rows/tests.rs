@@ -159,22 +159,25 @@ fn start() -> Headless {
 }
 
 #[test]
-fn process_chevron_follows_the_summary_not_the_screen_edge() -> Result<(), String> {
+fn process_summary_keeps_a_trailing_disclosure_lane_at_phone_and_tablet_widths()
+-> Result<(), String> {
     let mut app = start();
     app.wait_for("1 run")?;
-    let chevron_x = |app: &Headless| -> Result<Points, String> {
+    for width in [320., 390., 540.] {
+        app.set_viewport(Size::new(px(width), px(844.)))?;
         let screen = app.screen();
         let detail = screen.layout("1 run")?.unwrap().bounds;
+        let row = screen.layout("id:chat-process")?.unwrap().bounds;
         let arrow = screen
             .layout("id:chat-process >> id:chat-disclosure-chevron")?
             .unwrap()
             .bounds;
-        assert_eq!(arrow.origin.x - detail.right(), px(8.));
-        Ok(arrow.origin.x)
-    };
-    let initial = chevron_x(&app)?;
-    app.set_viewport(Size::new(px(540.), px(844.)))?;
-    assert_eq!(chevron_x(&app)?, initial);
+        assert_eq!(row.origin.x, px(20.));
+        assert_eq!(row.right(), px(width - 20.));
+        assert!(row.size.height >= px(48.));
+        assert!(detail.right() + px(8.) <= arrow.origin.x);
+        assert!((arrow.right().0 - (row.right().0 - 10.)).abs() <= 1.);
+    }
     Ok(())
 }
 
@@ -282,6 +285,26 @@ fn chinese_group_settles_and_displays_failure_in_dark_mode() -> Result<(), Strin
     assert_eq!(app.screen().count("id:chat-thinking")?, 0);
     app.press("id:chat-process")?;
     app.wait_for("运行失败：ls -la")?;
+    let first = "id:chat-thinking >> nth=0";
+    assert_eq!(
+        app.screen()
+            .count("id:chat-thinking >> id:chat-disclosure-chevron")?,
+        2
+    );
+    assert_eq!(app.screen().count("text:展开")?, 2);
+    app.press(first)?;
+    app.wait_for("first thought")?;
+    assert_eq!(app.screen().count("text:收起")?, 1);
+    assert_eq!(app.screen().count("text:展开")?, 1);
+    assert_eq!(
+        app.screen().accessibility(Some(first))?.unwrap().expanded,
+        Some(true)
+    );
+    app.press("收起")?;
+    assert_eq!(
+        app.screen().accessibility(Some(first))?.unwrap().expanded,
+        Some(false)
+    );
     app.press("id:done")?;
     app.wait_for("已运行 ls -la")?;
     Ok(())
@@ -451,6 +474,47 @@ fn SingleSteps() -> impl IntoElement {
 }
 
 #[test]
+fn long_thought_opens_in_place_and_closes_without_a_lingering_detail() -> Result<(), String> {
+    #[component]
+    fn LongThought() -> impl IntoElement {
+        let chat = Chat::new(signal(vec![Route::Home]));
+        chat.messages.set(vec![
+            thought(1, &"A long line of reasoning.\n".repeat(100)),
+            Message::Assistant {
+                id: 2,
+                text: "The final answer".into(),
+                streaming: false,
+            },
+        ]);
+        chat.conversation()
+    }
+    for reduced in [false, true] {
+        let mut config = EngineConfig::new(nsh_testing::windowed_root::<LongThought>());
+        config.clock = nsh_engine::Clock::manual(std::time::SystemTime::UNIX_EPOCH);
+        config.environment.reduce_motion = reduced;
+        config.viewport = Size::new(px(320.), px(568.));
+        let mut app = Headless::start(config).unwrap();
+        app.wait_for("The final answer")?;
+        let trigger = "id:chat-thinking";
+        let before = app.screen().layout(trigger)?.unwrap().bounds;
+        for _ in 0..2 {
+            app.press(trigger)?;
+            for ms in [0, 16, 120, 250] {
+                app.run_for(Duration::from_millis(ms))?;
+                assert_eq!(app.screen().layout(trigger)?.unwrap().bounds, before);
+            }
+            let detail = app.screen().layout("id:chat-step-detail")?.unwrap().bounds;
+            assert!(detail.size.height > px(568.) && detail.origin.y >= before.bottom());
+            app.press(trigger)?;
+            assert!(!app.screen().matches("id:chat-step-detail")?);
+            assert_eq!(app.screen().layout(trigger)?.unwrap().bounds, before);
+            assert!(!app.screen().layout("The final answer")?.unwrap().clipped);
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn single_steps_remain_collapsed_and_keyboard_accessible() -> Result<(), String> {
     let mut config = EngineConfig::new(nsh_testing::windowed_root::<SingleSteps>());
     config.environment.os = Os::MacOs;
@@ -458,7 +522,7 @@ fn single_steps_remain_collapsed_and_keyboard_accessible() -> Result<(), String>
     let mut app = Headless::start(config).unwrap();
     app.wait_for("Thought for 1s")?;
     app.wait_for("Ran ls -la")?;
-    assert!(!app.shows("id:chat-process"));
+    assert!(!app.screen().matches("id:chat-process")?);
     assert!(!app.shows("hidden thought"));
     app.press_key("tab")?;
     app.press_key("enter")?;
@@ -473,10 +537,7 @@ fn single_steps_remain_collapsed_and_keyboard_accessible() -> Result<(), String>
 }
 
 #[test]
-fn user_bubbles_and_assistant_cards_use_the_new_visual_hierarchy() -> Result<(), String> {
-    let mut app = start();
-    app.wait_for("id:chat-process")?;
-    // Insert a user message and an assistant reply through the fixture's flow by opening a fresh fixture.
+fn tinted_user_bubble_and_unboxed_reply_use_the_reading_surface() -> Result<(), String> {
     #[component]
     fn BubbleFixture() -> impl IntoElement {
         let chat = Chat::new(signal(vec![Route::Home]));
@@ -518,6 +579,153 @@ fn user_bubbles_and_assistant_cards_use_the_new_visual_hierarchy() -> Result<(),
         .background_color
         .unwrap();
     assert_eq!(bubble_bg, nsh_core::Color::from(ACCENT_TINT.light).0);
+    let bounds = |id| app.screen().layout(id).unwrap().unwrap().bounds;
+    let bubble = bounds("id:chat-user-bubble");
+    let assistant = bounds("id:chat-assistant");
+    assert_eq!(bubble.right(), assistant.right());
+    assert_eq!(assistant.origin.x, px(20.));
+    assert!(bubble.size.width <= assistant.size.width * 0.88 + px(1.));
+    assert!(bubble.bottom() < assistant.origin.y);
+    assert_eq!(
+        bounds("id:chat-assistant-agent").origin.x,
+        assistant.origin.x
+    );
+    assert!(
+        app.screen()
+            .view_style("id:chat-assistant")?
+            .unwrap()
+            .background_color
+            .is_none()
+    );
+    app.press("id:chat-copy-reply")?;
+    assert_eq!(
+        app.screen().clipboard(),
+        Some("Here is a clean card layout.")
+    );
+    Ok(())
+}
+
+#[test]
+fn one_heading_and_footer_copy_the_entire_turn_without_tool_output() -> Result<(), String> {
+    #[component]
+    fn Turn() -> impl IntoElement {
+        let chat = Chat::new(signal(vec![Route::Home]));
+        chat.phase.set(Phase::Online);
+        chat.messages.set(vec![
+            thought(1, "Internal thought"),
+            Message::Assistant {
+                id: 2,
+                text: "First paragraph".into(),
+                streaming: false,
+            },
+            tool(3, ToolStatus::Done),
+            Message::Assistant {
+                id: 4,
+                text: "```diff\n- old\n+ new\n```".into(),
+                streaming: false,
+            },
+            tool(5, ToolStatus::Done),
+        ]);
+        chat.conversation()
+    }
+    let mut config = EngineConfig::new(nsh_testing::windowed_root::<Turn>());
+    config.clock = nsh_engine::Clock::manual(std::time::SystemTime::UNIX_EPOCH);
+    let mut app = Headless::start(config).unwrap();
+    app.wait_for("id:chat-change-excerpt")?;
+    assert_eq!(app.screen().count("id:chat-assistant-agent")?, 1);
+    assert_eq!(app.screen().count("id:chat-copy-reply")?, 1);
+    app.press("id:chat-copy-code")?;
+    assert_eq!(app.screen().clipboard(), Some("- old\n+ new"));
+    assert!(app.screen().matches("role:button[Copy code — Copied]")?);
+    assert!(app.screen().matches("role:button[Copy reply]")?);
+    app.press("id:chat-copy-reply")?;
+    assert_eq!(
+        app.screen().clipboard(),
+        Some("First paragraph\n\n```diff\n- old\n+ new\n```")
+    );
+    assert!(app.screen().matches("id:chat-copy-reply >> text:Copied")?);
+    app.run_for(Duration::from_secs(1))?;
+    app.press("id:chat-copy-reply")?;
+    app.run_for(Duration::from_secs(1))?;
+    assert!(app.screen().matches("role:button[Copy code]")?);
+    assert!(app.screen().matches("role:button[Copy reply — Copied]")?);
+    app.run_for(Duration::from_secs(1))?;
+    assert!(app.screen().matches("role:button[Copy reply]")?);
+    assert!(!app.shows("Copied"));
+    Ok(())
+}
+
+#[test]
+fn copy_feedback_does_not_follow_a_recycled_row_to_another_reply() -> Result<(), String> {
+    #[component]
+    fn ReusedCell() -> impl IntoElement {
+        let chat = Chat::new(signal(vec![Route::Home]));
+        let reply = |id| Message::Assistant {
+            id,
+            text: "```rust\nlet n = 1;\n```".into(),
+            streaming: false,
+        };
+        chat.messages.set(vec![reply(1)]);
+        let row = computed(move || chat.timeline_rows.with(|rows| rows.first().copied()));
+        view().w_full().child(timeline_row(chat, row)).child(
+            button()
+                .child(text("Reuse"))
+                .on_press(move || chat.messages.set(vec![reply(2)])),
+        )
+    }
+    let mut config = EngineConfig::new(nsh_testing::windowed_root::<ReusedCell>());
+    config.clock = nsh_engine::Clock::manual(std::time::SystemTime::UNIX_EPOCH);
+    config.environment.locale = Locale::parse("zh-CN").unwrap();
+    config.environment.locale_settings.languages =
+        nsh_core::platform::Languages::one(config.environment.locale);
+    let mut app = Headless::start(config).unwrap();
+    app.wait_for("id:chat-copy-code")?;
+    app.press("id:chat-copy-code")?;
+    app.press("id:chat-copy-reply")?;
+    assert!(app.screen().matches("role:button[复制代码 — 已复制]")?);
+    assert!(app.screen().matches("id:chat-copy-reply >> text:已复制")?);
+    app.press("Reuse")?;
+    assert!(app.screen().matches("role:button[复制代码]")?);
+    assert!(app.screen().matches("role:button[复制回复]")?);
+    assert!(!app.shows("已复制"));
+    Ok(())
+}
+
+#[test]
+fn streaming_markdown_settles_to_a_copyable_patch_and_preserves_the_source() -> Result<(), String> {
+    const PATCH: &str = "--- a/main.rs\n+++ b/main.rs\n@@ -1 +1 @@\n-let old = 1;\n+let new = 2;";
+    #[component]
+    fn PatchFixture() -> impl IntoElement {
+        let chat = Chat::new(signal(vec![Route::Home]));
+        let reply = |streaming| Message::Assistant {
+            id: 3,
+            text: format!("Changes:\n\n```diff\n{PATCH}\n```"),
+            streaming,
+        };
+        chat.messages.set(vec![reply(true)]);
+        view().flex_1().child(chat.conversation()).child(
+            button()
+                .test_id("settle")
+                .child(text("Settle"))
+                .on_press(move || chat.messages.set(vec![reply(false)])),
+        )
+    }
+    let mut app = Headless::start(EngineConfig::new(
+        nsh_testing::windowed_root::<PatchFixture>(),
+    ))
+    .unwrap();
+    app.wait_for("Changes:")?;
+    assert!(!app.screen().matches("id:chat-copy-reply")?);
+    app.press("id:settle")?;
+    app.wait_for("id:chat-patch")?;
+    app.wait_for("main.rs")?;
+    app.press("id:chat-copy-code")?;
+    assert_eq!(app.screen().clipboard(), Some(PATCH));
+    app.press("id:chat-copy-reply")?;
+    assert_eq!(
+        app.screen().clipboard(),
+        Some(format!("Changes:\n\n```diff\n{PATCH}\n```").as_str())
+    );
     Ok(())
 }
 
@@ -573,9 +781,18 @@ fn approval_panel_stacks_always_allow_below_primary_actions() -> Result<(), Stri
         .view_style("id:chat-deny")?
         .unwrap()
         .background_color;
+    assert_eq!(deny_bg, Some(nsh_core::Color::from(DANGER_BG.light).0));
+    assert!(allow_once.size.width > deny.size.width);
+    assert!(deny.size.height >= px(48.) && always.size.height >= px(48.));
+    assert_eq!(always.origin.x, deny.origin.x);
+    assert_eq!(always.right(), allow_once.right());
+    assert!(always.bottom() <= b("id:chat-composer").origin.y);
     assert_eq!(
-        deny_bg,
-        Some(nsh_core::Color::from(RED.opacity(0.10).light).0)
+        app.screen()
+            .view_style("id:chat-approval-summary")?
+            .unwrap()
+            .background_color,
+        Some(nsh_core::Color::from(SIDE.light).0)
     );
     Ok(())
 }

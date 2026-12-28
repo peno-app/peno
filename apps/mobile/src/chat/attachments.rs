@@ -187,6 +187,139 @@ impl Chat {
     }
 }
 
+impl Chat {
+    pub(super) fn attachment_sheet(self) -> impl IntoElement {
+        let row = move |id: &'static str,
+                        title: &'static str,
+                        detail: &'static str,
+                        glyph,
+                        photos: Option<bool>| {
+            crate::ui::process::chat_button(id)
+                .accessibility_label(title)
+                .accessibility_hint(detail)
+                .w_full()
+                .min_h(px(84.))
+                .py_3()
+                .px_4()
+                .flex_row()
+                .gap(px(22.))
+                .disabled(move || self.pending.get() || self.picking.get())
+                .on_press(move || match photos {
+                    Some(photos) => self.choose(photos),
+                    None => {
+                        self.attach_sheet_open.set(false);
+                        self.start_voice();
+                    }
+                })
+                .child(icon(glyph, 21., INK))
+                .child(
+                    view()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_1()
+                        .child(
+                            text(title)
+                                .text_base()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(INK),
+                        )
+                        .child(text(detail).text_sm().text_color(MUTED)),
+                )
+                .child(icon(ICON_CHEVRON_RIGHT, 17., MUTED))
+        };
+        controls::sheet_body()
+            .child(controls::sheet_heading(
+                tr("Add to message", "添加到消息"),
+                "chat-attach-close",
+                self.attach_sheet_open,
+                false,
+            ))
+            .child(row(
+                "chat-pick-photos",
+                tr("Choose photos", "选择照片"),
+                tr("Select from your library", "从照片图库中选择"),
+                ICON_IMAGE,
+                Some(true),
+            ))
+            .child(row(
+                "chat-pick-files",
+                tr("Choose files", "选择文件"),
+                tr("Browse documents", "浏览文稿和文件"),
+                ICON_FILE,
+                Some(false),
+            ))
+            .child(row(
+                "chat-voice-sheet",
+                tr("Voice input", "语音输入"),
+                tr("Dictate into your draft", "将语音转为草稿文字"),
+                voice::ICON_MIC,
+                None,
+            ))
+    }
+
+    pub(super) fn attachment_strip(self) -> impl IntoElement {
+        when(
+            move || !self.attachments.with(Vec::is_empty),
+            move || {
+                // Each file retains its own preview and removal action, including mixed batches.
+                view()
+                    .test_id("chat-attachments")
+                    .w_full()
+                    .rounded_2xl()
+                    .bg(SIDE)
+                    .p_3()
+                    .gap_1()
+                    .child(scroll().horizontal().w_full().h(px(68.)).child(
+                        view().flex_row().gap_3().child(each(
+                            move || self.attachments.get(),
+                            |file: &DraftAttachment| file.meta.id,
+                            move |row, _| {
+                                let file = row.get_untracked();
+                                let id = file.meta.id;
+                                let remove_label = crate::i18n::remove_file(&file.meta.name);
+                                view()
+                                    .w(move || px((window().width.0 - 60.).clamp(224., 326.)))
+                                    .flex_row()
+                                    .items_center()
+                                    .child(self.previews.card(AttachmentView::from(&file), true))
+                                    .child(
+                                        crate::ui::process::chat_button(&format!(
+                                            "chat-attachment-remove-{id}"
+                                        ))
+                                        .size(px(48.))
+                                        .justify_center()
+                                        .rounded_full()
+                                        .disabled(move || self.pending.get())
+                                        .accessibility_label(remove_label)
+                                        .on_press(move || self.remove_attachment(id))
+                                        .child(icon(ICON_CLOSE, 16., MUTED)),
+                                    )
+                            },
+                        )),
+                    ))
+                    .child(when(
+                        move || self.upload.get().is_some(),
+                        move || {
+                            nsh_base::progress()
+                                .test_id("chat-upload-progress")
+                                .w_full()
+                                .accessibility_label(tr("Sending attachments", "正在发送附件"))
+                                .value(move || self.upload.get().unwrap_or(0) as f32)
+                                .track_style(|s| {
+                                    s.w_full()
+                                        .h(px(6.))
+                                        .bg(QUIET)
+                                        .overflow_hidden()
+                                        .rounded_full()
+                                })
+                                .indicator_style(|s| s.h_full().rounded_full().bg(BRAND_ORANGE))
+                        },
+                    ))
+            },
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -313,6 +446,20 @@ mod tests {
             }
             app.press("label:Preview image shot.png").unwrap();
             app.wait_for("id:preview-image").unwrap();
+            app.wait_for("68 B  ·  PNG").unwrap();
+            let title = app
+                .screen()
+                .layout("id:preview-title")
+                .unwrap()
+                .unwrap()
+                .bounds;
+            let close = app
+                .screen()
+                .layout("id:preview-close")
+                .unwrap()
+                .unwrap()
+                .bounds;
+            assert!(close.right() <= title.origin.x && close.size.width >= px(48.));
             app.press("id:preview-close").unwrap();
             app.press("label:File details notes.txt").unwrap();
             app.wait_for("text:text/plain · 5 B").unwrap();

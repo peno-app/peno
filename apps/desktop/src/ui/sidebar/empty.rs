@@ -1,96 +1,93 @@
 //! Sidebar empty states and animated header indicators.
 
-use super::icons::{COLLAPSE_ALL_ICON, FOLDER_ICON, SEARCH_ICON, icon, icon_sized};
+use super::Directory;
+use super::icons::{COLLAPSE_ALL_ICON, SEARCH_ICON, icon_sized};
 
 use nsh_core::prelude::*;
 
 use crate::i18n::tr;
 use crate::ui::controls::{Button, ControlSize};
 
-pub(super) fn sidebar_search_empty(query: Signal<String>) -> impl IntoElement {
+pub(super) fn sidebar_search_empty(
+    query: Signal<String>,
+    directory: Directory,
+) -> impl IntoElement {
     view()
         .test_id("sidebar-search-empty")
         .px(px(16.0))
-        .py(px(24.0))
-        .flex_col()
+        .pt_16()
+        .pb_8()
         .items_center()
-        .gap(px(8.0))
+        .gap_4()
         .child(
             view()
-                .w(px(36.0))
-                .h(px(36.0))
-                .rounded(px(10.0))
-                .bg(move || super::super::theme::rail_foreground().opacity(0.07))
-                .items_center()
-                .justify_center()
-                .text_color(super::super::theme::rail_muted)
-                .child(icon(SEARCH_ICON)),
+                .text_color(move || nsh_base::theme().muted_foreground)
+                .child(icon_sized(SEARCH_ICON, 27.0)),
         )
         .child(
             text(move || tr("No matches", "没有匹配的结果"))
-                .text_size(px(13.0))
+                .text_base()
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(super::super::theme::rail_foreground),
+                .text_color(move || nsh_base::theme().sidebar_foreground),
         )
         .child(
-            text(move || {
-                tr(
-                    "Try another bot, workspace or session.",
-                    "试试其他 Bot、工作区或会话。",
-                )
+            text(move || match directory {
+                Directory::Bots => tr(
+                    "Try another bot name or summary.",
+                    "试试其他 Bot 名称或简介。",
+                ),
+                Directory::Sessions => tr(
+                    "Try another workspace or session.",
+                    "试试其他工作区或会话。",
+                ),
+                Directory::Schedule => tr("Try another automation name.", "试试其他任务名称。"),
+                Directory::Usage => tr("Try another provider name.", "试试其他智能体名称。"),
             })
-            .text_size(px(12.0))
-            .text_color(super::super::theme::rail_muted)
+            .text_sm()
+            .line_height(px(21.0))
+            .text_color(move || nsh_base::theme().muted_foreground)
             .text_center(),
         )
         .child(
             Button::tr("Clear search", "清除搜索")
-                .size(ControlSize::Sm)
+                .size(ControlSize::Lg)
+                .tone(crate::ui::controls::ButtonTone::Outline)
                 .test_id("sidebar-search-empty-clear")
                 .on_press(move || query.set(String::new()))
                 .into_element(),
         )
 }
 
-pub(super) fn sidebar_hint() -> impl IntoElement {
+pub(super) fn sidebar_hint(store: super::Store) -> impl IntoElement {
     view()
-        .px(px(16.0))
-        .py(px(24.0))
-        .flex_col()
-        .items_center()
-        .gap(px(8.0))
+        .px_5()
+        .pt_3()
+        .pb_6()
+        .gap_4()
+        .items_start()
         .child(
-            view()
-                .w(px(36.0))
-                .h(px(36.0))
-                .rounded(px(10.0))
-                .bg(move || super::super::theme::rail_foreground().opacity(0.07))
-                .items_center()
-                .justify_center()
-                .text_color(super::super::theme::rail_muted)
-                .child(icon(FOLDER_ICON)),
-        )
-        .child(
-            text(move || tr("No workspaces yet", "暂无工作区"))
-                .text_size(px(13.0))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(super::super::theme::rail_foreground),
-        )
-        .child(
-            text(move || {
+            text(|| {
                 tr(
-                    "Open a project folder to start a session.",
-                    "打开项目文件夹以开始会话。",
+                    "Open a folder to see its sessions here.",
+                    "打开文件夹，在此查看其中的会话。",
                 )
             })
-            .text_size(px(12.0))
-            .text_color(super::super::theme::rail_muted)
-            .text_center(),
+            .text_sm()
+            .line_height(px(21.0))
+            .text_color(move || nsh_base::theme().muted_foreground),
+        )
+        .child(
+            Button::tr("Open folder…", "打开文件夹…")
+                .test_id("directory-open-folder")
+                .size(ControlSize::Lg)
+                .tone(crate::ui::controls::ButtonTone::Outline)
+                .on_press(move || store.open_folder_dialog())
+                .into_element(),
         )
 }
 
 /// A chevron that points right while the project folder is collapsed.
-pub(super) fn folder_chevron(collapsed: Signal<bool>) -> impl IntoElement {
+pub(super) fn folder_chevron(collapsed: Memo<bool>) -> impl IntoElement {
     let angle = animated_value(0.0);
     effect(move || {
         let target = if collapsed.get() { -90.0 } else { 0.0 };
@@ -107,7 +104,7 @@ pub(super) fn folder_chevron(collapsed: Signal<bool>) -> impl IntoElement {
         .flex_none()
         .items_center()
         .justify_center()
-        .text_color(super::super::theme::rail_muted)
+        .text_color(move || nsh_base::theme().muted_foreground)
         .bind_rotate(&angle)
         .child(icon_sized(CHEVRON_DOWN, 12.0))
 }
@@ -134,7 +131,7 @@ pub(super) fn collapse_all_icon(any_expanded: Memo<bool>) -> impl IntoElement {
         .h(px(16.0))
         .items_center()
         .justify_center()
-        .text_color(super::super::theme::rail_muted)
+        .text_color(move || nsh_base::theme().muted_foreground)
         .bind_rotate(&angle)
         .child(icon_sized(COLLAPSE_ALL_ICON, 16.0))
 }

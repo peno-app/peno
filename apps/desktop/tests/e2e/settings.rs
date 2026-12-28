@@ -47,8 +47,7 @@ fn mobile_test_has_no_self_test_and_reports_an_invalid_address() {
     app.wait_for("Open Folder").unwrap();
     app.press("Open Folder").unwrap();
     app.wait_for("New Session").unwrap();
-    app.press("id:settings-open").unwrap();
-    app.press("id:settings-nav-mobile").unwrap();
+    app.press("id:remote-open").unwrap();
     app.wait_for("id:route-official").unwrap();
     app.wait_for("id:mobile-device-name").unwrap();
     assert!(
@@ -78,8 +77,7 @@ fn mobile_settings_edit_device_name_and_manage_routes() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let (mut app, _, _) = start_app("mobile-routes");
     app.wait_for("Open Folder").unwrap();
-    app.press("id:settings-open").unwrap();
-    app.press("id:settings-nav-mobile").unwrap();
+    app.press("id:remote-open").unwrap();
     app.wait_for("id:mobile-device-name").unwrap();
     app.wait_for("id:route-official").unwrap();
     app.press("id:mobile-device-name-edit").unwrap();
@@ -150,25 +148,47 @@ fn with_mobile_session(
     let daemon_dir =
         std::env::temp_dir().join(format!("nsh-agent-daemon-{}-{tag}", std::process::id(),));
     let _ = std::fs::remove_dir_all(&daemon_dir);
-    let previous_direct_port = std::env::var_os("NSH_PENO_DIRECT_PORT");
-    let previous_relay_url = std::env::var_os("NSH_RELAY_URL");
-    if direct {
-        unsafe {
+    // Restore process-wide overrides even if a pairing assertion unwinds. Otherwise
+    // subsequent fixture apps can silently attach to this test's daemon directory.
+    struct RestoreEnv([(&'static str, Option<std::ffi::OsString>); 6]);
+    impl Drop for RestoreEnv {
+        fn drop(&mut self) {
+            // SAFETY: the test still holds ENV_LOCK when this guard drops.
+            for (key, old) in &self.0 {
+                unsafe {
+                    match old {
+                        Some(value) => std::env::set_var(key, value),
+                        None => std::env::remove_var(key),
+                    }
+                }
+            }
+        }
+    }
+    let _restore = RestoreEnv(
+        [
+            "NSH_PENO_DIRECT_PORT",
+            "NSH_RELAY_URL",
+            "NSH_PENO_DAEMON_DIR",
+            "NSH_DAEMON_BIN",
+            "NSH_PENO_NO_STATE",
+            "NSH_PENO_HOME",
+        ]
+        .map(|key| (key, std::env::var_os(key))),
+    );
+    configure_fake_agents();
+    // The daemon reads these once at startup, before start_app configures the UI.
+    // Use a private, persistent store even if a previous test disabled persistence.
+    unsafe {
+        std::env::remove_var("NSH_PENO_NO_STATE");
+        std::env::set_var("NSH_PENO_HOME", &daemon_dir);
+        std::env::set_var("NSH_PENO_DAEMON_DIR", &daemon_dir);
+        std::env::remove_var("NSH_DAEMON_BIN");
+        if direct {
             std::env::set_var("NSH_PENO_DIRECT_PORT", "0");
             std::env::set_var("NSH_RELAY_URL", "ws://127.0.0.1:1/v2/ws");
         }
     }
-    // The shared daemon must persist state.json for LAN access and link records
-    // regardless of which test ran before this one.
-    let previous_no_state = std::env::var_os("NSH_PENO_NO_STATE");
-    unsafe {
-        std::env::remove_var("NSH_PENO_NO_STATE");
-    }
     let daemon = peno_daemon::local::spawn_background(daemon_dir.clone()).expect("start daemon");
-    unsafe {
-        std::env::set_var("NSH_PENO_DAEMON_DIR", &daemon_dir);
-        std::env::remove_var("NSH_DAEMON_BIN");
-    }
     let (mut desktop, project, _) = start_app(tag);
     setup(&project);
     desktop.wait_for("Open Folder").unwrap();
@@ -179,8 +199,7 @@ fn with_mobile_session(
         .unwrap();
     desktop.submit(input_selector()).unwrap();
     desktop.wait_for("Received: desktop question").unwrap();
-    desktop.press("id:settings-open").unwrap();
-    desktop.press("id:settings-nav-mobile").unwrap();
+    desktop.press("id:remote-open").unwrap();
     if direct {
         desktop.press("id:setting-lan-access").unwrap();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
@@ -198,13 +217,15 @@ fn with_mobile_session(
     } else {
         add_route(&mut desktop, "Local route", "ws://127.0.0.1:8080/v2/ws");
     }
+    desktop.wait_for("Generate pairing code").unwrap();
     desktop.press("id:share-start").unwrap();
-    desktop.wait_for("id:share-copy").unwrap();
+    desktop.wait_for("Copy pairing code").unwrap();
     desktop.press("id:share-copy").unwrap();
+    desktop.wait_for("Pairing code copied").unwrap();
     let ticket = desktop
         .screen()
         .clipboard()
-        .expect("pairing invitation")
+        .expect("pairing code")
         .to_owned();
     assert!(ticket.starts_with("peno://pair?"));
     use nsh_core::picker::{FilePickRequest, PickFuture, PickRequest, PickedFile, PickerBackend};
@@ -255,27 +276,19 @@ fn with_mobile_session(
     phone
         .wait_for("id:chat-open-1 >> text:Received: desktop question")
         .unwrap();
-    assert!(!phone.shows("id:chat-open-1 >> text:Claude Code"));
+    assert!(
+        !phone
+            .screen()
+            .matches("id:chat-open-1 >> text:Claude Code")
+            .unwrap()
+    );
     phone
-        .wait_for("id:chat-open-1 >> id:chat-agent-icon")
+        .wait_for("id:chat-open-1 >> id:chat-agent-svg")
         .unwrap();
     run(&mut desktop, &mut phone);
+    drop(phone);
+    drop(desktop);
     drop(daemon);
-    unsafe {
-        std::env::remove_var("NSH_PENO_DAEMON_DIR");
-        match previous_no_state {
-            Some(value) => std::env::set_var("NSH_PENO_NO_STATE", value),
-            None => std::env::remove_var("NSH_PENO_NO_STATE"),
-        }
-        match previous_direct_port {
-            Some(value) => std::env::set_var("NSH_PENO_DIRECT_PORT", value),
-            None => std::env::remove_var("NSH_PENO_DIRECT_PORT"),
-        }
-        match previous_relay_url {
-            Some(value) => std::env::set_var("NSH_RELAY_URL", value),
-            None => std::env::remove_var("NSH_RELAY_URL"),
-        }
-    }
     let _ = std::fs::remove_dir_all(&daemon_dir);
 }
 
@@ -295,6 +308,7 @@ fn mobile_sessions_share_workspace_skills_without_auto_sending() {
             .unwrap();
         },
         |desktop, phone| {
+            desktop.press("id:sessions-open").unwrap();
             phone.press("id:chat-open-1").unwrap();
             phone.wait_for("id:chat-input").unwrap();
             phone.type_text("id:chat-input", "/dep").unwrap();
@@ -308,6 +322,7 @@ fn mobile_sessions_share_workspace_skills_without_auto_sending() {
             phone.press("id:chat-send").unwrap();
             desktop.wait_for("Received: /ship staging").unwrap();
             phone.wait_for("Received: /ship staging").unwrap();
+            desktop.press("id:remote-open").unwrap();
             desktop.on_dialog(|_| DialogAnswer::Press("Unpair".into()));
             desktop.press("id:share-device-disconnect-1").unwrap();
         },
@@ -335,15 +350,32 @@ fn mobile_sessions_connect_directly_on_lan() {
             desktop
                 .wait_for("id:share-device-status-1 >> text:Connected")
                 .unwrap();
+            desktop.press("id:share-device-alias-1").unwrap();
+            desktop.wait_for("id:share-device-alias-input-1").unwrap();
+            desktop.clear("id:share-device-alias-input-1").unwrap();
+            desktop
+                .type_text("id:share-device-alias-input-1", "Work phone")
+                .unwrap();
+            desktop.submit("id:share-device-alias-input-1").unwrap();
+            desktop
+                .wait_for("id:share-device-name-1 >> text:Work phone")
+                .unwrap();
+            // Only Claude has a session. The picker must still render every provider's SVG.
+            phone.press("id:chat-new").unwrap();
+            for kind in nsh_app_peno::agent::provider::ALL_PROVIDERS {
+                let svg = format!("id:chat-agent-{} >> id:chat-agent-svg", kind.as_str());
+                phone.wait_for(&svg).unwrap();
+            }
+            phone.press("id:chat-new-close").unwrap();
             phone.press("id:chat-devices").unwrap();
             phone.wait_for("LAN direct · Connected").unwrap();
             phone
             .wait_for("LAN-only pairing has no background notifications. Pair through a relay to enable push.")
             .unwrap();
             phone.back().unwrap();
-            desktop.press("id:settings-open").unwrap();
+            desktop.press("id:sessions-open").unwrap();
             desktop
-                .wait_for_gone("id:settings-nav-mobile", std::time::Duration::from_secs(2))
+                .wait_for_gone("id:remote-page", std::time::Duration::from_secs(2))
                 .unwrap();
             phone.press("id:chat-open-1").unwrap();
             phone.wait_for("id:chat-input").unwrap();
@@ -352,11 +384,19 @@ fn mobile_sessions_connect_directly_on_lan() {
             desktop.wait_for("Received: direct question").unwrap();
             phone.wait_for("Received: direct question").unwrap();
             exercise_mobile_permissions(desktop, phone);
-            desktop.press("id:settings-open").unwrap();
-            desktop.press("id:settings-nav-mobile").unwrap();
+            desktop.press("id:remote-open").unwrap();
             desktop.wait_for("id:share-device-disconnect-1").unwrap();
+            desktop
+                .wait_for("id:share-device-name-1 >> text:Work phone")
+                .unwrap();
+            desktop.on_dialog(|_| DialogAnswer::Press("Cancel".into()));
+            desktop.press("id:share-device-disconnect-1").unwrap();
+            desktop.wait_for("id:share-device-1").unwrap();
             desktop.on_dialog(|_| DialogAnswer::Press("Unpair".into()));
             desktop.press("id:share-device-disconnect-1").unwrap();
+            desktop
+                .wait_for_gone("id:share-device-1", std::time::Duration::from_secs(5))
+                .unwrap();
         },
     );
 }
@@ -465,8 +505,8 @@ fn exercise_mobile_session(desktop: &mut Headless, phone: &mut Headless) {
         "device row background must be opaque over the transparent window"
     );
     assert!(
-        row_style.border_widths[0].0 > 0.0,
-        "device row keeps its hairline border"
+        row_style.border_widths.iter().any(|width| width.0 == 1.0),
+        "paired devices use a hairline separator"
     );
     let disconnect_layout = desktop
         .screen()
@@ -477,9 +517,9 @@ fn exercise_mobile_session(desktop: &mut Headless, phone: &mut Headless) {
         disconnect_layout.bounds.size.height.0 < 34.0,
         "disconnect button uses the compact height inside the device row"
     );
-    desktop.press("id:settings-open").unwrap();
+    desktop.press("id:sessions-open").unwrap();
     desktop
-        .wait_for_gone("id:settings-nav-mobile", Duration::from_secs(2))
+        .wait_for_gone("id:remote-page", Duration::from_secs(2))
         .unwrap();
     phone.press("id:chat-open-1").unwrap();
     phone.wait_for("desktop question").unwrap();
@@ -512,7 +552,7 @@ fn exercise_mobile_session(desktop: &mut Headless, phone: &mut Headless) {
         .unwrap();
     phone.press("id:chat-send").unwrap();
     desktop.wait_for("Approval required").unwrap();
-    phone.wait_for("Claude Code · Approval required").unwrap();
+    phone.wait_for("Approval required · Claude Code").unwrap();
     phone.wait_for("id:chat-deny").unwrap();
     phone.press("id:chat-deny").unwrap();
     phone.wait_for("Okay, cancelled the write.").unwrap();
@@ -531,12 +571,17 @@ fn exercise_mobile_session(desktop: &mut Headless, phone: &mut Headless) {
         .type_text("id:chat-input", "from the phone: slow")
         .unwrap();
     phone.press("id:chat-send").unwrap();
-    phone.wait_for("Claude Code · Working…").unwrap();
+    phone.wait_for("Working… · Claude Code").unwrap();
     phone
         .type_text("id:chat-input", "queued follow-up")
         .unwrap();
     phone.press("id:chat-send").unwrap();
-    phone.wait_for("Queued for next turn").unwrap();
+    phone
+        .wait_for("id:chat-queued >> text:Queued for next turn · 1")
+        .unwrap();
+    phone
+        .wait_for("id:chat-queued >> text:queued follow-up")
+        .unwrap();
     phone.wait_for("Received: from the phone: slow").unwrap();
     phone.wait_for("Received: queued follow-up").unwrap();
     desktop.wait_for("id:session-more-2").unwrap();
@@ -547,7 +592,12 @@ fn exercise_mobile_session(desktop: &mut Headless, phone: &mut Headless) {
     phone.press("id:chat-open-2").unwrap();
     phone.wait_for("from the phone: slow").unwrap();
     phone.wait_for("Received: queued follow-up").unwrap();
-    phone.wait_for("Claude Code · Ready").unwrap();
+    phone
+        .wait_for("id:chat-status >> text:/.* · Claude Code$/")
+        .unwrap();
+    phone
+        .wait_for_gone("id:chat-stop", Duration::from_secs(2))
+        .unwrap();
     phone.press("id:chat-attach").unwrap();
     phone.press("id:chat-pick-files").unwrap();
     phone.wait_for("notes.txt").unwrap();
@@ -562,13 +612,74 @@ fn exercise_mobile_session(desktop: &mut Headless, phone: &mut Headless) {
     phone
         .wait_for("label:File details notes.txt >> text:49 KB")
         .unwrap();
-    desktop.press("id:settings-open").unwrap();
-    desktop.press("id:settings-nav-mobile").unwrap();
+    desktop.press("id:remote-open").unwrap();
     desktop.on_dialog(|_| DialogAnswer::Press("Unpair".into()));
     desktop.press("id:share-device-disconnect-1").unwrap();
     phone.wait_for("id:chat-connect").unwrap();
     assert!(!phone.screen().texts().contains(&"from the phone"));
     assert!(!phone.screen().texts().contains(&"queued follow-up"));
+}
+
+#[test]
+fn agent_disclosure_covers_the_header_but_not_the_enable_switch() -> Result<(), String> {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _, _) = start_app_direct("agent-row", Some(nsh_core::platform::Os::MacOs));
+    app.wait_for("id:settings-open")?;
+    app.press("id:settings-open")?;
+    app.press("id:settings-nav-agents")?;
+    let header = "id:agent-header-pi";
+    let disclosure = "id:agent-launch-pi";
+    let switch = "id:agent-toggle-pi";
+    let chevron = "id:agent-chevron-pi";
+    app.wait_for(header)?;
+    let screen = app.screen();
+    let bounds = |id| screen.layout(id).unwrap().unwrap().bounds;
+    assert_eq!(bounds(disclosure), bounds(header));
+    assert!(bounds(switch).right() < bounds(chevron).origin.x);
+    for id in [switch, chevron] {
+        assert!((bounds(id).center().y.0 - bounds(header).center().y.0).abs() <= 0.5);
+    }
+    assert_eq!(
+        screen.press_target(chevron)?,
+        screen.press_target(disclosure)?
+    );
+    assert_ne!(
+        screen.press_target(switch)?,
+        screen.press_target(disclosure)?
+    );
+    let rest = screen.view_style(header)?.unwrap().background_color;
+    app.hover(chevron)?;
+    app.wait_until(
+        "whole header hover",
+        std::time::Duration::from_secs(2),
+        |screen| screen.view_style(header).unwrap().unwrap().background_color != rest,
+    )?;
+    app.press(chevron)?;
+    app.wait_for("id:agent-launch-command-pi")?;
+    app.press(switch)?;
+    app.wait_for("id:agent-header-pi >> text:Disabled")?;
+    assert_eq!(
+        app.screen()
+            .accessibility(Some(disclosure))?
+            .unwrap()
+            .expanded,
+        Some(true)
+    );
+    app.press("id:agent-header-pi >> text:Disabled")?;
+    app.wait_for_gone(
+        "id:agent-launch-command-pi",
+        std::time::Duration::from_secs(2),
+    )?;
+    app.press(switch)?;
+    app.wait_for("id:agent-header-pi >> text:Detected")?;
+    assert_eq!(
+        app.screen()
+            .accessibility(Some(disclosure))?
+            .unwrap()
+            .expanded,
+        Some(false)
+    );
+    Ok(())
 }
 
 #[test]
@@ -610,17 +721,13 @@ fn settings_shows_detected_agents_and_disabling_hides_from_composer() {
     app.wait_for("codebuddy 3.4.5").unwrap();
     app.wait_for("Antigravity").unwrap();
     app.wait_for("1.6.2").unwrap();
-    assert!(
-        app.screen()
-            .texts()
-            .iter()
-            .any(|t| t.contains("Default Agent for New Sessions"))
-    );
+    app.wait_for("text:Default agent").unwrap();
+    app.wait_for("id:default-agent-select").unwrap();
 
     // Disable Pi, close Settings, and confirm it cannot be selected in the composer.
     app.press("id:agent-toggle-pi").unwrap();
     app.wait_for("Disabled").unwrap();
-    app.press("id:settings-open").unwrap();
+    app.press("id:settings-close").unwrap();
     app.wait_for_gone("id:settings-nav-agents", std::time::Duration::from_secs(2))
         .unwrap();
 
@@ -635,7 +742,7 @@ fn settings_shows_detected_agents_and_disabling_hides_from_composer() {
     app.press("id:settings-nav-agents").unwrap();
     app.wait_for("Local Agents").unwrap();
     app.press("id:agent-toggle-pi").unwrap();
-    app.press("id:settings-open").unwrap();
+    app.press("id:settings-close").unwrap();
     app.wait_for_gone("id:settings-nav-agents", std::time::Duration::from_secs(2))
         .unwrap();
     open_session_picker(&mut app);
@@ -665,17 +772,8 @@ fn agent_launch_overrides_persist_and_apply_to_sessions() {
     )
     .unwrap();
     std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+    configure_fake_agents();
     unsafe {
-        std::env::set_var("NSH_CLAUDE_BIN", fake_claude());
-        std::env::set_var("NSH_PI_BIN", fake_pi());
-        std::env::set_var("NSH_CODEX_BIN", fake_codex());
-        std::env::set_var("NSH_QODER_BIN", fake_qoder());
-        std::env::set_var("NSH_CODEBUDDY_BIN", fake_codebuddy());
-        std::env::set_var("NSH_ANTIGRAVITY_BIN", fake_antigravity());
-        std::env::set_var("NSH_COMMAND_CODE_BIN", fake_command_code());
-        std::env::set_var("NSH_OPENCODE_BIN", fake_opencode());
-        std::env::set_var("NSH_DSH_BIN", fake_dsh());
-        std::env::set_var("NSH_FX_BIN", fake_fx());
         std::env::set_var("NSH_GIT_BIN", fake_git());
         std::env::set_var("NSH_PENO_HOME", &data_dir);
         std::env::remove_var("NSH_PENO_NO_STATE");
@@ -723,7 +821,7 @@ fn agent_launch_overrides_persist_and_apply_to_sessions() {
     app.wait_for("id:agent-launch-effort-option-claude-high")
         .unwrap();
     choose_option(&mut app, "id:agent-launch-effort-option-claude-high");
-    app.press("id:settings-open").unwrap();
+    app.press("id:settings-close").unwrap();
     app.wait_for_gone("id:settings-nav-agents", std::time::Duration::from_secs(2))
         .unwrap();
     app.press("id:workspace-new-session-0").unwrap();
@@ -760,16 +858,8 @@ fn disabled_agent_persists_across_restarts() {
     std::fs::create_dir_all(&data_dir).unwrap();
     let project = data_dir.join("project");
     std::fs::create_dir_all(&project).unwrap();
+    configure_fake_agents();
     unsafe {
-        std::env::set_var("NSH_CLAUDE_BIN", fake_claude());
-        std::env::set_var("NSH_PI_BIN", fake_pi());
-        std::env::set_var("NSH_CODEX_BIN", fake_codex());
-        std::env::set_var("NSH_QODER_BIN", fake_qoder());
-        std::env::set_var("NSH_CODEBUDDY_BIN", fake_codebuddy());
-        std::env::set_var("NSH_ANTIGRAVITY_BIN", fake_antigravity());
-        std::env::set_var("NSH_COMMAND_CODE_BIN", fake_command_code());
-        std::env::set_var("NSH_OPENCODE_BIN", fake_opencode());
-        std::env::set_var("NSH_DSH_BIN", fake_dsh());
         std::env::remove_var("NSH_PENO_NO_STATE");
         std::env::remove_var("NSH_FAKE_CLAUDE_LOG");
         std::env::remove_var("NSH_FAKE_PI_LOG");
@@ -822,16 +912,8 @@ fn default_agent_for_new_sessions_can_be_set_and_persists() {
     std::fs::create_dir_all(&data_dir).unwrap();
     let project = data_dir.join("project");
     std::fs::create_dir_all(&project).unwrap();
+    configure_fake_agents();
     unsafe {
-        std::env::set_var("NSH_CLAUDE_BIN", fake_claude());
-        std::env::set_var("NSH_PI_BIN", fake_pi());
-        std::env::set_var("NSH_CODEX_BIN", fake_codex());
-        std::env::set_var("NSH_QODER_BIN", fake_qoder());
-        std::env::set_var("NSH_CODEBUDDY_BIN", fake_codebuddy());
-        std::env::set_var("NSH_ANTIGRAVITY_BIN", fake_antigravity());
-        std::env::set_var("NSH_COMMAND_CODE_BIN", fake_command_code());
-        std::env::set_var("NSH_OPENCODE_BIN", fake_opencode());
-        std::env::set_var("NSH_DSH_BIN", fake_dsh());
         std::env::remove_var("NSH_PENO_NO_STATE");
         std::env::remove_var("NSH_FAKE_CLAUDE_LOG");
         std::env::remove_var("NSH_FAKE_PI_LOG");
@@ -857,10 +939,10 @@ fn default_agent_for_new_sessions_can_be_set_and_persists() {
 
         app.press("id:settings-open").unwrap();
         app.press("id:settings-nav-agents").unwrap();
-        app.wait_for("Default Agent for New Sessions").unwrap();
+        app.wait_for("text:Default agent").unwrap();
         app.press("id:default-agent-select").unwrap();
         app.press("id:default-agent-pi").unwrap();
-        app.press("id:settings-open").unwrap();
+        app.press("id:settings-close").unwrap();
         app.wait_for_gone("id:settings-nav-agents", std::time::Duration::from_secs(2))
             .unwrap();
 
@@ -896,16 +978,8 @@ fn default_model_for_new_sessions_follows_agent_and_persists() {
         std::process::id()
     ));
     let _ = std::fs::remove_file(&pi_log);
+    configure_fake_agents();
     unsafe {
-        std::env::set_var("NSH_CLAUDE_BIN", fake_claude());
-        std::env::set_var("NSH_PI_BIN", fake_pi());
-        std::env::set_var("NSH_CODEX_BIN", fake_codex());
-        std::env::set_var("NSH_QODER_BIN", fake_qoder());
-        std::env::set_var("NSH_CODEBUDDY_BIN", fake_codebuddy());
-        std::env::set_var("NSH_ANTIGRAVITY_BIN", fake_antigravity());
-        std::env::set_var("NSH_COMMAND_CODE_BIN", fake_command_code());
-        std::env::set_var("NSH_OPENCODE_BIN", fake_opencode());
-        std::env::set_var("NSH_DSH_BIN", fake_dsh());
         std::env::remove_var("NSH_PENO_NO_STATE");
         std::env::remove_var("NSH_FAKE_CLAUDE_LOG");
         std::env::set_var("NSH_FAKE_PI_LOG", &pi_log);
@@ -933,12 +1007,12 @@ fn default_model_for_new_sessions_follows_agent_and_persists() {
 
         app.press("id:settings-open").unwrap();
         app.press("id:settings-nav-agents").unwrap();
-        app.wait_for("Default Model for New Sessions").unwrap();
+        app.wait_for("text:Default model").unwrap();
         app.press("id:default-model-select").unwrap();
         app.wait_for("Haiku").unwrap();
         app.press("id:default-model-option-haiku").unwrap();
         app.wait_for("Haiku").unwrap();
-        app.press("id:settings-open").unwrap();
+        app.press("id:settings-close").unwrap();
         app.wait_for_gone("id:settings-nav-agents", std::time::Duration::from_secs(2))
             .unwrap();
 
@@ -950,7 +1024,7 @@ fn default_model_for_new_sessions_follows_agent_and_persists() {
         // The model options follow the selected default agent.
         app.press("id:settings-open").unwrap();
         app.press("id:settings-nav-agents").unwrap();
-        app.wait_for("Default Model for New Sessions").unwrap();
+        app.wait_for("text:Default model").unwrap();
         app.press("id:default-agent-select").unwrap();
         app.press("id:default-agent-pi").unwrap();
         app.press("id:default-model-select").unwrap();
@@ -963,7 +1037,7 @@ fn default_model_for_new_sessions_follows_agent_and_persists() {
         app.press("id:default-model-option-fake/fake-pi-two")
             .unwrap();
         app.wait_for("Fake Pi Two").unwrap();
-        app.press("id:settings-open").unwrap();
+        app.press("id:settings-close").unwrap();
         app.wait_for_gone("id:settings-nav-agents", std::time::Duration::from_secs(2))
             .unwrap();
 
@@ -1012,16 +1086,8 @@ fn switching_agent_applies_configured_default_model() {
     std::fs::create_dir_all(&data_dir).unwrap();
     let project = data_dir.join("project");
     std::fs::create_dir_all(&project).unwrap();
+    configure_fake_agents();
     unsafe {
-        std::env::set_var("NSH_CLAUDE_BIN", fake_claude());
-        std::env::set_var("NSH_PI_BIN", fake_pi());
-        std::env::set_var("NSH_CODEX_BIN", fake_codex());
-        std::env::set_var("NSH_QODER_BIN", fake_qoder());
-        std::env::set_var("NSH_CODEBUDDY_BIN", fake_codebuddy());
-        std::env::set_var("NSH_ANTIGRAVITY_BIN", fake_antigravity());
-        std::env::set_var("NSH_COMMAND_CODE_BIN", fake_command_code());
-        std::env::set_var("NSH_OPENCODE_BIN", fake_opencode());
-        std::env::set_var("NSH_DSH_BIN", fake_dsh());
         std::env::remove_var("NSH_PENO_NO_STATE");
         std::env::remove_var("NSH_FAKE_CLAUDE_LOG");
         std::env::remove_var("NSH_FAKE_PI_LOG");
@@ -1047,7 +1113,7 @@ fn switching_agent_applies_configured_default_model() {
 
     app.press("id:settings-open").unwrap();
     app.press("id:settings-nav-agents").unwrap();
-    app.wait_for("Default Model for New Sessions").unwrap();
+    app.wait_for("text:Default model").unwrap();
     app.press("id:default-agent-select").unwrap();
     app.press("id:default-agent-pi").unwrap();
     app.press("id:default-model-select").unwrap();
@@ -1055,7 +1121,7 @@ fn switching_agent_applies_configured_default_model() {
     app.press("id:default-model-option-fake/fake-pi-two")
         .unwrap();
     app.wait_for("Fake Pi Two").unwrap();
-    app.press("id:settings-open").unwrap();
+    app.press("id:settings-close").unwrap();
     app.wait_for_gone("id:settings-nav-agents", std::time::Duration::from_secs(2))
         .unwrap();
 
@@ -1084,16 +1150,8 @@ fn model_catalog_is_shared_across_sessions_and_persisted() {
         std::process::id()
     ));
     let _ = std::fs::remove_file(&log);
+    configure_fake_agents();
     unsafe {
-        std::env::set_var("NSH_CLAUDE_BIN", fake_claude());
-        std::env::set_var("NSH_PI_BIN", fake_pi());
-        std::env::set_var("NSH_CODEX_BIN", fake_codex());
-        std::env::set_var("NSH_QODER_BIN", fake_qoder());
-        std::env::set_var("NSH_CODEBUDDY_BIN", fake_codebuddy());
-        std::env::set_var("NSH_ANTIGRAVITY_BIN", fake_antigravity());
-        std::env::set_var("NSH_COMMAND_CODE_BIN", fake_command_code());
-        std::env::set_var("NSH_OPENCODE_BIN", fake_opencode());
-        std::env::set_var("NSH_DSH_BIN", fake_dsh());
         std::env::remove_var("NSH_PENO_NO_STATE");
         std::env::set_var("NSH_FAKE_CLAUDE_LOG", &log);
         std::env::remove_var("NSH_FAKE_PI_LOG");
@@ -1178,16 +1236,8 @@ fn appearance_setting_switches_and_persists() {
     std::fs::create_dir_all(&data_dir).unwrap();
     let project = data_dir.join("project");
     std::fs::create_dir_all(&project).unwrap();
+    configure_fake_agents();
     unsafe {
-        std::env::set_var("NSH_CLAUDE_BIN", fake_claude());
-        std::env::set_var("NSH_PI_BIN", fake_pi());
-        std::env::set_var("NSH_CODEX_BIN", fake_codex());
-        std::env::set_var("NSH_QODER_BIN", fake_qoder());
-        std::env::set_var("NSH_CODEBUDDY_BIN", fake_codebuddy());
-        std::env::set_var("NSH_ANTIGRAVITY_BIN", fake_antigravity());
-        std::env::set_var("NSH_COMMAND_CODE_BIN", fake_command_code());
-        std::env::set_var("NSH_OPENCODE_BIN", fake_opencode());
-        std::env::set_var("NSH_DSH_BIN", fake_dsh());
         std::env::remove_var("NSH_PENO_NO_STATE");
         std::env::remove_var("NSH_FAKE_CLAUDE_LOG");
         std::env::remove_var("NSH_FAKE_PI_LOG");
@@ -1199,11 +1249,10 @@ fn appearance_setting_switches_and_persists() {
         height: px(780.0),
     };
     config.data_dir = Some(data_dir.clone());
-    let mut app = {
-        prepare_desktop_engine_config(&mut config);
-        Headless::start(config)
-    }
-    .expect("start headless app");
+    let storage = nsh_testing::MemoryStorage::new([]);
+    config.storage = Some(storage.clone());
+    prepare_desktop_engine_config(&mut config);
+    let mut app = Headless::start(config).expect("start headless app");
     app.on_open_dialog(vec![project]).unwrap();
     app.wait_for("Open Folder").unwrap();
     app.press("id:settings-open").unwrap();
@@ -1217,13 +1266,14 @@ fn appearance_setting_switches_and_persists() {
     app.press("id:appearance-dark").unwrap();
     app.press("id:appearance-light").unwrap();
     app.press("id:appearance-dark").unwrap();
-    app.press("id:settings-open").unwrap();
+    app.press("id:settings-close").unwrap();
     app.wait_for_gone(
         "id:settings-nav-appearance",
         std::time::Duration::from_secs(2),
     )
     .unwrap();
-    let state = read_state_pretty(&data_dir);
+    assert_eq!(storage.entries()["desktop_ui_theme_v1"], "dark");
+    let state = wait_for_state_text(&data_dir, "\"theme\": \"dark\"");
     let value: serde_json::Value = serde_json::from_str(&state).unwrap();
     assert_eq!(value["theme"], "dark", "{state}");
     let _ = std::fs::remove_dir_all(&data_dir);
@@ -1237,21 +1287,15 @@ fn language_switching_and_auto_persist() {
     std::fs::create_dir_all(&data_dir).unwrap();
     let project = data_dir.join("project");
     std::fs::create_dir_all(&project).unwrap();
+    configure_fake_agents();
     unsafe {
-        std::env::set_var("NSH_CLAUDE_BIN", fake_claude());
-        std::env::set_var("NSH_PI_BIN", fake_pi());
-        std::env::set_var("NSH_CODEX_BIN", fake_codex());
-        std::env::set_var("NSH_QODER_BIN", fake_qoder());
-        std::env::set_var("NSH_CODEBUDDY_BIN", fake_codebuddy());
-        std::env::set_var("NSH_ANTIGRAVITY_BIN", fake_antigravity());
-        std::env::set_var("NSH_COMMAND_CODE_BIN", fake_command_code());
-        std::env::set_var("NSH_OPENCODE_BIN", fake_opencode());
-        std::env::set_var("NSH_DSH_BIN", fake_dsh());
         std::env::remove_var("NSH_PENO_NO_STATE");
         std::env::remove_var("NSH_FAKE_CLAUDE_LOG");
         std::env::remove_var("NSH_FAKE_PI_LOG");
         std::env::remove_var("NSH_FAKE_CODEX_LOG");
     }
+    // UI preferences live in local Storage, not the incoming daemon snapshot.
+    let storage = nsh_testing::MemoryStorage::new([]);
     let start = || {
         let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
         config.viewport = Size {
@@ -1259,6 +1303,7 @@ fn language_switching_and_auto_persist() {
             height: px(780.0),
         };
         config.data_dir = Some(data_dir.clone());
+        config.storage = Some(storage.clone());
         prepare_desktop_engine_config(&mut config);
         Headless::start(config).expect("start headless app")
     };
@@ -1268,30 +1313,34 @@ fn language_switching_and_auto_persist() {
         app.wait_for("Open Folder").unwrap();
         app.press("id:settings-open").unwrap();
         app.wait_for("Settings").unwrap();
-        app.press("id:language-zh").unwrap();
+        app.press("id:language-select").unwrap();
+        choose_option(&mut app, "id:language-zh");
         app.press("id:settings-nav-agents").unwrap();
-        app.wait_for("新会话默认智能体").unwrap();
+        app.wait_for("text:默认智能体").unwrap();
         assert!(app.screen().texts().contains(&"设置"));
-        app.press("id:settings-open").unwrap();
+        app.press("id:settings-close").unwrap();
         app.wait_for_gone("id:settings-nav-agents", std::time::Duration::from_secs(2))
             .unwrap();
         app.wait_for("打开文件夹").unwrap();
 
         app.press("id:settings-open").unwrap();
-        app.press("id:language-en").unwrap();
+        app.press("id:language-select").unwrap();
+        choose_option(&mut app, "id:language-en");
         app.press("id:settings-nav-agents").unwrap();
-        app.wait_for("Default Agent for New Sessions").unwrap();
-        app.press("id:settings-open").unwrap();
+        app.wait_for("text:Default agent").unwrap();
+        app.press("id:settings-close").unwrap();
         app.wait_for_gone("id:settings-nav-agents", std::time::Duration::from_secs(2))
             .unwrap();
         app.wait_for("Open Folder").unwrap();
 
         app.press("id:settings-open").unwrap();
-        app.press("id:language-zh").unwrap();
+        app.press("id:language-select").unwrap();
+        choose_option(&mut app, "id:language-zh");
         app.press("id:settings-nav-agents").unwrap();
-        app.wait_for("新会话默认智能体").unwrap();
+        app.wait_for("text:默认智能体").unwrap();
     }
-    let state = read_state_pretty(&data_dir);
+    assert_eq!(storage.entries()["desktop_ui_language_v1"], "zh");
+    let state = wait_for_state_text(&data_dir, "\"language\": \"zh\"");
     let value: serde_json::Value = serde_json::from_str(&state).unwrap();
     assert_eq!(value["language"], "zh", "{state}");
 
@@ -1299,11 +1348,13 @@ fn language_switching_and_auto_persist() {
         let mut app = start();
         app.wait_for("打开文件夹").unwrap();
         app.press("id:settings-open").unwrap();
-        app.press("id:language-auto").unwrap();
+        app.press("id:language-select").unwrap();
+        choose_option(&mut app, "id:language-auto");
         app.press("id:settings-nav-agents").unwrap();
-        app.wait_for("Default Agent for New Sessions").unwrap();
+        app.wait_for("text:Default agent").unwrap();
     }
-    let state = read_state_pretty(&data_dir);
+    assert_eq!(storage.entries()["desktop_ui_language_v1"], "auto");
+    let state = wait_for_state_text(&data_dir, "\"language\": \"auto\"");
     let value: serde_json::Value = serde_json::from_str(&state).unwrap();
     assert_eq!(value["language"], "auto", "{state}");
     let _ = std::fs::remove_dir_all(&data_dir);
@@ -1319,16 +1370,8 @@ fn prevent_sleep_setting_toggles_helper_and_persists() {
     std::fs::create_dir_all(&data_dir).unwrap();
     let log = std::env::temp_dir().join(format!("nsh-peno-keep-awake-{}.log", std::process::id()));
     let _ = std::fs::remove_file(&log);
+    configure_fake_agents();
     unsafe {
-        std::env::set_var("NSH_CLAUDE_BIN", fake_claude());
-        std::env::set_var("NSH_PI_BIN", fake_pi());
-        std::env::set_var("NSH_CODEX_BIN", fake_codex());
-        std::env::set_var("NSH_QODER_BIN", fake_qoder());
-        std::env::set_var("NSH_CODEBUDDY_BIN", fake_codebuddy());
-        std::env::set_var("NSH_ANTIGRAVITY_BIN", fake_antigravity());
-        std::env::set_var("NSH_COMMAND_CODE_BIN", fake_command_code());
-        std::env::set_var("NSH_OPENCODE_BIN", fake_opencode());
-        std::env::set_var("NSH_DSH_BIN", fake_dsh());
         std::env::remove_var("NSH_PENO_NO_STATE");
         std::env::remove_var("NSH_FAKE_CLAUDE_LOG");
         std::env::remove_var("NSH_FAKE_PI_LOG");
@@ -1427,8 +1470,7 @@ fn prevent_sleep_setting_toggles_helper_and_persists() {
     {
         let mut app = start();
         app.wait_for("Open Folder").unwrap();
-        app.press("id:settings-open").unwrap();
-        app.press("id:settings-nav-mobile").unwrap();
+        app.press("id:remote-open").unwrap();
         app.wait_for("Keep computer awake").unwrap();
         assert!(
             helper_starts().is_empty(),
@@ -1464,8 +1506,7 @@ fn prevent_sleep_setting_toggles_helper_and_persists() {
             "restored helper {restored_pid} is running"
         );
         assert_args(&args);
-        app.press("id:settings-open").unwrap();
-        app.press("id:settings-nav-mobile").unwrap();
+        app.press("id:remote-open").unwrap();
         app.wait_for("Keep computer awake").unwrap();
         app.press("id:setting-prevent-sleep").unwrap();
         wait_state("\"prevent_sleep\": false");
@@ -1501,16 +1542,9 @@ fn http_proxy_setting_validates_persists_and_reaches_agent_processes() {
     )
     .unwrap();
     std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+    configure_fake_agents();
     unsafe {
         std::env::set_var("NSH_CLAUDE_BIN", &wrapper);
-        std::env::set_var("NSH_PI_BIN", fake_pi());
-        std::env::set_var("NSH_CODEX_BIN", fake_codex());
-        std::env::set_var("NSH_QODER_BIN", fake_qoder());
-        std::env::set_var("NSH_CODEBUDDY_BIN", fake_codebuddy());
-        std::env::set_var("NSH_ANTIGRAVITY_BIN", fake_antigravity());
-        std::env::set_var("NSH_COMMAND_CODE_BIN", fake_command_code());
-        std::env::set_var("NSH_OPENCODE_BIN", fake_opencode());
-        std::env::set_var("NSH_DSH_BIN", fake_dsh());
         std::env::remove_var("NSH_PENO_NO_STATE");
         std::env::remove_var("NSH_FAKE_CLAUDE_LOG");
         std::env::remove_var("NSH_FAKE_PI_LOG");
@@ -1590,7 +1624,7 @@ fn http_proxy_setting_validates_persists_and_reaches_agent_processes() {
         "{state}"
     );
 
-    app.press("id:settings-open").unwrap();
+    app.press("id:settings-close").unwrap();
     app.wait_for_gone(
         "id:settings-nav-advanced",
         std::time::Duration::from_secs(2),

@@ -80,13 +80,26 @@ fn native(registry: &mut Registry) {
 // Peno logo brand palette: charcoal #312F2C, ivory #FFF9EF, warm orange #FF8001.
 // Surface and text tokens adapt to light/dark appearance; action buttons invert
 // (charcoal on light, ivory on dark) so button labels keep >=12:1 contrast.
-const PAPER: AdaptiveColor = AdaptiveColor::rgb(0xfaf9f6, 0x23211e);
-const PANEL: AdaptiveColor = AdaptiveColor::rgb(0xffffff, 0x312f2c);
+const PAPER: AdaptiveColor = AdaptiveColor::rgb(0xfffefc, 0x232220);
+const PANEL: AdaptiveColor = AdaptiveColor::rgb(0xffffff, 0x302e2b);
 const INK: AdaptiveColor = AdaptiveColor::rgb(0x312f2c, 0xfff9ef);
-const MUTED: AdaptiveColor = AdaptiveColor::rgb(0x6f685f, 0xbdb6ac);
+const MUTED: AdaptiveColor = AdaptiveColor::rgb(0x68645d, 0xc3bdb3);
+const SIDE: AdaptiveColor = AdaptiveColor::rgb(0xf6f4ee, 0x292825);
+const SOFT: AdaptiveColor = AdaptiveColor::rgb(0xf9f8f4, 0x2c2a27);
+const SUBTLE: AdaptiveColor = AdaptiveColor::rgb(0x716b62, 0xb4aea4);
+const CODE_BG: AdaptiveColor = AdaptiveColor::rgb(0xfaf9f6, 0x2c2a27);
+const SUCCESS_BG: AdaptiveColor = AdaptiveColor::rgb(0xe3f3e9, 0x233d32);
+const INVERSE_AMBER: AdaptiveColor = AdaptiveColor::rgb(0xffae58, 0xffae58);
+const QUIET: AdaptiveColor = AdaptiveColor::rgb(0xefede7, 0x403d38);
+const BORDER: AdaptiveColor = AdaptiveColor::rgb(0xe4e1d9, 0x48453f);
+const OUTLINE: AdaptiveColor = AdaptiveColor::rgb(0xd5d1c7, 0x615b53);
+const FOCUS: AdaptiveColor = AdaptiveColor::rgb(0xad5509, 0xff9f44);
+const DANGER_BG: AdaptiveColor = AdaptiveColor::rgb(0xfcebe8, 0x4e2d2b);
+const IVORY: AdaptiveColor = AdaptiveColor::rgb(0xfff9ef, 0xfff9ef);
+const FOG: AdaptiveColor = AdaptiveColor::rgb(0xc9c3b9, 0xc9c3b9);
 // Accent foregrounds (links, icons, selected labels) use deep amber on light
 // paper and bright orange on dark surfaces for readable text contrast.
-const BLUE: AdaptiveColor = AdaptiveColor::rgb(0x984909, 0xff9a3d);
+const BLUE: AdaptiveColor = AdaptiveColor::rgb(0x8c4306, 0xffb369);
 // Solid primary action fill: deep charcoal on light, ivory on dark.
 pub(crate) const BLUE_BUTTON: AdaptiveColor = AdaptiveColor::rgb(0x312f2c, 0xfff9ef);
 // Foreground drawn on top of BLUE_BUTTON.
@@ -94,14 +107,14 @@ pub(crate) const BUTTON_TEXT: AdaptiveColor = AdaptiveColor::rgb(0xfff9ef, 0x312
 // Pure logo orange reserved for non-text accents (dots, active bars, progress tracks, scan frame).
 pub(crate) const BRAND_ORANGE: AdaptiveColor = AdaptiveColor::rgb(0xff8001, 0xff8001);
 // Soft orange highlight wash behind badges and selected tiles.
-pub(crate) const ACCENT_TINT: AdaptiveColor = AdaptiveColor::rgb(0xffebd5, 0x514033);
-// Fixed dark hero surface for the unpaired brand card (same in light and dark).
+pub(crate) const ACCENT_TINT: AdaptiveColor = AdaptiveColor::rgb(0xffebd2, 0x4a3523);
+// The desktop switcher, scanner and image viewer keep a dark surface in both modes.
 pub(crate) const HERO_DARK: AdaptiveColor = AdaptiveColor::rgb(0x312f2c, 0x312f2c);
-const GREEN: AdaptiveColor = AdaptiveColor::rgb(0x337452, 0x7ac79e);
-const RED: AdaptiveColor = AdaptiveColor::rgb(0xb4453c, 0xf08c85);
-const AMBER: AdaptiveColor = AdaptiveColor::rgb(0x9a5b00, 0xf2c14e);
+const GREEN: AdaptiveColor = AdaptiveColor::rgb(0x276949, 0x95dab5);
+const RED: AdaptiveColor = AdaptiveColor::rgb(0xad3733, 0xffada5);
+const AMBER: AdaptiveColor = AdaptiveColor::rgb(0x905000, 0xf2c14e);
 const WHITE: AdaptiveColor = AdaptiveColor::rgb(0xffffff, 0xffffff);
-pub(crate) const VIEWER: AdaptiveColor = AdaptiveColor::rgb(0x23211e, 0x23211e);
+pub(crate) const VIEWER: AdaptiveColor = AdaptiveColor::rgb(0x201f1d, 0x201f1d);
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(crate) enum Route {

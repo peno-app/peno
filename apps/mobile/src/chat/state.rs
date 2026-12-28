@@ -1,4 +1,5 @@
 use super::*;
+use std::collections::BTreeMap;
 
 fn merge_messages(older: Vec<Message>, newer: Vec<Message>) -> Vec<Message> {
     let mut merged = BTreeMap::new();
@@ -79,7 +80,6 @@ macro_rules! view_reset_fields {
 
 view_reset_fields! {
     signal quotas => Vec::new(),
-    signal provider_icons => BTreeMap::new(),
     signal usage_sheet => None,
     signal relay_push => None,
     signal registered => false,
@@ -104,6 +104,7 @@ view_reset_fields! {
     stored pending_pick => None,
     signal picking => false,
     signal composer_height => px(44.),
+    signal opening_disclosure => false,
     signal follow_animated => false,
     signal draft => String::new(),
     signal picked_skill => None,
@@ -118,8 +119,8 @@ impl Chat {
         // Drop link-scoped rows and requests on reconnect, not the phone's disclosure choices.
         self.workspace_target.replace(None);
         self.pending_open.replace(None);
+        self.pending_usage.set(Vec::new());
         self.workspaces.set(Vec::new());
-        self.workspace_agent_icons.set(BTreeMap::new());
         self.active_workspace.set(0);
         self.workspace.set(String::new());
         self.agent.set(None);
@@ -291,7 +292,6 @@ impl Chat {
         mut workspaces: Vec<probe::app::Workspace>,
         agent: Option<String>,
         agents: Vec<AgentOption>,
-        agent_icons: BTreeMap<String, String>,
         capabilities: Capabilities,
     ) {
         let ids: HashSet<_> = workspaces.iter().map(|w| w.id).collect();
@@ -335,7 +335,6 @@ impl Chat {
         self.agent.set(agent);
         self.agents
             .set(if selected.is_some() { agents } else { vec![] });
-        self.workspace_agent_icons.set(agent_icons);
         self.workspaces.set(workspaces);
         self.show_index(capabilities);
     }
@@ -399,19 +398,22 @@ impl Chat {
         } else {
             None
         };
-        crate::push::finish_wake(nsh_extra::push::BackgroundResult::NewData);
-        self.loading_older.set(false);
+        // An unsolicited usage push must not complete an unrelated request.
+        if !self.pending.get_untracked() {
+            crate::push::finish_wake(nsh_extra::push::BackgroundResult::NewData);
+            self.loading_older.set(false);
+            self.pending_usage.set(Vec::new());
+        }
         match view {
             View::Workspaces {
                 active,
                 workspaces,
                 agent,
                 agents,
-                agent_icons,
                 capabilities,
                 more: _,
             } => {
-                self.apply_workspaces(active, workspaces, agent, agents, agent_icons, capabilities);
+                self.apply_workspaces(active, workspaces, agent, agents, capabilities);
                 if let Some((target_ws, target_session)) = self.workspace_target.replace(None)
                     && self.conversation_route_id() == Some(target_session)
                     && self.current.with_untracked(|c| c.as_ref().map(|s| s.id))
@@ -424,7 +426,6 @@ impl Chat {
                 workspace,
                 agent,
                 agents,
-                agent_icons,
                 mut sessions,
                 truncated,
                 capabilities,
@@ -457,9 +458,6 @@ impl Chat {
                         }
                     });
                 }
-                // A bounded selection reply must not replace the complete directory.
-                self.workspace_agent_icons
-                    .update(|icons| icons.extend(agent_icons));
                 self.active_workspace.set(active);
                 self.name_desktop(&workspace);
                 self.workspace.set(workspace);
@@ -583,13 +581,10 @@ impl Chat {
             }
             View::Usage {
                 quotas,
-                provider_icons,
                 capabilities,
             } => {
                 self.capabilities.set(capabilities);
-                self.provider_icons.set(provider_icons);
-                self.quotas.set(quotas);
-                self.sync_usage_timeout();
+                self.apply_quotas(quotas);
             }
             View::Skills {
                 session,
@@ -791,12 +786,10 @@ impl Chat {
                     .await;
                 // Never carry a confirmation across a reconnect or session switch.
                 if answer.is_ok_and(|r| r.action.as_deref() == Some("enable"))
+                    && self.same_session(&link, session.id)
                     && self
-                        .commands
-                        .with(|tx| tx.as_ref().is_some_and(|tx| tx.same_channel(&link)))
-                    && self.current.with_untracked(|s| {
-                        s.as_ref().is_some_and(|s| s.id == session.id && s.writable)
-                    })
+                        .current
+                        .with_untracked(|s| s.as_ref().is_some_and(|s| s.writable))
                 {
                     self.request(command);
                 }
@@ -804,8 +797,21 @@ impl Chat {
         });
     }
 
+    // Dialogs outlive the menu that opened them. A response must never apply
+    // to another computer, even if it happens to have the same session id.
+    fn same_session(self, link: &mpsc::Sender<Command>, id: u64) -> bool {
+        self.commands
+            .with(|tx| tx.as_ref().is_some_and(|tx| tx.same_channel(link)))
+            && self
+                .current
+                .with_untracked(|s| s.as_ref().is_some_and(|s| s.id == id))
+    }
+
     pub(super) fn rename(self) {
         let Some(session) = self.current.get_untracked() else {
+            return;
+        };
+        let Some(link) = self.commands.with(|tx| tx.clone()) else {
             return;
         };
         self.sheet_open.set(false);
@@ -814,6 +820,10 @@ impl Chat {
             spawn(async move {
                 let answer = alert_dialog()
                     .title(tr("Rename session", "重命名会话"))
+                    .description(tr(
+                        "Choose a title you can search for on either device.",
+                        "输入一个方便在手机和电脑上搜索的标题。",
+                    ))
                     .input(
                         AlertDialogInput::new()
                             .default_value(previous.clone())
@@ -822,7 +832,7 @@ impl Chat {
                             .required(true),
                     )
                     .cancel("cancel", tr("Cancel", "取消"))
-                    .action("rename", tr("Rename", "重命名"))
+                    .action("rename", i18n::rename())
                     .show();
                 let Ok(result) = answer.await else {
                     return;
@@ -834,7 +844,7 @@ impl Chat {
                     return;
                 };
                 let title = title.trim().to_owned();
-                if title.is_empty() || title == previous {
+                if title.is_empty() || title == previous || !self.same_session(&link, session.id) {
                     return;
                 }
                 self.request(Command::Rename {
@@ -850,18 +860,22 @@ impl Chat {
             return;
         };
         self.sheet_open.set(false);
-        let message = delete_session_message(&session.title);
+        let Some(link) = self.commands.with(|tx| tx.clone()) else {
+            return;
+        };
+        let message = delete_session_message(&session.title, &self.active_desktop_label());
         self.owner.run(|| {
             spawn(async move {
                 let answer = alert_dialog()
-                    .title(tr("Delete session?", "删除会话？"))
+                    .title(tr("Delete this session?", "删除此会话？"))
                     .description(message)
                     .cancel("cancel", tr("Cancel", "取消"))
-                    .destructive("delete", tr("Delete", "删除"))
+                    .destructive("delete", i18n::delete())
                     .show();
                 if answer
                     .await
                     .is_ok_and(|result| result.action.as_deref() == Some("delete"))
+                    && self.same_session(&link, session.id)
                 {
                     self.request(Command::Delete {
                         session: session.id,
@@ -887,9 +901,28 @@ impl Chat {
             return;
         };
         self.sheet_open.set(false);
-        self.request(Command::Archive {
-            session: session.id,
-            archived: true,
+        let Some(link) = self.commands.with(|tx| tx.clone()) else {
+            return;
+        };
+        let message = i18n::archive_session_message(&session.title, &self.active_desktop_label());
+        self.owner.run(|| {
+            spawn(async move {
+                let answer = alert_dialog()
+                    .title(tr("Archive this session?", "归档此会话？"))
+                    .description(message)
+                    .cancel("cancel", tr("Cancel", "取消"))
+                    .action("archive", i18n::archive())
+                    .show()
+                    .await;
+                if answer.is_ok_and(|result| result.action.as_deref() == Some("archive"))
+                    && self.same_session(&link, session.id)
+                {
+                    self.request(Command::Archive {
+                        session: session.id,
+                        archived: true,
+                    });
+                }
+            });
         });
     }
 
@@ -1016,8 +1049,7 @@ mod tests {
             updated_at_ms: None,
             retry_after_ms: None,
         }]);
-        chat.provider_icons
-            .set(BTreeMap::from([("claude".into(), "<svg/>".into())]));
+        chat.pending_usage.set(vec!["claude".into()]);
         chat.usage_sheet.set(Some("claude".into()));
         chat.relay_push.set(Some(true));
         chat.registered.set(true);
@@ -1034,8 +1066,7 @@ mod tests {
             sessions: Vec::new(),
             truncated: true,
         }]);
-        chat.workspace_agent_icons
-            .set(BTreeMap::from([("dirty".into(), "<svg/>".into())]));
+        chat.opening_disclosure.set(true);
         chat.active_workspace.set(3);
         chat.workspace.set("dirty-workspace".into());
         chat.agent.set(Some("claude".into()));
@@ -1061,7 +1092,7 @@ mod tests {
             thumbnails: Vec::new(),
         }]);
         chat.expanded.set(rows::Disclosures {
-            steps: HashSet::from([70]),
+            steps: HashMap::from([(70, true)]),
             groups: HashMap::from([(70, true)]),
         });
         chat.interaction.set(Some(Interaction::Approval {
@@ -1121,7 +1152,8 @@ mod tests {
                 // Precondition: every table field actually holds a non-default value.
                 assert_eq!(chat.draft.get_untracked(), "dirty draft");
                 assert_eq!(chat.quotas.get_untracked().len(), 1);
-                assert!(!chat.provider_icons.get_untracked().is_empty());
+                assert!(!chat.pending_usage.get_untracked().is_empty());
+                assert!(chat.opening_disclosure.get_untracked());
                 assert_eq!(chat.usage_sheet.get_untracked(), Some("claude".into()));
                 assert_eq!(chat.relay_push.get_untracked(), Some(true));
                 assert!(chat.registered.get_untracked());
@@ -1175,7 +1207,7 @@ mod tests {
             // Literal expected values, written independently of the macro table so a
             // wrong reset expression or a missing reset assignment fails here.
             assert_eq!(chat.quotas.get_untracked(), Vec::new());
-            assert_eq!(chat.provider_icons.get_untracked(), BTreeMap::new());
+            assert!(!chat.opening_disclosure.get_untracked());
             assert_eq!(chat.usage_sheet.get_untracked(), None);
             assert_eq!(chat.relay_push.get_untracked(), None);
             assert!(!chat.registered.get_untracked());
@@ -1211,7 +1243,7 @@ mod tests {
             // Delegated resets (reset_index and set_conversation_route).
             assert_eq!(chat.workspace_target.get(), None);
             assert!(chat.workspaces.get_untracked().is_empty());
-            assert!(chat.workspace_agent_icons.get_untracked().is_empty());
+            assert!(chat.pending_usage.get_untracked().is_empty());
             assert_eq!(chat.active_workspace.get_untracked(), 0);
             assert_eq!(chat.workspace.get_untracked(), "");
             assert_eq!(chat.agent.get_untracked(), None);
@@ -1225,7 +1257,6 @@ mod tests {
             // Registry checks: table matches the exact reviewed field list and count.
             const EXPECTED_TABLE_FIELDS: &[&str] = &[
                 "quotas",
-                "provider_icons",
                 "usage_sheet",
                 "relay_push",
                 "registered",
@@ -1250,6 +1281,7 @@ mod tests {
                 "pending_pick",
                 "picking",
                 "composer_height",
+                "opening_disclosure",
                 "follow_animated",
                 "draft",
                 "picked_skill",

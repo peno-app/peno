@@ -166,6 +166,9 @@ impl BranchPicker {
         } = self;
         popover()
             .open(move || Some(state.open.get()))
+            .popup_class("transition-opacity duration-150 motion-reduce:duration-0")
+            .popup_starting_class("opacity-0")
+            .popup_ending_class("opacity-0")
             .on_open_change(move |event: &PopoverEvent| {
                 if let PopoverEvent::OpenChange(next, _) = event {
                     state.open.set(*next);
@@ -211,7 +214,8 @@ fn branch_trigger(git: Signal<Option<GitCheckout>>, open: Signal<bool>) -> impl 
         .gap(px(5.0))
         .px(px(4.0))
         .py(px(2.0))
-        .cursor_pointer()
+        .min_h(px(28.0))
+        .focus_visible(|s| s.outline(px(2.0)).outline_color(move || theme().ring))
         .on_mouse_enter(move |_: &MouseEvent| hovered.set(true))
         .on_mouse_leave(move |_: &MouseEvent| {
             hovered.set(false);
@@ -234,7 +238,7 @@ fn branch_trigger(git: Signal<Option<GitCheckout>>, open: Signal<bool>) -> impl 
         .child(
             text(move || branch_name(git))
                 .min_w(px(0.0))
-                .text_size(px(11.0))
+                .text_size(px(13.0))
                 .text_color(trigger_color)
                 .transition_colors()
                 .truncate(),
@@ -260,15 +264,33 @@ fn branch_panel(
 ) -> impl IntoElement {
     view()
         .test_id("branch-panel")
-        .w(px(300.0))
-        .p(px(6.0))
+        .w(px(378.0))
+        .p_2()
         .flex_col()
-        .rounded(px(12.0))
+        .rounded_2xl()
         .border_curve(BorderCurve::Continuous)
         .border_1()
         .border_color(move || theme().border.opacity(0.55))
         .bg(move || theme().card)
         .shadow_md()
+        .child(
+            view()
+                .w_full()
+                .min_h(px(38.0))
+                .px_2()
+                .flex_row()
+                .items_center()
+                .child(
+                    text(move || tr("Local branches", "本地分支"))
+                        .flex_1()
+                        .text_sm()
+                        .font_weight(FontWeight::SEMIBOLD),
+                )
+                .child(when(
+                    move || current_branch(state).is_some(),
+                    move || copy_button(state),
+                )),
+        )
         .child(search_box(ctx, state, scroll_ref))
         .child(when(
             move || blocker_now(ctx, state).is_some(),
@@ -329,21 +351,24 @@ fn search_box(
     view().w_full().px(px(4.0)).pb(px(4.0)).child(
         view()
             .w_full()
-            .h(px(30.0))
-            .px(px(8.0))
+            .h(px(38.0))
+            .px_3()
             .flex_row()
+            .gap_2()
             .items_center()
             .rounded(px(7.0))
             .border_1()
             .border_color(move || theme().border.opacity(0.45))
             .bg(move || theme().background)
+            .focus_within(|s| s.border_color(move || theme().ring))
+            .child(control_icon(SEARCH_ICON, 16.0))
             .child(
                 input()
                     .test_id("branch-search")
                     .auto_focus(true)
-                    .w_full()
-                    .h(px(26.0))
-                    .text_size(px(12.0))
+                    .flex_1()
+                    .h(px(30.0))
+                    .text_sm()
                     .text_color(move || theme().foreground)
                     .placeholder_color(move || nsh_core::element::color(theme().muted_foreground))
                     .placeholder(move || tr("Search or create a branch…", "搜索或创建分支…"))
@@ -381,7 +406,7 @@ fn banner(
             .child(
                 text(message)
                     .w_full()
-                    .text_size(px(11.0))
+                    .text_size(px(13.0))
                     .text_color(move || {
                         if destructive {
                             theme().destructive
@@ -398,33 +423,29 @@ fn current_row(state: PickerSignals) -> impl IntoElement {
         .test_id("branch-current")
         .w_full()
         .h(px(BRANCH_ROW_HEIGHT))
+        .focus_visible(|s| s.outline(px(2.0)).outline_color(move || theme().ring))
         .flex_row()
         .items_center()
         .gap(px(8.0))
         .px(px(8.0))
-        .rounded(px(6.0))
-        .child(
-            view()
-                .flex_none()
-                .text_color(crate::ui::theme::accent_ink)
-                .child(
-                    svg(ImageSrc::svg_markup(CHECK_ICON))
-                        .flex_none()
-                        .w(px(13.0))
-                        .h(px(13.0)),
-                ),
-        )
+        .rounded_lg()
+        .bg(move || theme().secondary)
+        .child(control_icon(GIT_BRANCH_ICON, 16.0))
         .child(
             text(move || current_branch(state).unwrap_or_default())
                 .flex_1()
                 .min_w(px(0.0))
                 .font_family("monospace")
-                .text_size(px(12.0))
+                .text_size(px(13.0))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(move || theme().foreground)
                 .truncate(),
         )
-        .child(copy_button(state))
+        .child(
+            view()
+                .text_color(crate::ui::theme::accent_ink)
+                .child(control_icon(CHECK_ICON, 16.0)),
+        )
 }
 
 fn copy_button(state: PickerSignals) -> impl IntoElement {
@@ -479,7 +500,7 @@ fn list_area(ctx: PickerContext, state: PickerSignals, scroll_ref: ElementRef) -
             .py(px(10.0))
             .child(
                 text(move || tr("Loading branches…", "正在加载分支…"))
-                    .text_size(px(11.5))
+                    .text_size(px(13.0))
                     .text_color(move || theme().muted_foreground),
             )
             .into_element();
@@ -495,7 +516,7 @@ fn list_area(ctx: PickerContext, state: PickerSignals, scroll_ref: ElementRef) -
             .child(
                 text(load_error_message(&error))
                     .w_full()
-                    .text_size(px(11.5))
+                    .text_size(px(13.0))
                     .text_color(move || theme().destructive),
             )
             .child(
@@ -522,7 +543,7 @@ fn list_area(ctx: PickerContext, state: PickerSignals, scroll_ref: ElementRef) -
             .py(px(10.0))
             .child(
                 text(message)
-                    .text_size(px(11.5))
+                    .text_size(px(13.0))
                     .text_color(move || theme().muted_foreground),
             )
             .into_element();
@@ -542,7 +563,9 @@ fn list_area(ctx: PickerContext, state: PickerSignals, scroll_ref: ElementRef) -
     scroll()
         .element_ref(&scroll_ref)
         .w_full()
-        .max_h(px(BRANCH_LIST_MAX_HEIGHT))
+        .max_h(move || {
+            px((window().height.0 * 0.38).clamp(BRANCH_ROW_HEIGHT * 3.0, BRANCH_LIST_MAX_HEIGHT))
+        })
         .on_scroll(move |event: &ScrollEvent| {
             state.scroll_offset.set(event.offset.y.0);
         })
@@ -565,6 +588,11 @@ fn option_row(
         BranchRow::Create(_) => "branch-create".to_owned(),
         BranchRow::Local(_) => format!("branch-option-{index}"),
     };
+    let glyph = if matches!(row, BranchRow::Create(_)) {
+        PLUS_ICON
+    } else {
+        GIT_BRANCH_ICON
+    };
     let row_for_press = row;
     RowButton::new(move || label_for_accessibility.clone())
         .test_id(test_id)
@@ -577,12 +605,13 @@ fn option_row(
             }
         })
         .on_press(move || activate_option(ctx, state, row_for_press.clone()))
+        .child(control_icon(glyph, 16.0))
         .child(
             text(label)
                 .flex_1()
                 .min_w(px(0.0))
                 .font_family("monospace")
-                .text_size(px(12.0))
+                .text_size(px(13.0))
                 .text_color(move || theme().foreground)
                 .truncate(),
         )

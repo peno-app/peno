@@ -1636,7 +1636,11 @@ async fn link_task(
                             if let Err(err) = send_update(&mut link, &update).await {
                                 break LinkEnd::Failed(err);
                             }
-                            if matches!(update.view, View::Workspaces { .. } | View::Sessions { .. } | View::Conversation { .. }) {
+                            if matches!(update.view, View::Usage { .. }) {
+                                // Compare the next push with what the phone actually saw, even
+                                // if a fast retry ends with exactly the same error as before.
+                                last_usage = Some(update.view);
+                            } else if matches!(update.view, View::Workspaces { .. } | View::Sessions { .. } | View::Conversation { .. }) {
                                 last_view = Some(update.view);
                             }
                         }

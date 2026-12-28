@@ -91,6 +91,9 @@ def text_turn(text, slow=0.0):
     emit({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}})
     # two characters per chunk to mimic a token stream
     chunks = [text[i : i + 2] for i in range(0, len(text), 2)]
+    # Use a fixed timeline: coalesced background timers on macOS can otherwise
+    # add a full scheduling delay to every delta and outlast the turn timeout.
+    next_delta = time.monotonic()
     for chunk in chunks:
         emit(
             {
@@ -100,7 +103,10 @@ def text_turn(text, slow=0.0):
             }
         )
         if slow:
-            time.sleep(slow)
+            next_delta += slow
+            remaining = next_delta - time.monotonic()
+            if remaining > 0:
+                time.sleep(remaining)
             poll_priority()
     send(
         {

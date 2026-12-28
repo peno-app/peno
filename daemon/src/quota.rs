@@ -129,13 +129,6 @@ impl ProviderQuota {
     }
 }
 
-pub fn initial_cards(providers: &[ProviderKind]) -> Vec<ProviderQuota> {
-    providers
-        .iter()
-        .map(|provider| ProviderQuota::loading(*provider))
-        .collect()
-}
-
 pub fn fetch_all() -> Vec<ProviderQuota> {
     fetch_providers(SUPPORTED_PROVIDERS, None)
 }
@@ -144,6 +137,17 @@ pub fn fetch_providers(
     providers: &[ProviderKind],
     proxy: Option<&ProxyConfig>,
 ) -> Vec<ProviderQuota> {
+    fetch_reporting(providers, proxy, |_| {})
+}
+
+/// Adapters signal a usable local sign-in before network I/O. Only the provider
+/// ID crosses the worker boundary, never credentials or a required display name.
+pub(crate) fn fetch_reporting(
+    providers: &[ProviderKind],
+    proxy: Option<&ProxyConfig>,
+    configured: impl Fn(ProviderKind) + Sync,
+) -> Vec<ProviderQuota> {
+    let configured = &configured;
     std::thread::scope(|scope| {
         let handles: Vec<_> = providers
             .iter()
@@ -151,7 +155,7 @@ pub fn fetch_providers(
             .map(|provider| {
                 (
                     provider,
-                    scope.spawn(move || fetch_provider(provider, proxy)),
+                    scope.spawn(move || fetch_provider(provider, proxy, || configured(provider))),
                 )
             })
             .collect();
@@ -166,16 +170,21 @@ pub fn fetch_providers(
     })
 }
 
-fn fetch_provider(provider: ProviderKind, proxy: Option<&ProxyConfig>) -> ProviderQuota {
+fn fetch_provider(
+    provider: ProviderKind,
+    proxy: Option<&ProxyConfig>,
+    configured: impl FnOnce(),
+) -> ProviderQuota {
+    use crate::agent::*;
     match provider {
-        ProviderKind::Claude => crate::agent::claude::quota::fetch(proxy),
-        ProviderKind::Codex => crate::agent::codex::quota::fetch(proxy),
-        ProviderKind::Qoder => crate::agent::qoder::quota::fetch(proxy),
-        ProviderKind::CodeBuddy => crate::agent::codebuddy::quota::fetch(proxy),
-        ProviderKind::Antigravity => crate::agent::antigravity::quota::fetch(proxy),
-        ProviderKind::CommandCode => crate::agent::commandcode::quota::fetch(proxy),
-        ProviderKind::OpenCode => crate::agent::opencode::quota::fetch(proxy),
-        ProviderKind::Dsh => crate::agent::dsh::quota::fetch(proxy),
+        ProviderKind::Claude => claude::quota::fetch_reporting(proxy, configured),
+        ProviderKind::Codex => codex::quota::fetch_reporting(proxy, configured),
+        ProviderKind::Qoder => qoder::quota::fetch_reporting(proxy, configured),
+        ProviderKind::CodeBuddy => codebuddy::quota::fetch_reporting(proxy, configured),
+        ProviderKind::Antigravity => antigravity::quota::fetch_reporting(proxy, configured),
+        ProviderKind::CommandCode => commandcode::quota::fetch_reporting(proxy, configured),
+        ProviderKind::OpenCode => opencode::quota::fetch_reporting(proxy, configured),
+        ProviderKind::Dsh => dsh::quota::fetch_reporting(proxy, configured),
         ProviderKind::Pi | ProviderKind::Fx => {
             ProviderQuota::error(provider, QuotaError::NotSignedIn)
         }
@@ -339,6 +348,7 @@ pub(crate) struct ProcessOutput {
     pub failed: bool,
 }
 
+#[cfg(target_os = "macos")]
 pub(crate) fn run_process(program: &str, args: &[&str], timeout: Duration) -> ProcessOutput {
     run_process_with_env(program, args, timeout, &[])
 }

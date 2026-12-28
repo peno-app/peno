@@ -20,7 +20,7 @@ fn main() -> impl std::process::Termination {
             title: "Peno".to_owned(),
             #[cfg(any(target_os = "linux", target_os = "windows"))]
             app_id: "app.peno.desktop".to_owned(),
-            size: (480, 640),
+            size: (1280, 840),
             ..Default::default()
         },
     )

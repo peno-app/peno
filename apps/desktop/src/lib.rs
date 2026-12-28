@@ -32,18 +32,23 @@ pub fn App() -> impl IntoElement {
     let open = signal(true);
     on_reopen(move || open.set(true));
     let size = Size {
-        width: px(1180.0),
-        height: px(780.0),
+        width: px(1280.0),
+        height: px(840.0),
     };
     let mut bar = TitleBarOptions::default();
     bar.style = TitleBarStyle::Hidden;
     bar.height = Some(px(48.0));
     bar.controls_offset = Some(Point {
-        x: Points(17.0),
+        // Center the 60 pt macOS window controls in the 76 pt navigation rail.
+        x: Points(8.0),
         y: Points(17.0),
     });
     let mut attributes = WindowAttributes::default();
     attributes.title_bar = Some(bar);
+    attributes.min_size = Some(Some(Size {
+        width: px(880.0),
+        height: px(560.0),
+    }));
     attributes.transparent = Some(true);
     app_window()
         .id("main")

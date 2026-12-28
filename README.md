@@ -67,10 +67,10 @@ so closing the desktop window does not stop running turns.
 
 ## Mobile remote control
 
-Pair once from desktop **Settings → Remote connection**:
+Pair once from the desktop app:
 
-1. Select the workspace to share, click **Generate pairing code** (the QR code stays visible afterwards).
-   Keep the pairing code private.
+1. Choose **Remote** in the left sidebar and click **Generate pairing code**. The phone can access
+   all open project workspaces. Keep the pairing code private.
 2. On the phone, open **Connect desktop** and tap **Scan pairing QR code** to scan with the in-app camera
    (or import a QR screenshot from Photos). You can also scan the QR with the system Camera or any
    other QR scanner — the `peno://` link opens Peno automatically — or paste the pairing code and
@@ -81,11 +81,11 @@ To add a second computer later, open **My desktops → Add desktop → Scan pair
 has no camera, so use **Choose from Photos** with a screenshot of the desktop QR code on it.
 
 The desktop can then be closed; `peno-daemon` keeps the sessions and link alive as long as the
-daemon and computer stay awake. Enable **Keep computer awake** in Settings → Remote connection to
+daemon and computer stay awake. Enable **Keep computer awake** in Remote to
 prevent idle sleep while remote control is enabled (the screen can still turn off; closing a
 laptop lid still sleeps). Network drops reconnect automatically without a new pairing code.
 
-**LAN direct:** turn on **LAN access** in Settings → Remote connection to start the daemon's private
+**LAN direct:** turn on **LAN access** in Remote to start the daemon's private
 network listener (TCP 6769) and include local endpoints in new pairing codes alongside the selected
 connection route. The phone tries LAN first and falls back to the route; if the route is
 unreachable while LAN access is on, the daemon still creates a direct-only pairing code so LAN pairing

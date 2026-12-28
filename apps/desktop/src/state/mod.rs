@@ -28,6 +28,7 @@ pub use bots::{
     BOT_DOC_MAX_CHARS, Bot, BotId, BotInput, BotSessionRef, BotSettingsTarget, default_bot_memory,
     default_bot_soul,
 };
+pub(crate) use client::install::{InstallError, InstallPhase, can_install};
 pub use client::{Store, clamp_sidebar_width};
 pub use git::{
     BranchBlocker, BranchChoices, BranchEnvironment, BranchRow, BranchSwitchError, BranchTarget,
@@ -48,6 +49,5 @@ pub(crate) use helpers::tool_action_text;
 pub type SessionId = u64;
 pub type WorkspaceId = u64;
 
-pub const DEFAULT_SIDEBAR_WIDTH: f32 = 296.0;
-pub const MIN_SIDEBAR_WIDTH: f32 = 220.0;
-pub const MAX_SIDEBAR_WIDTH: f32 = 520.0;
+// Width describes the resizable directory, excluding the fixed navigation rail.
+pub use peno_daemon::state::{DEFAULT_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH, MIN_SIDEBAR_WIDTH};

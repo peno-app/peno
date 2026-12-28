@@ -35,15 +35,13 @@ fn directory_frames_round_trip_without_dropping_or_reordering_rows() {
     assert!(receiver.push(frames[0].clone()).unwrap().is_none());
     let mut update = receiver.push(frames[1].clone()).unwrap().unwrap();
     let View::Workspaces {
-        workspaces,
-        agent_icons,
-        ..
+        workspaces, agents, ..
     } = &mut update.view
     else {
         panic!()
     };
     assert_eq!(workspaces[1].sessions.len(), 2);
-    assert!(agent_icons.contains_key("codex"));
+    assert!(agents.iter().any(|agent| agent.id == "pi"));
     assert_eq!(update.clone().into_frames().unwrap(), [update.clone()]);
     let View::Workspaces { workspaces, .. } = &mut update.view else {
         panic!()
@@ -91,7 +89,7 @@ fn directory_receiver_passes_through_interleaved_views_without_losing_pending() 
         "reply": 7,
         "view": {
             "type": "workspaces", "active": 1, "agent": "claude",
-            "agents": [], "agent_icons": {},
+            "agents": [],
             "workspaces": [{"id": 1, "name": "w", "collapsed": false, "sessions": [], "truncated": false}],
             "capabilities": {"stop": true, "approvals": true, "allow_always": true, "queue": true, "controls": true, "manage": true},
             "more": true
@@ -122,7 +120,6 @@ fn directory_receiver_passes_through_interleaved_views_without_losing_pending() 
             workspaces: vec![],
             agent: None,
             agents: vec![],
-            agent_icons: Default::default(),
             capabilities: peno_protocol::app::Capabilities::default(),
             more: false,
         },
@@ -150,7 +147,6 @@ fn directory_receiver_stale_chunk_clears_poisoned_partial_snapshot() {
             workspaces: vec![],
             agent: Some("claude".into()),
             agents: vec![],
-            agent_icons: Default::default(),
             capabilities: Default::default(),
             more: true,
         },
@@ -186,7 +182,6 @@ fn directory_receiver_stale_chunk_clears_poisoned_partial_snapshot() {
             workspaces: vec![],
             agent: None,
             agents: vec![],
-            agent_icons: Default::default(),
             capabilities: Default::default(),
             more: false,
         },
@@ -206,16 +201,31 @@ fn usage_views_are_backward_compatible_with_older_capabilities() {
         r#"{"type":"usage","quotas":[{"provider":"claude"}],"capabilities":{"stop":true,"approvals":true,"allow_always":true,"queue":true,"controls":true,"manage":true}}"#,
     )
     .unwrap();
-    let View::Usage {
-        quotas,
-        provider_icons,
-        ..
-    } = view
-    else {
+    let View::Usage { quotas, .. } = view else {
         panic!()
     };
     assert_eq!(quotas.len(), 1);
-    assert!(provider_icons.is_empty());
+}
+
+#[test]
+fn views_never_carry_or_accept_icon_payloads() {
+    for line in include_str!("../../fixtures/app-v2.jsonl").lines() {
+        let Ok(update) = serde_json::from_str::<Update>(line) else {
+            continue;
+        };
+        let value = serde_json::to_value(update).unwrap();
+        let view = value.get("view").unwrap();
+        assert!(view.get("agent_icons").is_none());
+        assert!(view.get("provider_icons").is_none());
+    }
+
+    for legacy in [
+        r#"{"reply":1,"view":{"type":"workspaces","active":0,"workspaces":[],"agent":null,"agents":[],"agent_icons":{},"capabilities":{"stop":false,"approvals":false,"allow_always":false,"queue":false,"controls":false,"manage":false},"more":false}}"#,
+        r#"{"reply":1,"view":{"type":"sessions","workspace":"w","agent":null,"agents":[],"agent_icons":{},"sessions":[],"truncated":false,"capabilities":{"stop":false,"approvals":false,"allow_always":false,"queue":false,"controls":false,"manage":false}}}"#,
+        r#"{"reply":1,"view":{"type":"usage","quotas":[],"provider_icons":{},"capabilities":{"stop":false,"approvals":false,"allow_always":false,"queue":false,"controls":false,"manage":false}}}"#,
+    ] {
+        assert!(serde_json::from_str::<Update>(legacy).is_err(), "{legacy}");
+    }
 }
 
 #[test]

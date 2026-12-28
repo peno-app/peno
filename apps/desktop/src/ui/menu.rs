@@ -6,6 +6,7 @@ use nsh_core::element::desktop::{MenuItem, set_application_menu};
 use nsh_core::platform::Os;
 use nsh_core::prelude::*;
 
+use super::Directory;
 use crate::i18n::{LanguagePreference, chinese, reveal_label_en_zh};
 use crate::state::{SessionStatus, SettingsTab, Store, ThemePreference};
 
@@ -15,7 +16,7 @@ use crate::state::{SessionStatus, SettingsTab, Store, ThemePreference};
 pub(crate) enum MenuCommand {
     NewSession,
     OpenFolder,
-    SearchSessions,
+    SearchDirectory,
     Settings(SettingsTab),
     WorkspaceSettings,
     RevealWorkspace,
@@ -55,6 +56,7 @@ pub(crate) struct MenuState {
     pub os: Option<Os>,
     pub has_workspace: bool,
     pub has_workspaces: bool,
+    directory: Option<Directory>,
     pub has_session: bool,
     pub session_running: bool,
     pub title_pending: bool,
@@ -98,15 +100,15 @@ impl MenuState {
 }
 
 /// Install the native application menu for the lifetime of the app.
-pub(crate) fn install(store: Store) {
+pub(super) fn install(store: Store, directory: Memo<Option<Directory>>) {
     effect(move || {
-        let state = capture(store);
+        let state = capture(store, directory.get());
         let entries = model(&state, cfg!(target_os = "macos"));
         set_application_menu(to_menu_items(entries, store));
     });
 }
 
-fn capture(store: Store) -> MenuState {
+fn capture(store: Store, directory: Option<Directory>) -> MenuState {
     let workspaces = store.workspaces_signal().get();
     let workspace = store.active_workspace();
     let session = store.active_session();
@@ -118,7 +120,8 @@ fn capture(store: Store) -> MenuState {
     MenuState {
         chinese: chinese(),
         os: try_os(),
-        has_workspace: workspace.is_some(),
+        directory,
+        has_workspace: workspace.is_some_and(|ws| ws.bot_owner.is_none()),
         has_workspaces: workspaces
             .iter()
             .any(|workspace| workspace.bot_owner.is_none()),
@@ -345,13 +348,19 @@ pub(crate) fn model(state: &MenuState, macos: bool) -> Vec<MenuEntry> {
             Some(state.language == LanguagePreference::Chinese),
         ),
     ];
+    let (search_en, search_zh) = match state.directory {
+        Some(Directory::Sessions) | None => ("Search Workspaces & Sessions…", "搜索工作区与会话…"),
+        Some(Directory::Schedule) => ("Search Automations…", "搜索定时任务…"),
+        Some(Directory::Bots) => ("Search Bots…", "搜索 Bot…"),
+        Some(Directory::Usage) => ("Search Providers…", "搜索智能体…"),
+    };
     menus.push(MenuEntry::Submenu {
         label: state.label("View", "视图"),
         items: vec![
             state.item(
-                MenuCommand::SearchSessions,
-                "Search Workspaces & Sessions…",
-                "搜索工作区与会话…",
+                MenuCommand::SearchDirectory,
+                search_en,
+                search_zh,
                 Some("mod+k"),
                 true,
                 None,
@@ -407,7 +416,7 @@ fn dispatch(store: Store, command: MenuCommand) {
     match command {
         MenuCommand::NewSession => store.new_session(),
         MenuCommand::OpenFolder => store.open_folder_dialog(),
-        MenuCommand::SearchSessions => store.request_sidebar_search_focus(),
+        MenuCommand::SearchDirectory => store.request_sidebar_search_focus(),
         MenuCommand::Settings(tab) => store.open_settings_at(tab),
         MenuCommand::WorkspaceSettings => {
             if let Some(workspace) = store.active_workspace() {
@@ -459,6 +468,7 @@ mod tests {
             os: Some(Os::MacOs),
             has_workspace: false,
             has_workspaces: false,
+            directory: Some(Directory::Sessions),
             has_session: false,
             session_running: false,
             title_pending: false,
@@ -626,7 +636,7 @@ mod tests {
         else {
             panic!("search item");
         };
-        assert_eq!(*command, Some(MenuCommand::SearchSessions));
+        assert_eq!(*command, Some(MenuCommand::SearchDirectory));
         assert_eq!(*shortcut, Some("mod+k"));
         assert!(*enabled);
         let MenuEntry::Item {

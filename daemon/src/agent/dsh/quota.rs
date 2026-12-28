@@ -14,10 +14,18 @@ use crate::quota::{
 const DEFAULT_API_BASE: &str = "https://api.deepseek.com";
 
 pub fn fetch(proxy: Option<&ProxyConfig>) -> ProviderQuota {
+    fetch_reporting(proxy, || {})
+}
+
+pub(crate) fn fetch_reporting(
+    proxy: Option<&ProxyConfig>,
+    configured: impl FnOnce(),
+) -> ProviderQuota {
     let key = match read_key() {
         Ok(key) => key,
         Err(error) => return ProviderQuota::error(ProviderKind::Dsh, error),
     };
+    configured();
     fetch_with(&api_base(), &key, now_ms(), proxy)
 }
 

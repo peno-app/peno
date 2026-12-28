@@ -47,6 +47,7 @@ pub(super) fn queue_panel(
     store: Store,
     session: SessionModel,
     notice: Signal<Option<String>>,
+    read_only: Memo<bool>,
 ) -> impl IntoElement {
     let expanded = signal(false);
     let paused = move || session.queue_paused.get();
@@ -60,17 +61,15 @@ pub(super) fn queue_panel(
             items.into_iter().take(3).collect::<Vec<_>>()
         }
     });
-    let total = move || queue.get().len();
+    let total = move || queue.with(Vec::len);
     view()
         .test_id("composer-queue")
         .w_full()
-        .rounded(px(15.0))
+        .rounded_xl()
         .border_curve(BorderCurve::Continuous)
-        .border_1()
-        .border_color(move || theme().border)
-        .bg(move || theme().card)
-        .px(px(12.0))
-        .py(px(8.0))
+        .bg(move || theme().muted)
+        .px_4()
+        .py_2()
         .flex_col()
         .gap(px(6.0))
         .child(
@@ -82,10 +81,14 @@ pub(super) fn queue_panel(
                 .gap(px(8.0))
                 .child(
                     view()
+                        .test_id("composer-queued")
+                        .role(AccessibilityRole::Status)
+                        .accessibility_live_region(|| LiveRegion::Polite)
                         .flex_row()
                         .items_center()
-                        .gap(px(6.0))
+                        .gap_3()
                         .min_w(px(0.0))
+                        .child(control_icon(CLOCK_ICON, 17.0))
                         .child(
                             text(move || {
                                 if chinese() {
@@ -147,6 +150,7 @@ pub(super) fn queue_panel(
                         .size(ControlSize::Xs)
                         .tone(ButtonTone::Outline)
                         .test_id("composer-queue-resume")
+                        .disabled(move || read_only.get())
                         .on_press(move || {
                             store.resume_queue(session.id);
                         })
@@ -156,7 +160,7 @@ pub(super) fn queue_panel(
         .child(each(
             visible,
             |item: &QueuedPromptSnapshot| item.id,
-            move |item, index| queue_row(store, session, item, index, notice),
+            move |item, index| queue_row(store, session, item, index, notice, read_only),
         ))
 }
 
@@ -166,6 +170,7 @@ fn queue_row(
     item: ReadSignal<QueuedPromptSnapshot>,
     index: ReadSignal<usize>,
     notice: Signal<Option<String>>,
+    read_only: Memo<bool>,
 ) -> AnyElement {
     let id = item.get_untracked().id;
     let expanded = signal(false);
@@ -235,6 +240,7 @@ fn queue_row(
         };
         view()
             .test_id(&format!("composer-queue-item-{index}"))
+            .group()
             .w_full()
             .flex_row()
             .items_start()
@@ -316,6 +322,7 @@ fn queue_row(
                     .items_center()
                     .gap(px(2.0))
                     .pt(px(1.0))
+                    .style_when(read_only, |s| s.hidden())
                     .child(when(
                         move || status == SessionStatus::Idle,
                         move || {
@@ -411,7 +418,7 @@ fn queue_row(
                                 s.opacity(1.0).pointer_events(PointerEvents::Auto)
                             })
                             .transition_opacity()
-                            .duration(150.0)
+                            .duration(move || if reduce_motion() { 0.0_f32 } else { 150.0_f32 })
                             .child(queue_icon_action(
                                 edit_id,
                                 "Edit in composer",

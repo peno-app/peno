@@ -18,6 +18,7 @@ mod settings;
 mod sidebar;
 mod titles;
 mod usage;
+mod v2_layout;
 mod voice;
 mod workspace;
 mod workspace_drop;

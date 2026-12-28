@@ -1,8 +1,8 @@
 //! Sidebar workspace and session action menus.
 
 use super::icons::{
-    COPY_ICON, FOLDER_OPEN_ICON, MORE_ICON, PENCIL_ICON, PLUS_ICON, REFRESH_ICON, TRASH_ICON,
-    icon_sized,
+    COPY_ICON, FOLDER_OPEN_ICON, MORE_ICON, PENCIL_ICON, PLUS_ICON, REFRESH_ICON, SETTINGS_ICON,
+    TRASH_ICON, icon_sized,
 };
 use super::*;
 
@@ -18,8 +18,6 @@ pub(super) fn workspace_more_menu(
     workspace: WorkspaceModel,
     index: usize,
     menu_open: Signal<bool>,
-    renaming: Signal<bool>,
-    rename_draft: Signal<String>,
 ) -> impl IntoElement {
     let name = move || workspace_display_name(&workspace);
     menu()
@@ -27,16 +25,13 @@ pub(super) fn workspace_more_menu(
         .on_open_change(move |event: &MenuEvent| {
             if let MenuEvent::OpenChange(open, _) = event {
                 menu_open.set(*open);
-                if *open {
-                    renaming.set(false);
-                }
             }
         })
         .placement(Placement::Bottom)
         .align(Align::End)
         .offset(Points(4.0))
         .popup_style(|s| {
-            s.w(px(210.0))
+            s.w(px(238.0))
                 .p(px(6.0))
                 .rounded(px(14.0))
                 .border_curve(BorderCurve::Continuous)
@@ -57,17 +52,9 @@ pub(super) fn workspace_more_menu(
             .size(ControlSize::Md)
             .tone(IconButtonTone::Sidebar)
             .selected(move || menu_open.get())
-            .group_reveal()
             .into_element(),
         )
-        .child(workspace_menu_items(
-            store,
-            workspace,
-            index,
-            menu_open,
-            renaming,
-            rename_draft,
-        ))
+        .child(workspace_menu_items(store, workspace, index, menu_open))
 }
 
 pub(super) fn workspace_menu_items(
@@ -75,8 +62,6 @@ pub(super) fn workspace_menu_items(
     workspace: WorkspaceModel,
     index: usize,
     menu_open: Signal<bool>,
-    renaming: Signal<bool>,
-    rename_draft: Signal<String>,
 ) -> impl IntoElement {
     let (reveal_en, reveal_zh) = reveal_label_en_zh(try_os());
     view()
@@ -98,8 +83,9 @@ pub(super) fn workspace_menu_items(
                 .test_id(&format!("workspace-menu-rename-{index}"))
                 .on_select(move || {
                     menu_open.set(false);
-                    rename_draft.set(workspace_display_name(&workspace));
-                    renaming.set(true);
+                    store
+                        .rename_target()
+                        .set(Some(RenameTarget::Workspace(workspace.id)));
                 })
                 .child(menu_item_label(PENCIL_ICON, "Rename", "重命名", false)),
         ))
@@ -170,8 +156,9 @@ fn style_menu_item(item: MenuItemElement) -> MenuItemElement {
         .rounded(px(8.0))
         .hover(|s| s.bg(move || theme().foreground.opacity(0.06)))
         .transition_colors()
+        .duration(crate::ui::controls::feedback_ms)
+        .focus_visible(|s| s.bg(move || theme().accent))
         .active(|s| s.opacity(0.65))
-        .cursor_pointer()
 }
 
 fn menu_item_label(
@@ -227,8 +214,6 @@ pub(super) fn session_actions_menu(
     workspace: WorkspaceModel,
     entry: SessionEntry,
     menu_open: Signal<bool>,
-    renaming: Signal<bool>,
-    rename_draft: Signal<String>,
 ) -> impl IntoElement {
     let model = entry.model;
     menu()
@@ -242,7 +227,7 @@ pub(super) fn session_actions_menu(
         .align(Align::End)
         .offset(Points(4.0))
         .popup_style(|s| {
-            s.w(px(186.0))
+            s.w(px(246.0))
                 .p(px(6.0))
                 .rounded(px(14.0))
                 .border_curve(BorderCurve::Continuous)
@@ -269,17 +254,9 @@ pub(super) fn session_actions_menu(
             .size(ControlSize::Sm)
             .tone(IconButtonTone::Sidebar)
             .selected(move || menu_open.get())
-            .group_reveal()
             .into_element(),
         )
-        .child(session_menu_items(
-            store,
-            workspace,
-            entry,
-            menu_open,
-            renaming,
-            rename_draft,
-        ))
+        .child(session_menu_items(store, workspace, entry, menu_open))
 }
 
 pub(super) fn session_menu_items(
@@ -287,8 +264,6 @@ pub(super) fn session_menu_items(
     workspace: WorkspaceModel,
     entry: SessionEntry,
     menu_open: Signal<bool>,
-    renaming: Signal<bool>,
-    rename_draft: Signal<String>,
 ) -> impl IntoElement {
     let model = entry.model;
     let spin = motion();
@@ -315,8 +290,9 @@ pub(super) fn session_menu_items(
                 .test_id(&format!("session-menu-rename-{}", entry.id))
                 .on_select(move || {
                     menu_open.set(false);
-                    rename_draft.set(model.meta.with_untracked(|meta| meta.title.clone()));
-                    renaming.set(true);
+                    store
+                        .rename_target()
+                        .set(Some(RenameTarget::Session(workspace.id, entry.id)));
                 })
                 .child(menu_item_label(
                     PENCIL_ICON,
@@ -390,7 +366,7 @@ pub(super) fn session_menu_items(
                 .destructive(true)
                 .on_select(move || {
                     menu_open.set(false);
-                    store.delete_session_in(workspace, entry.id);
+                    store.confirm_delete_session_in(workspace, entry.model);
                 })
                 .child(menu_item_label(
                     TRASH_ICON,

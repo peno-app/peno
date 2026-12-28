@@ -25,22 +25,30 @@ const AUTH_MACHINE_FILE: &str = "machine_id";
 type Aes128CbcDec = cbc::Decryptor<aes::Aes128>;
 
 pub fn fetch(proxy: Option<&ProxyConfig>) -> ProviderQuota {
+    fetch_reporting(proxy, || {})
+}
+
+pub(crate) fn fetch_reporting(
+    proxy: Option<&ProxyConfig>,
+    configured: impl FnOnce(),
+) -> ProviderQuota {
     let Some(auth_dir) = auth_dir() else {
         return ProviderQuota::error(ProviderKind::Qoder, QuotaError::NotSignedIn);
     };
-    fetch_from_with_proxy(&api_base(), &auth_dir, now_ms(), proxy)
+    fetch_from_with_proxy(&api_base(), &auth_dir, now_ms(), proxy, configured)
 }
 
 #[cfg(test)]
 pub(crate) fn fetch_from(api_base: &str, auth_dir: &Path, now_ms: u64) -> ProviderQuota {
-    fetch_from_with_proxy(api_base, auth_dir, now_ms, None)
+    fetch_from_with_proxy(api_base, auth_dir, now_ms, None, || {})
 }
 
-pub(crate) fn fetch_from_with_proxy(
+fn fetch_from_with_proxy(
     api_base: &str,
     auth_dir: &Path,
     now_ms: u64,
     proxy: Option<&ProxyConfig>,
+    configured: impl FnOnce(),
 ) -> ProviderQuota {
     let credentials = match read_credentials(auth_dir) {
         Ok(credentials) => credentials,
@@ -49,6 +57,7 @@ pub(crate) fn fetch_from_with_proxy(
     let Some(token) = credentials.token else {
         return error_quota(credentials.account, QuotaError::NotSignedIn);
     };
+    configured();
     let base = api_base.trim_end_matches('/');
     let url = format!("{base}/sash/api/v2/me/usage");
     let headers = [

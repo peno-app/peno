@@ -27,6 +27,7 @@ fn start_bot_app(tag: &str) -> (Headless, PathBuf, PathBuf, PathBuf) {
         std::env::set_var("NSH_COMMAND_CODE_BIN", fake_command_code());
         std::env::set_var("NSH_OPENCODE_BIN", fake_opencode());
         std::env::set_var("NSH_DSH_BIN", fake_dsh());
+        std::env::set_var("NSH_FX_BIN", fake_fx());
         std::env::set_var("NSH_GIT_BIN", fake_git());
         std::env::remove_var("NSH_PENO_NO_STATE");
         std::env::set_var("NSH_PENO_HOME", &data_dir);
@@ -44,6 +45,8 @@ fn start_bot_app(tag: &str) -> (Headless, PathBuf, PathBuf, PathBuf) {
 
 fn start_headless(data_dir: &Path) -> Headless {
     let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+    config.environment.os = nsh_core::platform::Os::MacOs;
+    config.environment.idiom = nsh_core::platform::Idiom::Desktop;
     config.viewport = Size {
         width: px(1180.0),
         height: px(780.0),
@@ -58,6 +61,13 @@ fn open_folder(app: &mut Headless, project: &Path) {
     app.wait_for("Open Folder").unwrap();
     app.press("Open Folder").unwrap();
     app.wait_for("New Session").unwrap();
+}
+
+fn open_new_bot(app: &mut Headless) {
+    app.press("id:bots-open").unwrap();
+    app.press("id:bot-new").unwrap();
+    app.wait_for("id:bot-settings").unwrap();
+    app.wait_for("id:bot-name").unwrap();
 }
 
 fn claude_user_texts(log: &Path) -> Vec<String> {
@@ -120,12 +130,75 @@ fn wait_for_state(app: &mut Headless, data_dir: &Path, needle: &str) {
 }
 
 #[test]
+fn bot_tab_keeps_search_and_chat_separate_from_project_sessions() -> Result<(), String> {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, data_dir, project, _) = start_bot_app("navigation");
+    open_folder(&mut app, &project);
+    app.type_text(input_selector(), "Project draft")?;
+    app.type_text("id:sidebar-search", "Project")?;
+    assert!(!app.shows("id:bot-new"));
+    app.press("id:sidebar-hide")?;
+    app.press("id:automations-open")?;
+    app.press("id:bots-open")?;
+    app.wait_for("id:bots-welcome")?;
+    assert!(app.screen().selected("id:bots-open")?);
+    assert!(!app.screen().selected("id:automations-open")?);
+    assert!(!app.shows("id:workspaces-section"));
+    assert!(!app.shows(input_selector()));
+    assert_eq!(
+        app.screen().input_field_text("id:sidebar-search")?,
+        Some("")
+    );
+
+    app.press("id:bot-new")?;
+    app.type_text("id:bot-name", "Scout")?;
+    app.type_text("id:bot-summary", "Watch CI")?;
+    app.press("id:bot-save")?;
+    app.wait_for("id:bot-row-1")?;
+    app.type_text(input_selector(), "Bot draft")?;
+    app.type_text("id:sidebar-search", "Project")?;
+    app.wait_for("No matches")?;
+    app.press("id:sidebar-search-empty-clear")?;
+    app.type_text("id:sidebar-search", "watch ci")?;
+    app.wait_for("1 result")?;
+    assert!(app.screen().selected("id:bot-row-1")?);
+
+    app.press("id:sessions-open")?;
+    app.wait_for("id:workspaces-section")?;
+    assert!(!app.shows("id:bot-row-1"));
+    assert_eq!(
+        app.screen().input_field_text("id:sidebar-search")?,
+        Some("Project")
+    );
+    assert_eq!(
+        app.screen().input_field_text(input_selector())?,
+        Some("Project draft")
+    );
+    app.press("id:usage-open")?;
+    app.press("id:bots-open")?;
+    app.wait_for("id:bot-row-1")?;
+    assert!(!app.shows("id:usage-window"));
+    assert_eq!(
+        app.screen().input_field_text("id:sidebar-search")?,
+        Some("watch ci")
+    );
+    assert_eq!(
+        app.screen().input_field_text(input_selector())?,
+        Some("Bot draft")
+    );
+    let _ = std::fs::remove_dir_all(&data_dir);
+    Ok(())
+}
+
+#[test]
 fn bot_settings_is_a_modal_dialog_that_closes_on_escape() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let (mut app, data_dir, project, _log) = start_bot_app("modal");
     open_folder(&mut app, &project);
 
-    app.press("id:bot-new").unwrap();
+    app.press("id:bots-open").unwrap();
+    app.wait_for("id:bots-welcome").unwrap();
+    app.press("id:bot-empty-create").unwrap();
     app.wait_for("id:bot-settings").unwrap();
     assert_eq!(
         app.screen().count("role:dialog[New Bot]"),
@@ -145,9 +218,7 @@ fn bot_preamble_is_hidden_and_survives_restart_and_delete() {
     let (mut app, data_dir, project, log) = start_bot_app("flow");
     open_folder(&mut app, &project);
 
-    app.press("id:bot-new").unwrap();
-    app.wait_for("id:bot-settings").unwrap();
-    app.wait_for("id:bot-name").unwrap();
+    open_new_bot(&mut app);
     app.type_text("id:bot-name", "Scout").unwrap();
     app.type_text("id:bot-summary", "Watch CI").unwrap();
     app.clear("id:bot-soul").unwrap();
@@ -321,9 +392,7 @@ fn disabled_bot_blocks_turns_until_reenabled() {
     let (mut app, data_dir, project, log) = start_bot_app("disabled");
     open_folder(&mut app, &project);
 
-    app.press("id:bot-new").unwrap();
-    app.wait_for("id:bot-settings").unwrap();
-    app.wait_for("id:bot-name").unwrap();
+    open_new_bot(&mut app);
     app.type_text("id:bot-name", "Offbot").unwrap();
     app.press("id:bot-save").unwrap();
     app.wait_for_gone("id:bot-settings", Duration::from_secs(2))
@@ -368,15 +437,38 @@ fn disabled_bot_blocks_turns_until_reenabled() {
 }
 
 #[test]
+fn reopening_a_project_after_a_standalone_bot_selects_the_project() -> Result<(), String> {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _data_dir, project, _) = start_bot_app("reopen-project");
+    app.wait_for("id:workspace-welcome")?;
+    open_new_bot(&mut app);
+    app.type_text("id:bot-name", "Solo")?;
+    app.press("id:bot-save")?;
+    app.wait_for("id:bot-row-1")?;
+    app.press("id:sessions-open")?;
+    app.wait_for("id:workspace-welcome")?;
+    app.on_open_dialog(vec![project.clone()])?;
+    app.press("id:welcome-open-folder")?;
+    app.wait_for("id:main-pane >> text:project")?;
+    app.press("id:bots-open")?;
+    app.wait_for("id:bot-row-1")?;
+    app.on_open_dialog(vec![project])?;
+    app.press_key("cmd+o")?;
+    app.wait_for("id:sidebar >> text:Sessions")?;
+    app.wait_for("id:main-pane >> text:project")?;
+    app.wait_for(input_selector())?;
+    assert!(!app.screen().matches("id:workspace-toggle-2")?);
+    Ok(())
+}
+
+#[test]
 fn standalone_bot_runs_in_its_home_without_a_workspace() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let (mut app, data_dir, _project, log) = start_bot_app("standalone");
 
     // No folder is open: a standalone bot lives in its own home workspace.
     app.wait_for("Open Folder").unwrap();
-    app.press("id:bot-new").unwrap();
-    app.wait_for("id:bot-settings").unwrap();
-    app.wait_for("id:bot-name").unwrap();
+    open_new_bot(&mut app);
     app.type_text("id:bot-name", "Solo").unwrap();
     app.press("id:bot-save").unwrap();
     app.wait_for_gone("id:bot-settings", Duration::from_secs(2))
@@ -413,9 +505,7 @@ fn binding_a_workspace_retargets_the_single_home_chat() {
     let (mut app, data_dir, project, log) = start_bot_app("workspace");
     open_folder(&mut app, &project);
 
-    app.press("id:bot-new").unwrap();
-    app.wait_for("id:bot-settings").unwrap();
-    app.wait_for("id:bot-name").unwrap();
+    open_new_bot(&mut app);
     app.type_text("id:bot-name", "Mover").unwrap();
     app.press("id:bot-save").unwrap();
     app.wait_for_gone("id:bot-settings", Duration::from_secs(2))
@@ -515,9 +605,7 @@ fn editing_bot_defaults_and_name_updates_the_home_chat() {
     let (mut app, data_dir, project, log) = start_bot_app("defaults");
     open_folder(&mut app, &project);
 
-    app.press("id:bot-new").unwrap();
-    app.wait_for("id:bot-settings").unwrap();
-    app.wait_for("id:bot-name").unwrap();
+    open_new_bot(&mut app);
     app.type_text("id:bot-name", "Scout").unwrap();
     app.press("id:bot-save").unwrap();
     app.wait_for_gone("id:bot-settings", Duration::from_secs(2))
@@ -580,9 +668,7 @@ fn missing_bound_workspace_blocks_turns_but_settings_still_save() {
     let (mut app, data_dir, project, log) = start_bot_app("missing-workspace");
     open_folder(&mut app, &project);
 
-    app.press("id:bot-new").unwrap();
-    app.wait_for("id:bot-settings").unwrap();
-    app.wait_for("id:bot-name").unwrap();
+    open_new_bot(&mut app);
     app.type_text("id:bot-name", "Bound").unwrap();
     app.press("id:bot-workspace").unwrap();
     app.wait_for("id:bot-workspace-option-1").unwrap();
@@ -628,9 +714,7 @@ fn bot_settings_save_while_its_agent_is_disabled() {
     let (mut app, data_dir, project, log) = start_bot_app("disabled-agent");
     open_folder(&mut app, &project);
 
-    app.press("id:bot-new").unwrap();
-    app.wait_for("id:bot-settings").unwrap();
-    app.wait_for("id:bot-name").unwrap();
+    open_new_bot(&mut app);
     app.type_text("id:bot-name", "ClaudeOnly").unwrap();
     app.press("id:bot-save").unwrap();
     app.wait_for_gone("id:bot-settings", Duration::from_secs(2))
@@ -676,9 +760,7 @@ fn switching_bot_agent_to_pi_updates_existing_home_chat() {
         std::env::set_var("NSH_FAKE_PI_LOG", &pi_log);
     }
 
-    app.press("id:bot-new").unwrap();
-    app.wait_for("id:bot-settings").unwrap();
-    app.wait_for("id:bot-name").unwrap();
+    open_new_bot(&mut app);
     app.type_text("id:bot-name", "Switcher").unwrap();
     app.press("id:bot-save").unwrap();
     app.wait_for_gone("id:bot-settings", Duration::from_secs(2))
@@ -720,17 +802,13 @@ fn deleting_active_bot_does_not_activate_another_hidden_bot_workspace() {
     let (mut app, data_dir, _project, _log) = start_bot_app("delete-active");
     app.wait_for("Open Folder").unwrap();
 
-    app.press("id:bot-new").unwrap();
-    app.wait_for("id:bot-settings").unwrap();
-    app.wait_for("id:bot-name").unwrap();
+    open_new_bot(&mut app);
     app.type_text("id:bot-name", "First").unwrap();
     app.press("id:bot-save").unwrap();
     app.wait_for_gone("id:bot-settings", Duration::from_secs(2))
         .unwrap();
 
-    app.press("id:bot-new").unwrap();
-    app.wait_for("id:bot-settings").unwrap();
-    app.wait_for("id:bot-name").unwrap();
+    open_new_bot(&mut app);
     app.type_text("id:bot-name", "Second").unwrap();
     app.press("id:bot-save").unwrap();
     app.wait_for_gone("id:bot-settings", Duration::from_secs(2))
@@ -760,9 +838,7 @@ fn corrupt_bots_json_backs_up_and_keeps_bot_sessions() {
     let (mut app, data_dir, project, log) = start_bot_app("corrupt");
     open_folder(&mut app, &project);
 
-    app.press("id:bot-new").unwrap();
-    app.wait_for("id:bot-settings").unwrap();
-    app.wait_for("id:bot-name").unwrap();
+    open_new_bot(&mut app);
     app.type_text("id:bot-name", "Scout").unwrap();
     app.press("id:bot-save").unwrap();
     app.wait_for_gone("id:bot-settings", Duration::from_secs(2))
@@ -833,9 +909,7 @@ fn bot_name_and_summary_validation_rejects_bad_input() {
     let (mut app, data_dir, _project, _log) = start_bot_app("validation");
     app.wait_for("Open Folder").unwrap();
 
-    app.press("id:bot-new").unwrap();
-    app.wait_for("id:bot-settings").unwrap();
-    app.wait_for("id:bot-name").unwrap();
+    open_new_bot(&mut app);
     app.type_text("id:bot-name", &"x".repeat(65)).unwrap();
     app.press("id:bot-save").unwrap();
     app.wait_for("Bot names must be 64 characters or fewer.")
@@ -868,9 +942,7 @@ fn bot_doc_counter_warns_when_over_prompt_limit() {
     let (mut app, data_dir, project, _log) = start_bot_app("doc-limit");
     open_folder(&mut app, &project);
 
-    app.press("id:bot-new").unwrap();
-    app.wait_for("id:bot-settings").unwrap();
-    app.wait_for("id:bot-name").unwrap();
+    open_new_bot(&mut app);
     app.type_text("id:bot-name", "Scout").unwrap();
     app.press("id:bot-save").unwrap();
     app.wait_for_gone("id:bot-settings", Duration::from_secs(2))
@@ -899,9 +971,7 @@ fn disabling_bot_stops_its_running_turn() {
         std::env::set_var("NSH_FAKE_CLAUDE_SLOW", "0.25");
     }
 
-    app.press("id:bot-new").unwrap();
-    app.wait_for("id:bot-settings").unwrap();
-    app.wait_for("id:bot-name").unwrap();
+    open_new_bot(&mut app);
     app.type_text("id:bot-name", "Busy").unwrap();
     app.press("id:bot-save").unwrap();
     app.wait_for_gone("id:bot-settings", Duration::from_secs(2))
@@ -951,9 +1021,7 @@ fn reloaded_bot_history_hides_the_preamble() {
     let (mut app, data_dir, project, log) = start_bot_app("history");
     open_folder(&mut app, &project);
 
-    app.press("id:bot-new").unwrap();
-    app.wait_for("id:bot-settings").unwrap();
-    app.wait_for("id:bot-name").unwrap();
+    open_new_bot(&mut app);
     app.type_text("id:bot-name", "Scout").unwrap();
     app.clear("id:bot-soul").unwrap();
     app.type_text("id:bot-soul", "Always answer in haiku.")

@@ -1,32 +1,20 @@
-//! Subtle inline usage strip on Home plus a per-provider detail bottom sheet.
-//! Quota state only updates `quotas`, `provider_icons` and `usage_sheet`; session views stay untouched.
-
+//! Compact Home usage meters and per-provider details. Quota updates never replace the directory.
 use super::*;
 use crate::ui::usage as ui;
 use probe::app::{ProviderQuota, QuotaError, QuotaStatus, QuotaWindow};
 
-/// Client-side ceiling on how long Home quota cards may stay `Loading` without a
-/// non-loading `View::Usage` update. Mirrors the daemon's 20s refresh timeout,
-/// giving the host's `timeout` push a 2s grace window to arrive first.
+/// Mirror the daemon's 20s refresh timeout with a 2s grace window for its timeout push.
 const USAGE_LOADING_TIMEOUT: Duration = Duration::from_secs(22);
 
 fn now_ms() -> u64 {
     chrono::Utc::now().timestamp_millis().max(0) as u64
 }
 
-fn percent_int(value: f64) -> u8 {
-    if value.is_finite() {
-        value.round().clamp(0.0, 100.0) as u8
-    } else {
-        0
-    }
-}
-
-fn is_balance_only(window: &QuotaWindow) -> bool {
-    window.used_percent.is_none()
-        && window.used.is_none()
-        && window.limit.is_none()
-        && window.remaining.is_some()
+fn percent(window: &QuotaWindow) -> Option<u8> {
+    window
+        .used_percent
+        .filter(|v| v.is_finite())
+        .map(|v| v.round().clamp(0., 100.) as u8)
 }
 
 fn window_amount(window: &QuotaWindow) -> Option<String> {
@@ -35,17 +23,65 @@ fn window_amount(window: &QuotaWindow) -> Option<String> {
         .map(|remaining| i18n::usage_amount(remaining, window.limit, window.unit.as_deref()))
 }
 
-/// Most constrained window share for the glanceable chip summary.
-fn peak_used(quota: &ProviderQuota) -> Option<u8> {
+/// Prefer the most constrained window, falling back to a balance for metered plans.
+fn chip_reading(quota: &ProviderQuota) -> Option<ui::Reading> {
     quota
         .windows
         .iter()
-        .filter_map(|w| w.used_percent)
-        .map(percent_int)
+        .filter_map(percent)
         .max()
+        .map(ui::Reading::Percent)
+        .or_else(|| {
+            quota
+                .windows
+                .iter()
+                .find_map(window_amount)
+                .map(ui::Reading::Balance)
+        })
+}
+
+/// The daemon owns account discovery. The session picker lists launchable CLIs,
+/// which need not match the accounts that can report usage.
+pub(super) fn visible_quotas(
+    quotas: Signal<Vec<ProviderQuota>>,
+    pending_usage: Signal<Vec<String>>,
+) -> Memo<Vec<ProviderQuota>> {
+    computed(move || {
+        let mut visible = quotas.get();
+        // Show feedback immediately, before the host acknowledges the refresh.
+        pending_usage.with(|ids| {
+            for card in &mut visible {
+                if ids.contains(&card.provider) {
+                    card.status = QuotaStatus::Loading;
+                }
+            }
+        });
+        visible
+    })
 }
 
 impl Chat {
+    pub(super) fn apply_quotas(self, mut quotas: Vec<ProviderQuota>) {
+        // A loading placeholder isn't a new measurement. Only carry readings
+        // across snapshots of the same provider and account, never a removal.
+        self.quotas.with_untracked(|previous| {
+            for card in &mut quotas {
+                if card.status == QuotaStatus::Loading
+                    && card.windows.is_empty()
+                    && let Some(old) = previous.iter().find(|q| q.provider == card.provider)
+                    && (card.account.is_none() || card.account == old.account)
+                {
+                    card.windows.clone_from(&old.windows);
+                    card.updated_at_ms = card.updated_at_ms.or(old.updated_at_ms);
+                    card.plan = card.plan.take().or_else(|| old.plan.clone());
+                    card.account.clone_from(&old.account);
+                }
+            }
+        });
+        self.quotas.set(quotas);
+        self.sync_usage_timeout();
+    }
+
     pub(super) fn clear_usage_timeout(self) {
         if let Some(task) = self.usage_timeout_task.replace(None) {
             task.cancel();
@@ -66,8 +102,7 @@ impl Chat {
             })));
     }
 
-    /// Stop a stuck refresh spinner locally, keeping any prior windows and
-    /// marking unfinished cards as `Timeout` so the detail sheet offers retry.
+    /// Keep prior windows and offer a retry if the host never completes its refresh.
     fn expire_loading_quotas(self) {
         self.usage_timeout_task.replace(None);
         self.quotas.update(|items| {
@@ -80,552 +115,344 @@ impl Chat {
         });
     }
 
-    pub(super) fn refresh_all_quotas(self) {
-        self.refresh_quotas_with_timeout(Command::RefreshQuotas { provider: None });
-    }
-
-    pub(super) fn refresh_provider_quota(self, provider: &str) {
-        self.refresh_quotas_with_timeout(Command::RefreshQuotas {
-            provider: Some(provider.to_owned()),
+    fn refresh_quotas(self, provider: Option<String>) {
+        if self.pending.get_untracked() {
+            return;
+        }
+        self.request(Command::RefreshQuotas {
+            provider: provider.clone(),
         });
-    }
-
-    fn refresh_quotas_with_timeout(self, command: Command) {
-        self.request(command);
-        self.sync_usage_timeout();
+        if self.pending.get_untracked() {
+            self.pending_usage.set(match provider {
+                Some(id) => vec![id],
+                None => self
+                    .visible_quotas
+                    .with_untracked(|cards| cards.iter().map(|q| q.provider.clone()).collect()),
+            });
+        }
     }
 
     pub(super) fn usage_carousel(self) -> impl IntoElement {
-        let refreshing_all = computed(move || {
-            self.quotas
+        let refreshing = move || {
+            self.visible_quotas
                 .with(|items| items.iter().any(|q| q.status == QuotaStatus::Loading))
-        });
-        let provider_icons = computed(move || {
-            self.provider_icons.with(|icons| {
-                icons
-                    .iter()
-                    .filter(|(_, markup)| nsh_core::svg::size(markup.as_bytes()).is_ok())
-                    .map(|(id, markup)| (id.clone(), ImageSrc::svg_markup(markup)))
-                    .collect::<BTreeMap<_, _>>()
-            })
-        });
-        view()
+        };
+        scroll()
+            .test_id("usage-carousel")
+            .horizontal()
+            .scrollbar(false)
+            .keyboard_taps(KeyboardTaps::Handled)
             .w_full()
-            .flex_row()
-            .items_center()
-            .gap_1()
-            .pl_4()
-            .pr_2()
-            .py_1()
-            .border_b_1()
-            .border_color(MUTED.opacity(0.12))
+            .mt_3()
             .child(
-                text(i18n::usage_title)
-                    .flex_none()
-                    .text_xs()
-                    .text_color(MUTED),
-            )
-            .child(
-                scroll()
-                    .test_id("usage-carousel")
-                    .horizontal()
-                    .scrollbar(false)
-                    .flex_1()
-                    .min_w_0()
-                    .child(
-                        view()
-                            .flex_row()
-                            .items_center()
-                            .gap_1()
-                            .child(when(
-                                move || self.quotas.with(Vec::is_empty),
+                view()
+                    .flex_row()
+                    .items_center()
+                    .gap_3()
+                    .child(each(
+                        self.visible_quotas,
+                        |q: &ProviderQuota| q.provider.clone(),
+                        move |row, _| {
+                            let provider = row.with_untracked(|q| q.provider.clone());
+                            let icon =
+                                peno_provider_icons::svg(&provider).map(ImageSrc::svg_markup);
+                            let source = move || icon.clone();
+                            let reading = computed(move || row.with(chip_reading));
+                            ui::usage_chip(
+                                &format!("usage-chip-{provider}"),
                                 move || {
-                                    text(i18n::usage_loading_chip)
-                                        .flex_none()
-                                        .text_xs()
-                                        .text_color(MUTED)
-                                        .px_2()
+                                    row.with(|q| {
+                                        let name = i18n::provider_display_name(&q.provider);
+                                        let mut parts = vec![name.clone()];
+                                        match reading.get() {
+                                            Some(ui::Reading::Percent(pct)) => {
+                                                parts.push(i18n::usage_percent_text(pct));
+                                            }
+                                            Some(ui::Reading::Balance(amount)) => {
+                                                parts.push(amount)
+                                            }
+                                            None => {}
+                                        }
+                                        match q.status {
+                                            QuotaStatus::Loading => {
+                                                parts.push(i18n::usage_loading_chip().into())
+                                            }
+                                            QuotaStatus::Error => parts.push(
+                                                i18n::usage_error_detail(&name, q.error.as_ref()),
+                                            ),
+                                            QuotaStatus::Ready => {}
+                                        }
+                                        parts.join(" · ")
+                                    })
                                 },
-                            ))
-                            .child(each(
-                                move || self.quotas.get(),
-                                |quota: &ProviderQuota| quota.provider.clone(),
-                                move |quota, _| {
-                                    dynamic(move || usage_chip(quota, provider_icons, self))
+                                i18n::provider_short_name(&provider),
+                                source,
+                                reading,
+                                move || row.with(|q| q.status),
+                                move || {
+                                    dismiss_keyboard();
+                                    self.usage_sheet.set(Some(provider.clone()));
                                 },
-                            )),
-                    ),
+                            )
+                        },
+                    ))
+                    // Keep refresh-all reachable beyond the last provider without taking a meter slot.
+                    .child(ui::refresh_all(refreshing, self.pending, move || {
+                        self.refresh_quotas(None)
+                    })),
             )
-            .child(ui::refresh_icon_button(
-                "usage-refresh-all",
-                || i18n::usage_refresh_all().to_owned(),
-                move || refreshing_all.get(),
-                move || self.refresh_all_quotas(),
-            ))
     }
 
-    /// Mounts the detail sheet once on Home; its open state follows `usage_sheet`.
     pub(super) fn usage_detail_sheet(self) -> impl IntoElement {
-        let sheet_open = move || self.usage_sheet.with(|s| Some(s.is_some()));
-        view().child(
-            sheet()
-                .open(sheet_open)
-                .on_open_change(move |event: &SheetEvent| {
-                    if let SheetEvent::OpenChange(open, _) = event
-                        && !*open
-                    {
-                        self.usage_sheet.set(None);
-                    }
-                })
-                .close_on_swipe(true)
-                .accessibility_label(i18n::usage_title())
-                .backdrop_style(|s| s.bg(INK.opacity(0.32)))
-                .child(when(
-                    move || self.usage_sheet.with(|s| s.is_some()),
-                    move || self.usage_detail_content(),
-                )),
-        )
+        sheet()
+            .open(move || self.usage_sheet.with(|s| Some(s.is_some())))
+            .on_open_change(move |event: &SheetEvent| {
+                if let SheetEvent::OpenChange(false, _) = event {
+                    self.usage_sheet.set(None);
+                }
+            })
+            .close_on_swipe(true)
+            .accessibility_label(i18n::usage_title())
+            .backdrop_style(|s| s.bg(VIEWER.opacity(0.46)))
+            .child(when(
+                move || self.usage_sheet.with(Option::is_some),
+                move || self.usage_detail_content(),
+            ))
     }
 
     fn usage_detail_content(self) -> impl IntoElement {
         let clock = signal(now_ms());
         set_interval(Duration::from_secs(30), move || clock.set(now_ms()));
-        let provider_icons = computed(move || {
-            self.provider_icons.with(|icons| {
-                icons
-                    .iter()
-                    .filter(|(_, markup)| nsh_core::svg::size(markup.as_bytes()).is_ok())
-                    .map(|(id, markup)| (id.clone(), ImageSrc::svg_markup(markup)))
-                    .collect::<BTreeMap<_, _>>()
-            })
+        let current = computed(move || {
+            let provider = self.usage_sheet.get()?;
+            self.visible_quotas
+                .with(|items| items.iter().find(|q| q.provider == provider).cloned())
         });
         view()
+            .test_id("usage-sheet")
             .w_full()
-            .pl_safe_area_plus(px(20.))
-            .pr_safe_area_plus(px(20.))
-            .pt_2()
-            .pb_safe_area_plus(px(20.))
-            .rounded_t(px(28.))
+            .min_h(|| px((window().height.0 - safe_area().top.0 - 12.).clamp(0., 514.)))
+            .max_h(|| px((window().height.0 - safe_area().top.0 - 12.).max(0.)))
+            .pl_safe_area_plus(px(22.))
+            .pr_safe_area_plus(px(22.))
+            .pt(px(10.))
+            .pb_safe_area_plus(px(10.))
+            .rounded_t(px(26.))
             .bg(PAPER)
-            .flex_col()
-            .gap_4()
-            .child(
-                view()
-                    .w_full()
-                    .items_center()
-                    .accessibility_elements_hidden(true)
-                    .child(
-                        view()
-                            .w(px(36.))
-                            .h(px(5.))
-                            .rounded_full()
-                            .bg(MUTED.opacity(0.28)),
-                    ),
-            )
-            .child(dynamic(move || {
-                let Some(provider_id) = self.usage_sheet.get() else {
-                    return view().w_full().into_element();
-                };
-                let found = self
-                    .quotas
-                    .with(|items| items.iter().find(|q| q.provider == provider_id).cloned());
-                let Some(item) = found else {
-                    return text(i18n::usage_loading_chip)
+            .gap_3()
+            .child(ui::heading(move || self.usage_sheet.set(None)))
+            .child(each(
+                move || current.get().into_iter().collect::<Vec<_>>(),
+                |q: &ProviderQuota| q.provider.clone(),
+                move |quota, _| self.provider_details(quota, clock),
+            ))
+            .child(when(
+                move || current.with(Option::is_none),
+                || {
+                    text(|| tr("Usage unavailable", "用量不可用"))
                         .text_sm()
                         .text_color(MUTED)
-                        .into_element();
-                };
-                detail_card(provider_id, item, provider_icons, clock, self).into_element()
-            }))
+                },
+            ))
+    }
+
+    fn provider_details(
+        self,
+        quota: ReadSignal<ProviderQuota>,
+        clock: Signal<u64>,
+    ) -> impl IntoElement {
+        let provider = quota.with_untracked(|q| q.provider.clone());
+        let name = i18n::provider_display_name(&provider);
+        let icon = peno_provider_icons::svg(&provider).map(ImageSrc::svg_markup);
+        let source = move || icon.clone();
+        let status = move || quota.with(|q| q.status);
+        let account = computed(move || quota.with(|q| q.account.clone().filter(|s| !s.is_empty())));
+        let metadata = computed(move || {
+            quota.with(|q| {
+                let updated = q.updated_at_ms.map(|time| {
+                    let age = clock.get().saturating_sub(time) / 1000;
+                    format!(
+                        "{} {}",
+                        i18n::usage_updated_label(),
+                        i18n::usage_ago_label(age)
+                    )
+                });
+                [q.plan.clone().filter(|s| !s.is_empty()), updated]
+                    .into_iter()
+                    .flatten()
+                    .collect::<Vec<_>>()
+                    .join("  ·  ")
+            })
+        });
+        let identity = view()
+            .w_full()
+            .flex_row()
+            .items_center()
+            .gap_3()
+            .child(ui::provider_icon(source, &name, 34.))
+            .child(
+                view()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_1()
+                    .child(
+                        text(name.clone())
+                            .text_size(px(17.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(INK),
+                    )
+                    .child(when(
+                        move || !metadata.with(String::is_empty),
+                        move || text(move || metadata.get()).text_sm().text_color(MUTED),
+                    ))
+                    .child(when(
+                        move || account.with(Option::is_some),
+                        move || {
+                            text(move || account.get().unwrap_or_default())
+                                .text_sm()
+                                .text_color(MUTED)
+                        },
+                    )),
+            );
+        let error_id = format!("usage-error-{provider}");
+        let window_provider = provider.clone();
+        let action_id = provider.clone();
+        let windows = view()
+            .w_full()
+            .px(px(2.))
+            .py_2()
+            .gap_6()
+            .child(identity)
+            .child(each(
+                move || quota.with(|q| q.windows.clone()),
+                |w: &QuotaWindow| w.id.clone(),
+                move |window, _| {
+                    let id = format!(
+                        "usage-window-{window_provider}-{}",
+                        window.with_untracked(|w| w.id.clone())
+                    );
+                    window_row(&id, window, clock)
+                },
+            ))
+            .child(when(
+                move || quota.with(|q| q.windows.is_empty() && q.status != QuotaStatus::Error),
+                move || {
+                    text(move || match status() {
+                        QuotaStatus::Loading => tr("Loading usage…", "正在读取用量…"),
+                        _ => tr(
+                            "No usage limits reported for this plan.",
+                            "此套餐未返回用量限额。",
+                        ),
+                    })
+                    .text_sm()
+                    .text_color(MUTED)
+                },
+            ))
+            .child(when(
+                move || status() == QuotaStatus::Error,
+                move || {
+                    let name = name.clone();
+                    text(move || {
+                        quota.with(|q| {
+                            if matches!(q.error, Some(QuotaError::Timeout)) && !q.windows.is_empty()
+                            {
+                                i18n::usage_refresh_timeout().to_owned()
+                            } else {
+                                i18n::usage_error_detail(&name, q.error.as_ref())
+                            }
+                        })
+                    })
+                    .test_id(&error_id)
+                    .text_sm()
+                    .text_color(RED)
+                    .accessibility_live_region(|| nsh_core::LiveRegion::Polite)
+                },
+            ));
+        view()
+            .test_id(&format!("usage-detail-{provider}"))
+            .w_full()
+            .min_h_0()
+            .flex_grow(1.)
+            .flex_shrink(1.)
+            .gap_4()
+            .child(
+                scroll()
+                    .test_id("usage-windows")
+                    .w_full()
+                    .flex_grow(1.)
+                    .flex_shrink(1.)
+                    .min_h_0()
+                    .child(windows),
+            )
+            .child(ui::refresh_provider(
+                &provider,
+                status,
+                self.pending,
+                move || self.refresh_quotas(Some(action_id.clone())),
+            ))
     }
 }
 
-fn usage_chip(
-    row: ReadSignal<ProviderQuota>,
-    provider_icons: Memo<BTreeMap<String, ImageSrc>>,
-    chat: Chat,
-) -> impl IntoElement {
-    let provider_id = row.get_untracked().provider.clone();
-    let icon_key = provider_id.clone();
-    let source = computed(move || provider_icons.with(|icons| icons.get(&icon_key).cloned()));
-    let chip_id = provider_id.clone();
-    ui::usage_chip(
-        format!("usage-chip-{provider_id}"),
-        move || {
-            row.with(|q| {
-                let name = i18n::provider_display_name(&q.provider);
-                match peak_used(q) {
-                    Some(pct) => format!("{name}: {}", i18n::usage_percent_text(pct)),
-                    None => name,
-                }
-            })
-        },
-        move || chat.usage_sheet.set(Some(chip_id.clone())),
-        view()
-            .flex_row()
-            .items_center()
-            .gap_1()
-            .child(dynamic(move || match source.get() {
-                Some(src) => svg(src)
-                    .size(px(15.))
-                    .flex_none()
-                    .text_color(MUTED)
-                    .into_element(),
-                None => view()
-                    .w(px(4.))
-                    .h(px(4.))
-                    .rounded_full()
-                    .bg(MUTED)
-                    .into_element(),
-            }))
-            .child(
-                text(move || {
-                    i18n::provider_short_name(&row.with_untracked(|q| q.provider.clone()))
-                })
-                .text_xs()
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(INK),
-            )
-            .child(dynamic(move || {
-                let item = row.get();
-                if item.status == QuotaStatus::Loading && item.windows.is_empty() {
-                    return text("…").text_xs().text_color(MUTED).into_element();
-                }
-                if item.status == QuotaStatus::Error && item.windows.is_empty() {
-                    return text("!")
-                        .text_xs()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(RED)
-                        .into_element();
-                }
-                match peak_used(&item) {
-                    Some(pct) => view()
-                        .flex_row()
-                        .items_center()
-                        .gap_1()
-                        .child(
-                            view()
-                                .size(px(5.))
-                                .rounded_full()
-                                .flex_none()
-                                .bg(ui::percent_color(pct)),
-                        )
-                        .child(text(format!("{pct}%")).tabular_nums().text_xs().text_color(
-                            if pct >= 90 {
-                                ui::percent_color(pct)
-                            } else {
-                                MUTED
-                            },
-                        ))
-                        .into_element(),
-                    None => text("—").text_xs().text_color(MUTED).into_element(),
-                }
-            })),
-    )
-}
-
-fn detail_card(
-    provider: String,
-    item: ProviderQuota,
-    provider_icons: Memo<BTreeMap<String, ImageSrc>>,
+fn window_row(
+    id: &str,
+    row: ReadSignal<QuotaWindow>,
     clock: Signal<u64>,
-    chat: Chat,
-) -> impl IntoElement {
-    let name = i18n::provider_display_name(&provider);
-    let src = provider_icons.with_untracked(|icons| icons.get(&provider).cloned());
-    let windows = item.windows.clone();
-    let has_windows = !windows.is_empty();
-    let loading = item.status == QuotaStatus::Loading;
-    let status = item.status;
-    let error = item.error.clone();
-    let updated = item.updated_at_ms;
-    let account = item.account.clone();
-    let plan = item.plan.clone();
-    let icon_fallback = name.chars().next().unwrap_or('?');
-    let name_for_refresh = name.clone();
-    let provider_refresh = provider.clone();
-    let error_provider = provider.clone();
+) -> nsh_core::element::View {
+    let label = move || row.with(|w| i18n::usage_window_label(&w.id, w.label.as_deref()));
+    let value = move || row.with(percent);
+    let reset = move || i18n::usage_reset(clock.get(), row.with(|w| w.resets_at_ms));
+    let stack = move || font_scale() > 1.3 || value().is_none();
     view()
-        .test_id(&format!("usage-detail-{provider}"))
+        .test_id(id)
         .w_full()
-        .flex_col()
         .gap_3()
-        .child(
-            view()
-                .w_full()
-                .flex_row()
-                .items_center()
-                .gap_3()
-                .accessibility_elements_hidden(false)
-                .child(match src {
-                    Some(src) => view()
-                        .size(px(44.))
-                        .flex_none()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(13.))
-                        .bg(PANEL)
-                        .border_1()
-                        .border_color(MUTED.opacity(0.14))
-                        .child(svg(src).size(px(24.)).text_color(INK))
-                        .into_element(),
-                    None => view()
-                        .size(px(44.))
-                        .flex_none()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(13.))
-                        .bg(ACCENT_TINT)
-                        .child(
-                            text(icon_fallback.to_string())
-                                .text_base()
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(BLUE),
-                        )
-                        .into_element(),
-                })
-                .child(
-                    view()
-                        .flex_1()
-                        .min_w_0()
-                        .flex_row()
-                        .items_center()
-                        .gap_2()
-                        .child(
-                            text(name.clone())
-                                .text_base()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(INK),
-                        )
-                        .child(when(
-                            {
-                                let has_plan = plan.is_some();
-                                move || has_plan
-                            },
-                            {
-                                let plan_for_badge = plan.clone();
-                                move || ui::plan_badge(plan_for_badge.clone().unwrap_or_default())
-                            },
-                        )),
-                )
-                .child(ui::refresh_icon_button(
-                    &format!("usage-refresh-{provider_refresh}"),
-                    move || {
-                        format!(
-                            "{} {} {}",
-                            i18n::usage_refresh(),
-                            name_for_refresh,
-                            i18n::usage_title()
-                        )
-                    },
-                    move || loading,
-                    move || chat.refresh_provider_quota(&provider_refresh),
-                )),
-        )
-        .child(when(
-            {
-                let has_account = account.as_ref().is_some_and(|a| !a.is_empty());
-                move || updated.is_some() || has_account
-            },
-            {
-                let account_for_label = account.clone();
-                move || {
-                    let mut parts = Vec::new();
-                    if let Some(a) = account_for_label.clone().filter(|a| !a.is_empty()) {
-                        parts.push(a);
-                    }
-                    if let Some(updated) = updated {
-                        parts.push(format!(
-                            "{} {}",
-                            i18n::usage_updated_label(),
-                            i18n::usage_ago_label(now_ms().saturating_sub(updated) / 1000)
-                        ));
-                    }
-                    text(parts.join(" · ")).text_xs().text_color(MUTED)
-                }
-            },
-        ))
-        .when(has_windows, |v| {
-            let mut rows = view().w_full().flex_col().gap_3();
-            for window in windows {
-                rows = rows.child(window_row(&error_provider, window, clock));
-            }
-            let banner = if status == QuotaStatus::Error {
-                Some(error_row(&error_provider, &name, error.as_ref(), chat))
-            } else {
-                None
-            };
-            v.when(banner.is_some(), move |v| v.child(banner.unwrap()))
-                .child(rows)
-        })
-        .when(!has_windows && loading, |v| {
-            v.child(
-                text(|| tr("Loading usage…", "正在读取用量…"))
-                    .text_sm()
-                    .text_color(MUTED),
-            )
-        })
-        .when(!has_windows && status == QuotaStatus::Error, |v| {
-            v.child(error_row(&error_provider, &name, error.as_ref(), chat))
-        })
-        .when(has_windows, move |v| {
-            let refresh_provider = provider.clone();
-            v.child(
-                button()
-                    .test_id(&format!("usage-refresh-detail-{refresh_provider}"))
-                    .w_full()
-                    .h(px(48.))
-                    .rounded(px(14.))
-                    .items_center()
-                    .justify_center()
-                    .transition_colors()
-                    .duration(120.)
-                    .bg(BLUE_BUTTON)
-                    .active(|s| s.opacity(0.8))
-                    .focus_visible(|s| s.outline(px(2.)).outline_color(BLUE))
-                    .disabled(move || loading)
-                    .disabled_style(|s| s.opacity(0.55))
-                    .accessibility_label(move || {
-                        Some(SharedString::from(i18n::usage_refresh_all()))
-                    })
-                    .on_press(move || chat.refresh_provider_quota(&provider))
-                    .child(
-                        text(i18n::usage_refresh())
-                            .text_base()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(BUTTON_TEXT),
-                    ),
-            )
-        })
-        .when(!has_windows && status == QuotaStatus::Ready, |v| {
-            v.child(
-                text(|| {
-                    tr(
-                        "No usage limits reported for this plan.",
-                        "此套餐未返回用量限额。",
-                    )
-                })
-                .text_sm()
-                .text_color(MUTED),
-            )
-        })
-}
-
-fn error_row(
-    provider: &str,
-    name: &str,
-    error: Option<&QuotaError>,
-    chat: Chat,
-) -> impl IntoElement {
-    let provider_id = provider.to_owned();
-    let name_owned = name.to_owned();
-    view()
-        .test_id(&format!("usage-error-{provider}"))
-        .w_full()
-        .flex_row()
-        .items_center()
-        .gap_3()
-        .p_3()
-        .rounded_xl()
-        .bg(RED.opacity(0.08))
-        .child(
-            text(i18n::usage_error_detail(name, error))
-                .flex_1()
-                .min_w_0()
-                .text_sm()
-                .text_color(RED),
-        )
-        .child(
-            button()
-                .test_id(&format!("usage-retry-{provider_id}"))
-                .min_h_11()
-                .px_3()
-                .items_center()
-                .justify_center()
-                .rounded_lg()
-                .accessibility_label(format!("{} {}", i18n::usage_refresh(), name_owned))
-                .on_press(move || chat.refresh_provider_quota(&provider_id))
-                .child(
-                    text(i18n::usage_refresh)
-                        .text_sm()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(BLUE),
-                ),
-        )
-}
-
-fn window_row(provider: &str, window: QuotaWindow, clock: Signal<u64>) -> impl IntoElement {
-    let balance_only = is_balance_only(&window);
-    let pct = window.used_percent.map(percent_int);
-    let label = i18n::usage_window_label(&window.id, window.label.as_deref());
-    let label_for_a11y = label.clone();
-    let resets_at = window.resets_at_ms;
-    let amount_text = window_amount(&window).unwrap_or_default();
-    let provider_id = provider.to_owned();
-    let window_id = window.id.clone();
-    let tone = ui::percent_color(pct.unwrap_or(0));
-    let reset_text = i18n::usage_reset(now_ms(), resets_at);
-    view()
-        .test_id(&format!("usage-window-{provider_id}-{window_id}"))
-        .w_full()
-        .flex_col()
-        .gap_2()
-        .p(px(14.))
-        .rounded(px(16.))
-        .bg(PANEL)
-        .border_1()
-        .border_color(MUTED.opacity(0.12))
+        .py_1()
         .child(
             view()
                 .w_full()
                 .flex_row()
                 .items_center()
                 .gap_2()
+                .style_when(stack, |s| s.flex_col().items_start())
                 .child(
                     text(label)
-                        .flex_1()
                         .min_w_0()
-                        .truncate()
-                        .text_sm()
+                        .text_base()
                         .font_weight(FontWeight::MEDIUM)
-                        .text_color(INK),
+                        .text_color(INK)
+                        .style_when(move || !stack(), |s| s.flex_1())
+                        .style_when(stack, |s| s.w_full()),
                 )
-                .child(when(
-                    move || !balance_only && reset_text.is_some(),
-                    move || {
-                        let _ = clock.get();
-                        text(i18n::usage_reset(now_ms(), resets_at).unwrap_or_default())
-                            .flex_none()
-                            .text_xs()
-                            .text_color(MUTED)
-                    },
-                ))
                 .child(
                     text(move || {
-                        if balance_only {
-                            amount_text.clone()
-                        } else {
-                            pct.map(|v| format!("{v}%")).unwrap_or_else(|| "—".into())
-                        }
+                        value()
+                            .map(|v| format!("{v}%"))
+                            .or_else(|| row.with(window_amount))
+                            .unwrap_or_else(|| "—".into())
                     })
-                    .flex_none()
                     .tabular_nums()
-                    .text_sm()
+                    .text_size(px(17.))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(if balance_only { INK } else { tone }),
+                    .text_color(INK),
                 ),
         )
-        .when(!balance_only, |v| {
-            v.child(ui::usage_bar(
-                pct.unwrap_or(0) as f32,
-                tone,
-                format!(
-                    "{}: {}",
-                    label_for_a11y,
-                    i18n::usage_percent_text(pct.unwrap_or(0))
-                ),
-            ))
-        })
+        .child(dynamic(move || {
+            value().map(|v| {
+                ui::usage_bar(
+                    v,
+                    false,
+                    format!("{}: {}", label(), i18n::usage_percent_text(v)),
+                )
+            })
+        }))
+        .child(when(
+            move || reset().is_some(),
+            move || {
+                text(move || reset().unwrap_or_default())
+                    .text_sm()
+                    .text_color(MUTED)
+            },
+        ))
 }
 
 #[cfg(test)]
@@ -710,12 +537,30 @@ mod tests {
         }
     }
 
+    fn agents(ids: &[&str]) -> Vec<AgentOption> {
+        ids.iter()
+            .map(|id| AgentOption {
+                id: (*id).into(),
+                name: i18n::provider_display_name(id),
+            })
+            .collect()
+    }
+
+    fn usage(quotas: Vec<ProviderQuota>) -> View {
+        View::Usage {
+            quotas,
+            capabilities: usage_caps(),
+        }
+    }
+
     #[component]
     fn ChipFixture() -> impl IntoElement {
         let routes = signal(vec![Route::Home]);
         let chat = Chat::new(routes);
         chat.phase.set(Phase::Online);
+        chat.transport.set(Some(probe::link::Transport::Direct));
         chat.capabilities.set(usage_caps());
+        chat.agents.set(agents(&["claude", "codex", "dsh"]));
         chat.quotas.set(sample_quotas());
         chat.workspaces.set(vec![Workspace {
             id: 1,
@@ -741,9 +586,12 @@ mod tests {
         let sent = signal(Vec::<String>::new());
         spawn(async move {
             while let Some(command) = rx.recv().await {
-                chat.pending.set(false);
                 if let Command::RefreshQuotas { provider } = command {
-                    sent.update(|s| s.push(format!("refresh:{provider:?}")));
+                    batch(|| {
+                        chat.pending.set(false);
+                        chat.apply(usage(sample_quotas()), false);
+                        sent.update(|s| s.push(format!("refresh:{provider:?}")));
+                    });
                 }
             }
         });
@@ -754,7 +602,8 @@ mod tests {
     }
 
     #[test]
-    fn home_shows_compact_chips_first_and_opens_detail_sheet_on_tap() -> Result<(), String> {
+    fn home_shows_compact_meters_between_desktop_and_directory_and_opens_detail_sheet()
+    -> Result<(), String> {
         let mut config = EngineConfig::new(nsh_testing::windowed_root::<ChipFixture>());
         config.viewport = Size::new(px(390.), px(844.));
         config.environment.reduce_motion = true;
@@ -764,29 +613,47 @@ mod tests {
         app.wait_for("id:usage-chip-codex")?;
         app.wait_for("id:usage-chip-dsh")?;
         app.wait_for("id:chat-open-9")?;
-
-        // Low visual weight: the entire strip is less than 60 pt tall.
-        let chip = app.screen().layout("id:usage-chip-claude")?.unwrap().bounds;
-        let carousel = app.screen().layout("id:usage-carousel")?.unwrap().bounds;
+        app.wait_for("id:chat-online-status >> text:Connected  ·  Local network")?;
+        let bounds = |s| app.screen().layout(s).unwrap().unwrap().bounds;
+        let desktop = bounds("id:chat-online-status");
+        let chip = bounds("id:usage-chip-claude");
+        let carousel = bounds("id:usage-carousel");
+        let bar = bounds("id:usage-chip-claude >> id:usage-meter");
+        assert!(desktop.bottom() <= carousel.origin.y);
+        assert_eq!(desktop.origin.x, carousel.origin.x);
+        assert!(carousel.bottom() <= bounds("id:workspace-1").origin.y);
         assert!(
-            carousel.size.height <= px(60.),
+            carousel.size.height <= px(64.),
             "strip stays slim: {carousel:?}"
         );
-        assert!(chip.size.height >= px(44.), "touch target >=44pt: {chip:?}");
-
-        // The chip shows the peak (most constrained) percentage, not every window.
+        assert_eq!(chip.size.height, px(54.));
+        assert_eq!(bar.size.height, px(3.));
+        assert!(bar.origin.y >= bounds("id:usage-chip-claude >> text:Claude").bottom());
+        assert!(chip.right() <= bounds("id:usage-chip-codex").origin.x);
         assert!(app.screen().matches("text:92%")?);
+        assert!(app.screen().matches("text:21%")?);
+        assert!(app.screen().matches("text:DeepSeek")?);
         assert!(!app.screen().matches("text:74%")?);
 
-        // Tapping a chip opens its detail sheet with full windows and plan.
         app.press("id:usage-chip-claude")?;
         app.wait_for("id:usage-detail-claude")?;
         app.wait_for("text:74%")?;
-        app.wait_for("text:Max 5x")?;
+        app.wait_for("text:/Max 5x.*Updated/")?;
+        app.wait_for("text:dev@example.com")?;
+        app.wait_for("id:usage-close")?;
+        let bounds = |s| app.screen().layout(s).unwrap().unwrap().bounds;
+        let progress = bounds("id:usage-window-claude-five_hour >> id:usage-progress");
+        assert_eq!(progress.size.height, px(7.));
+        assert!(
+            progress.bottom()
+                <= bounds("id:usage-window-claude-five_hour >> text:/Resets in/")
+                    .origin
+                    .y
+        );
         let bar = app
             .screen()
-            .accessibility(Some("id:usage-window-claude-five_hour"))?;
-        let bar = bar.unwrap();
+            .accessibility(Some("id:usage-window-claude-five_hour"))?
+            .unwrap();
         let mut stack = vec![&bar];
         let mut found = false;
         while let Some(node) = stack.pop() {
@@ -800,12 +667,179 @@ mod tests {
         app.press("id:usage-refresh-claude")?;
         app.wait_for("text:/refresh:Some/")?;
         app.press("id:usage-refresh-detail-claude")?;
+        app.wait_for("text:/refresh:Some.*refresh:Some/")?;
         app.wait_for("id:usage-detail-claude")?;
         assert!(app.screen().matches("id:chat-open-9")?);
 
         app.back()?;
         app.wait_for_gone("id:usage-detail-claude", Duration::from_secs(2))?;
         app.wait_for("id:usage-chip-claude")?;
+        app.press("id:chat-search-open")?;
+        app.type_text("id:chat-search", "one")?;
+        app.press("id:usage-chip-codex")?;
+        app.wait_for("id:usage-detail-codex")?;
+        app.press("id:usage-close")?;
+        app.wait_for_gone("id:usage-detail-codex", Duration::from_secs(2))?;
+        assert_eq!(app.screen().input_text("id:chat-search")?, Some("one"));
+        app.wait_for("id:chat-open-9")
+    }
+
+    #[component]
+    fn RefreshFixture() -> impl IntoElement {
+        let routes = signal(vec![Route::Home]);
+        let chat = Chat::new(routes);
+        chat.phase.set(Phase::Online);
+        // Only DSH is launchable, but the daemon has a Claude account and later
+        // discovers Codex. The session picker must not determine quota membership.
+        chat.agents.set(agents(&["dsh"]));
+        chat.apply(usage(vec![sample_quotas().remove(0)]), false);
+        let (tx, mut rx) = mpsc::channel(1);
+        chat.commands.replace(Some(tx));
+        spawn(async move {
+            assert_eq!(
+                rx.recv().await,
+                Some(Command::RefreshQuotas { provider: None })
+            );
+            let mut loading = sample_quotas();
+            loading.truncate(2);
+            for card in &mut loading {
+                card.status = QuotaStatus::Loading;
+                card.windows.clear();
+                card.account = None;
+                card.plan = None;
+                card.updated_at_ms = None;
+                card.error = None;
+            }
+            batch(|| {
+                chat.pending.set(false);
+                chat.apply(usage(loading), false);
+            });
+        });
+        view()
+            .flex_1()
+            .child(nav_stack().w_full().flex_1().child(chat.home_page(routes)))
+            .child(button().child(text("Result")).on_press(move || {
+                let mut fresh = sample_quotas();
+                fresh[0].windows[1].used_percent = Some(95.);
+                chat.apply(usage(fresh), false);
+            }))
+            .child(button().child(text("Sign out")).on_press(move || {
+                chat.apply(usage(Vec::new()), false);
+            }))
+    }
+
+    #[test]
+    fn refresh_all_follows_daemon_accounts_not_launchable_agents() -> Result<(), String> {
+        let mut config = EngineConfig::new(nsh_testing::windowed_root::<RefreshFixture>());
+        config.environment.color_scheme = nsh_engine::ColorScheme::Dark;
+        config.environment.reduce_motion = true;
+        config.viewport = Size::new(px(440.), px(740.));
+        let mut app = Headless::start(config).unwrap();
+        app.wait_for("id:usage-chip-claude >> text:92%")?;
+        assert!(!app.screen().matches("id:usage-chip-dsh")?);
+        let value = app.screen().layout("text:92%")?.unwrap().bounds;
+        app.press("id:usage-refresh-all")?;
+        app.wait_for("id:usage-chip-codex >> id:usage-loading")?;
+        assert!(!app.screen().matches("id:usage-chip-dsh")?);
+        assert!(
+            !app.screen()
+                .matches("id:usage-chip-codex >> id:usage-meter")?
+        );
+        assert!(!app.shows("…") && !app.shows("—"));
+        assert!(
+            app.screen()
+                .matches("id:usage-chip-claude >> id:usage-loading")?
+        );
+        assert!(
+            app.screen()
+                .matches("id:usage-chip-claude >> id:usage-meter")?
+        );
+        assert_eq!(app.screen().layout("text:92%")?.unwrap().bounds, value);
+        let chip = app
+            .screen()
+            .accessibility(Some("id:usage-chip-claude"))?
+            .unwrap();
+        assert!(chip.busy && chip.name.contains("92%") && chip.name.contains("Loading"));
+        assert!(!app.screen().enabled("id:usage-refresh-all")?);
+        app.press("id:usage-chip-claude")?;
+        app.wait_for("id:usage-detail-claude >> text:74%")?;
+        app.wait_for("text:dev@example.com")?;
+        app.wait_for("text:/Max 5x.*Updated/")?;
+        app.press("id:usage-close")?;
+        app.wait_for_gone("id:usage-sheet", Duration::from_secs(2))?;
+        app.press("Result")?;
+        app.wait_for("id:usage-chip-claude >> text:95%")?;
+        app.wait_for("id:usage-chip-codex >> text:21%")?;
+        assert!(!app.screen().matches("id:usage-loading")? && !app.shows("92%"));
+        assert!(app.screen().enabled("id:usage-refresh-all")?);
+        app.press("id:usage-chip-dsh")?;
+        app.wait_for("id:usage-error-dsh")?;
+        app.wait_for("id:usage-retry-dsh")?;
+        app.press("id:usage-close")?;
+        app.wait_for_gone("id:usage-sheet", Duration::from_secs(2))?;
+        app.press("Sign out")?;
+        app.wait_for_gone("id:usage-carousel", Duration::from_secs(2))
+    }
+
+    #[test]
+    fn single_refresh_keeps_balance_and_only_marks_the_requested_agent() -> Result<(), String> {
+        #[component]
+        fn BalanceFixture() -> impl IntoElement {
+            let chat = Chat::new(signal(vec![Route::Home]));
+            chat.agents.set(agents(&["codex", "dsh"]));
+            let mut cards = sample_quotas();
+            let mut balance = cards[1].windows[0].clone();
+            balance.used_percent = None;
+            balance.remaining = Some(12.);
+            balance.unit = Some("cny".into());
+            cards[2].windows = vec![balance];
+            cards[2].status = QuotaStatus::Ready;
+            cards[2].error = None;
+            chat.apply(usage(cards), false);
+            let (tx, mut rx) = mpsc::channel(1);
+            chat.commands.replace(Some(tx));
+            spawn(async move {
+                // Hold the acknowledgement so the test observes local feedback.
+                assert_eq!(
+                    rx.recv().await,
+                    Some(Command::RefreshQuotas {
+                        provider: Some("dsh".into())
+                    })
+                );
+            });
+            view()
+                .flex_1()
+                .child(chat.usage_carousel())
+                .child(chat.usage_detail_sheet())
+                .child(button().child(text("Finish")).on_press(move || {
+                    let mut cards = chat.quotas.get_untracked();
+                    cards[2].windows[0].remaining = Some(10.);
+                    chat.pending.set(false);
+                    chat.apply(usage(cards), false);
+                }))
+        }
+        let mut app = Headless::start(EngineConfig::new(nsh_testing::windowed_root::<
+            BalanceFixture,
+        >()))
+        .unwrap();
+        app.wait_for("id:usage-chip-dsh >> text:¥12")?;
+        assert!(app.screen().matches("id:usage-chip-claude")?);
+        app.press("id:usage-chip-dsh")?;
+        app.press("id:usage-refresh-dsh")?;
+        app.wait_for("Refreshing…")?;
+        app.wait_for("id:usage-detail-dsh >> text:¥12")?;
+        app.press("id:usage-close")?;
+        app.wait_for_gone("id:usage-sheet", Duration::from_secs(2))?;
+        app.wait_for("id:usage-chip-dsh >> id:usage-loading")?;
+        assert!(app.shows("¥12") && app.shows("21%"));
+        assert_eq!(app.screen().count("id:usage-loading")?, 1);
+        assert!(
+            !app.screen()
+                .matches("id:usage-chip-dsh >> id:usage-meter")?
+        );
+        app.press("Finish")?;
+        app.wait_for("id:usage-chip-dsh >> text:¥10")?;
+        assert!(!app.screen().matches("id:usage-loading")?);
         Ok(())
     }
 
@@ -814,23 +848,51 @@ mod tests {
         let routes = signal(vec![Route::Home]);
         let chat = Chat::new(routes);
         chat.phase.set(Phase::Online);
-        chat.capabilities.set(usage_caps());
+        chat.agents.set(agents(&["claude", "codex"]));
         let mut loading = sample_quotas();
         loading[0].status = QuotaStatus::Loading;
         loading[0].error = None;
         loading[1].status = QuotaStatus::Loading;
         loading[1].windows.clear();
         loading[1].updated_at_ms = None;
-        chat.apply(
-            View::Usage {
-                quotas: loading,
-                provider_icons: BTreeMap::new(),
-                capabilities: usage_caps(),
-            },
-            false,
-        );
+        chat.apply(usage(loading), false);
         chat.usage_sheet.set(Some("codex".into()));
         view().flex_1().child(chat.usage_detail_sheet())
+    }
+
+    #[test]
+    fn refresh_timeout_preserves_previous_values_and_a_reachable_retry() -> Result<(), String> {
+        #[component]
+        fn Refreshing() -> impl IntoElement {
+            let chat = Chat::new(signal(vec![Route::Home]));
+            chat.phase.set(Phase::Online);
+            chat.agents.set(agents(&["claude"]));
+            let mut quotas = sample_quotas();
+            quotas[0].status = QuotaStatus::Loading;
+            chat.quotas.set(quotas);
+            chat.sync_usage_timeout();
+            chat.usage_sheet.set(Some("claude".into()));
+            view().flex_1().child(chat.usage_detail_sheet())
+        }
+        let mut cfg = EngineConfig::new(nsh_testing::windowed_root::<Refreshing>());
+        cfg.clock = nsh_engine::Clock::manual(std::time::SystemTime::UNIX_EPOCH);
+        cfg.environment.os = nsh_core::platform::Os::Android;
+        cfg.environment.reduce_motion = true;
+        cfg.environment.safe_area.bottom = px(24.);
+        cfg.viewport = Size::new(px(360.), px(640.));
+        let mut app = Headless::start(cfg).unwrap();
+        let action = "id:usage-refresh-claude";
+        app.wait_for("Refreshing…")?;
+        let before = app.screen().layout(action)?.unwrap().bounds;
+        assert!(!app.screen().enabled(action)?);
+        app.run_for(USAGE_LOADING_TIMEOUT + Duration::from_secs(1))?;
+        app.wait_for("Refresh timed out. Previous values are shown.")?;
+        assert!(app.shows("74%") && app.shows("92%"));
+        assert!(app.screen().enabled(action)?);
+        let retry = app.screen().layout(action)?.unwrap();
+        assert!(!retry.clipped && retry.bounds.bottom() <= px(616.));
+        assert_eq!(before, retry.bounds);
+        Ok(())
     }
 
     #[test]
@@ -842,16 +904,16 @@ mod tests {
         let mut app = Headless::start(config).unwrap();
 
         app.wait_for("id:usage-detail-codex")?;
+        app.wait_for("Refreshing…")?;
+        assert!(!app.screen().enabled("id:usage-refresh-codex")?);
         assert!(
             !app.screen()
                 .matches("text:Usage check timed out. Try again.")?
         );
-
         app.run_for(USAGE_LOADING_TIMEOUT + Duration::from_secs(1))?;
         app.wait_for("text:Usage check timed out. Try again.")?;
         app.wait_for("id:usage-retry-codex")?;
-
-        // Retry button is enabled again once the card leaves Loading.
+        app.wait_for("Retry")?;
         app.press("id:usage-refresh-codex")?;
         Ok(())
     }

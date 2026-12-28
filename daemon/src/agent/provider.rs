@@ -906,6 +906,16 @@ mod tests {
     use super::*;
     use crate::agent::events::AttachmentKind;
 
+    #[test]
+    fn provider_catalog_matches_bundled_icons() {
+        let kinds: Vec<&str> = ALL_PROVIDERS.iter().map(|kind| kind.as_str()).collect();
+        assert_eq!(kinds, peno_provider_icons::PROVIDER_IDS);
+        for kind in ALL_PROVIDERS {
+            assert!(peno_provider_icons::svg(kind.as_str()).is_some());
+            assert_eq!(ProviderKind::from_name(kind.as_str()), Some(*kind));
+        }
+    }
+
     fn capability_flags(kind: ProviderKind) -> [bool; 8] {
         let caps = kind.capabilities();
         [

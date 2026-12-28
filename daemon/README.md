@@ -19,8 +19,8 @@ Implemented:
 - pairing, reconnect/backoff, approval push wake requests and relay session hosting via
   `peno-link`; phone commands, snapshots and attachment frames dispatch directly against the
   daemon session engine without a connected desktop client
-- opt-in LAN direct hosting (off by default; toggle **LAN access** in desktop Settings →
-  Remote connection): a private-address-only WebSocket listener on TCP 6769 (`NSH_PENO_DIRECT_PORT`
+- opt-in LAN direct hosting (off by default; toggle **LAN access** on the desktop **Remote**
+  page): a private-address-only WebSocket listener on TCP 6769 (`NSH_PENO_DIRECT_PORT`
   overrides the port) with mDNS `_peno._tcp` advertisement while enabled, direct pairing and
   resume with the same Noise session as the relay, direct-only credentials without relay fallback
   or push, and revocation that closes matching direct sessions and rejects future direct

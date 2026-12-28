@@ -49,7 +49,10 @@ pub struct StateSnapshot {
     pub http_proxy_bypass: String,
     #[serde(default)]
     pub quotas: Vec<ProviderQuota>,
-    /// Providers whose usage is currently requested and shown.
+    /// Account discovery can be running before the first card is available.
+    #[serde(default)]
+    pub quota_refreshing: bool,
+    /// Providers selected for usage checks, including those without an account.
     #[serde(default)]
     pub quota_enabled_providers: Vec<String>,
     pub sidebar_width: f32,
@@ -321,6 +324,12 @@ impl Store {
             http_proxy,
             http_proxy_bypass,
             quotas,
+            quota_refreshing: !self
+                .quota_refresh_in_flight_signal()
+                .with_untracked(Vec::is_empty)
+                || !self
+                    .quota_refresh_pending_signal()
+                    .with_untracked(Vec::is_empty),
             quota_enabled_providers,
             sidebar_width,
             follow_up_behavior,

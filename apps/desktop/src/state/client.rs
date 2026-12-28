@@ -1,6 +1,6 @@
 //! Desktop daemon client and reactive mirror of daemon-owned state.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Write};
@@ -36,6 +36,8 @@ use super::git::GitCheckout;
 use super::types::*;
 use super::workspace_drop::FolderDropPreview;
 use super::{DEFAULT_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH, MIN_SIDEBAR_WIDTH, SessionId, WorkspaceId};
+
+pub(crate) mod install;
 
 static IN_PROCESS_DAEMONS: LazyLock<Mutex<Vec<peno_daemon::local::Background>>> =
     LazyLock::new(|| Mutex::new(Vec::new()));
@@ -826,18 +828,22 @@ pub(crate) struct StoreInner {
     pub skill_revision: Signal<u64>,
     pub draft_sync_gates: RefCell<HashMap<SessionId, DraftSyncGate>>,
     pub agents: Signal<Vec<AgentStatus>>,
+    installs: HashMap<ProviderKind, install::InstallJob>,
     pub settings_open: Signal<bool>,
     pub settings_tab: Signal<SettingsTab>,
-    pub session_rename_request: Signal<Option<SessionId>>,
+    rename_target: Signal<Option<RenameTarget>>,
     pub sidebar_search_focus_request: Signal<bool>,
     pub workspace_settings: Signal<Option<WorkspaceId>>,
     pub automations: Signal<Vec<Automation>>,
     pub automation_runs: Signal<Vec<AutomationRun>>,
-    pub automations_open: Signal<bool>,
+    main_pane: Signal<MainPane>,
     pub quotas: Signal<Vec<ProviderQuota>>,
+    pub quota_refreshing: Signal<bool>,
     pub quota_enabled_providers: Signal<Vec<ProviderKind>>,
-    pub usage_open: Signal<bool>,
     pub bots: Signal<Vec<Bot>>,
+    bots_open: Signal<bool>,
+    last_bot: Cell<Option<BotId>>,
+    last_project: Cell<Option<WorkspaceId>>,
     pub bot_settings: Signal<Option<BotSettingsTarget>>,
     pub image_preview: Signal<Option<ImagePreview>>,
     pub default_agent: Signal<Option<ProviderKind>>,
@@ -867,7 +873,7 @@ pub(crate) struct StoreInner {
     pub folder_drop_leave_gen: std::cell::Cell<u64>,
     pub workspace_drop_notice: Signal<Option<String>>,
     pub workspace_drop_notice_gen: std::cell::Cell<u64>,
-    pub folder_drop_open_queue: std::sync::Arc<tokio::sync::Mutex<()>>,
+    pub workspace_open_queue: std::sync::Arc<tokio::sync::Mutex<()>>,
     pub composer_focus_request: Signal<Option<(u64, u32)>>,
     pub daemon_error: Signal<Option<String>>,
     pub ipc_worker: IpcWorker,
@@ -946,18 +952,25 @@ impl Store {
                 skill_revision: signal(0),
                 draft_sync_gates: RefCell::new(HashMap::new()),
                 agents: signal(Vec::new()),
+                installs: provider::ALL_PROVIDERS
+                    .iter()
+                    .map(|&kind| (kind, install::InstallJob::new()))
+                    .collect(),
                 settings_open: signal(false),
                 settings_tab: signal(SettingsTab::General),
-                session_rename_request: signal(None),
+                rename_target: signal(None),
                 sidebar_search_focus_request: signal(false),
                 workspace_settings: signal(None),
                 automations: signal(Vec::new()),
                 automation_runs: signal(Vec::new()),
-                automations_open: signal(false),
+                main_pane: signal(MainPane::Chat),
                 quotas: signal(Vec::new()),
+                quota_refreshing: signal(false),
                 quota_enabled_providers: signal(Vec::new()),
-                usage_open: signal(false),
                 bots: signal(Vec::new()),
+                bots_open: signal(false),
+                last_bot: Cell::new(None),
+                last_project: Cell::new(None),
                 bot_settings: signal(None),
                 image_preview: signal(None),
                 default_agent: signal(None),
@@ -991,7 +1004,7 @@ impl Store {
                 folder_drop_leave_gen: std::cell::Cell::new(0),
                 workspace_drop_notice: signal(None),
                 workspace_drop_notice_gen: std::cell::Cell::new(0),
-                folder_drop_open_queue: std::sync::Arc::new(tokio::sync::Mutex::new(())),
+                workspace_open_queue: std::sync::Arc::new(tokio::sync::Mutex::new(())),
                 composer_focus_request: signal(None),
                 daemon_error: signal(None),
                 ipc_worker,
@@ -1117,8 +1130,11 @@ impl Store {
     }
 
     fn call_method_sync(&self, method: &str, args: Value) -> Result<Value, String> {
+        // A synchronous reply can be applied before a previously submitted
+        // async command (such as an install rescan) resumes on the UI thread.
+        let guard = self.next_rpc_snapshot_guard(false);
         let (result, snapshot) = self.ipc_worker().call_sync(method, args)?;
-        self.apply_daemon_snapshot(snapshot);
+        self.apply_rpc_snapshot(snapshot, guard);
         self.set_daemon_error(None);
         result
     }
@@ -1173,7 +1189,7 @@ impl Store {
                 queue_paused,
                 can_steer,
                 steering_id,
-                history_loading: _,
+                history_loading,
             } = session;
             let meta = convert_meta(meta);
             let converted_permission = permission.map(|pending| PendingPermission {
@@ -1198,6 +1214,8 @@ impl Store {
                 let mut meta = meta;
                 let preserve_title = existing.meta.with_untracked(|old| {
                     old.draft
+                        && meta.draft
+                        && meta.title_source == TitleSource::Default
                         && old.title_source == TitleSource::Default
                         && !existing.draft.with_untracked(ComposerDraft::is_empty)
                 });
@@ -1223,10 +1241,12 @@ impl Store {
                 set_if_changed(existing.queue_paused, queue_paused);
                 set_if_changed(existing.can_steer, can_steer);
                 set_if_changed(existing.steering_id, steering_id);
+                set_if_changed(existing.history_loading, history_loading);
                 existing
             } else {
                 self.owner.run(|| SessionModel {
                     id,
+                    history_loading: signal(history_loading),
                     meta: signal(meta),
                     items: signal(Vec::new()),
                     permission: signal(converted_permission),
@@ -1308,6 +1328,14 @@ impl Store {
                     .with(|inner| inner.workspaces.with_untracked(|list| index < list.len()))
             });
             set_if_changed(active, valid);
+            // Restore the directory only on startup. Reconnects and subsequent
+            // snapshots must not take over the user's local navigation.
+            if self.revision_signal().get_untracked() == 0
+                && let Some(bot) = untracked(|| self.daemon_workspace()).and_then(|ws| ws.bot_owner)
+            {
+                self.inner.with(|inner| inner.last_bot.set(Some(bot)));
+                self.inner.with(|inner| inner.bots_open).set(true);
+            }
         }
 
         let agents = snapshot
@@ -1349,6 +1377,7 @@ impl Store {
         let bots: Vec<Bot> = snapshot.bots.into_iter().map(convert_serde).collect();
         set_if_changed(self.inner.with(|inner| inner.bots), bots);
         set_if_changed(self.inner.with(|inner| inner.quotas), snapshot.quotas);
+        set_if_changed(self.quota_refreshing_signal(), snapshot.quota_refreshing);
         let quota_enabled_providers = snapshot
             .quota_enabled_providers
             .iter()
@@ -1574,10 +1603,17 @@ impl Store {
         self.active_workspace_signal().get()
     }
 
-    pub fn active_workspace(&self) -> Option<WorkspaceModel> {
+    fn daemon_workspace(&self) -> Option<WorkspaceModel> {
         let index = self.active_workspace_index()?;
         self.workspaces_signal()
-            .with_untracked(|list| list.get(index).copied())
+            .with(|list| list.get(index).copied())
+    }
+
+    pub fn active_workspace(&self) -> Option<WorkspaceModel> {
+        // An empty directory must not expose the other directory's composer or commands.
+        let bots = self.bots_open();
+        self.daemon_workspace()
+            .filter(|ws| ws.bot_owner.is_some() == bots)
     }
 
     pub fn active_session(&self) -> Option<SessionModel> {
@@ -1644,26 +1680,25 @@ impl Store {
 
     pub fn open_folder_dialog(&self) {
         let store = *self;
-        spawn(async move {
-            if let Ok(Some(path)) = file_dialog()
-                .title(if crate::i18n::chinese() {
-                    "选择项目文件夹"
-                } else {
-                    "Choose Project Folder"
-                })
-                .open_folder()
-                .await
-            {
-                store.add_workspace(path);
-            }
-        });
-    }
-
-    pub fn add_workspace(&self, path: PathBuf) {
-        self.spawn_add_workspace(path, |_, result| {
-            if let Err(error) = result {
-                eprintln!("peno-daemon call add_workspace failed: {error}");
-            }
+        // Present on the initiating window, but keep the answer alive if the
+        // menu or sidebar that launched the picker is rebuilt while it is open.
+        let selection = file_dialog()
+            .title(tr("Choose Project Folder", "选择项目文件夹"))
+            .open_folder();
+        self.owner.run(move || {
+            spawn(async move {
+                match selection.await {
+                    Ok(Some(path)) => store.add_workspace(path),
+                    Ok(None) => {}
+                    Err(error) => {
+                        eprintln!("peno desktop: folder picker failed: {error}");
+                        store.show_workspace_drop_notice(tr(
+                            "Could not open the folder picker. Try dragging a folder into the window.",
+                            "无法打开文件夹选择器，请尝试将文件夹拖入窗口。",
+                        ));
+                    }
+                }
+            });
         });
     }
 
@@ -1673,6 +1708,7 @@ impl Store {
 
     pub(crate) fn folder_drop_blocked(&self) -> bool {
         self.image_preview_signal().get_untracked().is_some()
+            || self.rename_target().get_untracked().is_some()
             || self.workspace_settings_signal().get_untracked().is_some()
             || self.bot_settings_signal().get_untracked().is_some()
     }
@@ -1767,42 +1803,44 @@ impl Store {
         });
     }
 
-    pub(crate) fn open_dropped_workspace(
-        &self,
-        path: PathBuf,
-        completion: impl FnOnce(Result<bool, String>) + 'static,
-    ) {
-        self.spawn_add_workspace(path, move |_, result| completion(result));
-    }
-
-    fn spawn_add_workspace(
-        &self,
-        path: PathBuf,
-        completion: impl FnOnce(Store, Result<bool, String>) + 'static,
-    ) {
+    /// Folder picks and drops share one ordered queue and the same feedback.
+    pub fn add_workspace(&self, path: PathBuf) {
         let store = *self;
-        let queue = self
-            .inner
-            .with(|inner| inner.folder_drop_open_queue.clone());
-        let owner = self.owner;
-        owner.run(move || {
+        let queue = self.inner.with(|inner| inner.workspace_open_queue.clone());
+        self.owner.run(move || {
             spawn(async move {
                 let _guard = queue.lock().await;
-                let outcome = store
+                // The subscription may deliver the new workspace before the call returns.
+                let previous = store.workspaces_signal().get_untracked();
+                let result = store
                     .call_method("add_workspace", json!({ "path": path.to_string_lossy() }))
                     .await;
-                let result = match outcome {
-                    Ok(value) => {
-                        let opened = value.as_bool().unwrap_or(true);
-                        if opened {
-                            store.close_automations();
-                            store.close_usage();
+                batch(|| {
+                    match result {
+                        Ok(Value::Bool(true)) => {
+                            store.show_directory(false);
+                            if store.active_workspace().is_some_and(|ws| previous.contains(&ws)) {
+                                store.show_workspace_drop_notice(tr(
+                                    "Workspace already open. Switched to it.",
+                                    "工作区已打开，已切换到该工作区。",
+                                ));
+                            } else {
+                                store.dismiss_workspace_drop_notice();
+                            }
                         }
-                        Ok(opened)
+                        Ok(_) => store.show_workspace_drop_notice(tr(
+                            "Could not open folder.",
+                            "无法打开文件夹。",
+                        )),
+                        Err(error) => {
+                            eprintln!("peno-daemon call add_workspace failed: {error}");
+                            store.show_workspace_drop_notice(tr(
+                                "Could not open folder. Check that the Peno service is running and try again.",
+                                "无法打开文件夹。请确认 Peno 后台服务正在运行后重试。",
+                            ));
+                        }
                     }
-                    Err(error) => Err(error),
-                };
-                completion(store, result);
+                });
             });
         });
     }
@@ -2061,15 +2099,67 @@ impl Store {
         });
     }
 
+    fn show_directory(&self, bots: bool) {
+        // The directory binding reads the store synchronously when these signals change.
+        batch(|| {
+            self.inner.with(|inner| inner.bots_open).set(bots);
+            self.main_pane_signal().set(MainPane::Chat);
+        });
+    }
+
+    pub(crate) fn bots_open(&self) -> bool {
+        self.inner.with(|inner| inner.bots_open.get())
+    }
+
+    pub(crate) fn open_sessions(&self) {
+        self.show_directory(false);
+        if self
+            .daemon_workspace()
+            .is_some_and(|ws| ws.bot_owner.is_some())
+        {
+            let last = self.inner.with(|inner| inner.last_project.get());
+            let project = self.workspaces_signal().with_untracked(|list| {
+                list.iter()
+                    .filter(|ws| ws.bot_owner.is_none())
+                    .max_by_key(|ws| Some(ws.id) == last)
+                    .copied()
+            });
+            if let Some(ws) = project {
+                if let Some(id) = ws.active.get_untracked() {
+                    self.select_in_workspace(ws, id);
+                } else {
+                    self.new_session_in_workspace(ws);
+                }
+            }
+        }
+    }
+
+    pub(crate) fn open_bots(&self) {
+        self.show_directory(true);
+        if let Some(ws) = self.daemon_workspace() {
+            if ws.bot_owner.is_some() {
+                return;
+            }
+            self.inner.with(|inner| inner.last_project.set(Some(ws.id)));
+        }
+        let last = self.inner.with(|inner| inner.last_bot.get());
+        if let Some(id) = last.filter(|&id| self.bot(id).is_some()) {
+            let store = *self;
+            self.owner.run(move || {
+                spawn(async move {
+                    store.open_bot(id).await;
+                });
+            });
+        }
+    }
+
     pub fn new_session(&self) {
-        self.close_automations();
-        self.close_usage();
+        self.show_directory(false);
         self.call_or_log("new_session", json!({}));
     }
 
     pub fn new_session_in_workspace(&self, workspace: WorkspaceModel) {
-        self.close_automations();
-        self.close_usage();
+        self.show_directory(false);
         self.call_or_log(
             "new_session_in_workspace",
             json!({ "workspace": workspace.id }),
@@ -2077,8 +2167,7 @@ impl Store {
     }
 
     pub fn select_in_workspace(&self, workspace: WorkspaceModel, session_id: SessionId) {
-        self.close_automations();
-        self.close_usage();
+        self.show_directory(workspace.bot_owner.is_some());
         self.call_or_log(
             "select_in_workspace",
             json!({ "workspace": workspace.id, "session": session_id }),
@@ -2089,15 +2178,15 @@ impl Store {
         let store = *self;
         self.owner.run(move || {
             drop(spawn(async move {
-                if store
+                if let Ok(Value::Bool(true)) = store
                     .call_method("focus_session", json!({ "session": session_id }))
                     .await
-                    .ok()
-                    .and_then(|value| value.as_bool())
-                    .unwrap_or(false)
                 {
-                    store.close_automations();
-                    store.close_usage();
+                    store.show_directory(
+                        store
+                            .daemon_workspace()
+                            .is_some_and(|ws| ws.bot_owner.is_some()),
+                    );
                 }
             }));
         });
@@ -2126,39 +2215,48 @@ impl Store {
         let Some(workspace) = self.active_workspace() else {
             return;
         };
-        let Some(session) = self.active_session() else {
-            return;
-        };
+        if let Some(session) = self.active_session() {
+            self.confirm_delete_session_in(workspace, session);
+        }
+    }
+
+    pub(crate) fn confirm_delete_session_in(
+        &self,
+        workspace: WorkspaceModel,
+        session: SessionModel,
+    ) {
         let session_id = session.id;
         let title = session.meta.with_untracked(|meta| meta.title.clone());
         let store = *self;
-        spawn(async move {
-            let answer = nsh_core::element::dialog(AlertDialogRequest {
-                id: 0,
-                title: Some(tr("Delete session?", "删除会话？")),
-                message: Some(if crate::i18n::chinese() {
-                    format!("“{title}”将被永久删除，此操作无法撤销。")
-                } else {
-                    format!("“{title}” will be permanently deleted. This cannot be undone.")
-                }),
-                buttons: vec![
-                    DialogButton {
-                        text: tr("Cancel", "取消"),
-                        style: DialogButtonStyle::Cancel,
-                    },
-                    DialogButton {
-                        text: tr("Delete", "删除"),
-                        style: DialogButtonStyle::Destructive,
-                    },
-                ],
-                cancelable: true,
-                sheet: false,
-                input: None,
+        self.owner.run(move || {
+            spawn(async move {
+                let answer = nsh_core::element::dialog(AlertDialogRequest {
+                    id: 0,
+                    title: Some(tr("Delete session?", "删除会话？")),
+                    message: Some(if crate::i18n::chinese() {
+                        format!("“{title}”将被永久删除，此操作无法撤销。")
+                    } else {
+                        format!("“{title}” will be permanently deleted. This cannot be undone.")
+                    }),
+                    buttons: vec![
+                        DialogButton {
+                            text: tr("Cancel", "取消"),
+                            style: DialogButtonStyle::Cancel,
+                        },
+                        DialogButton {
+                            text: tr("Delete", "删除"),
+                            style: DialogButtonStyle::Destructive,
+                        },
+                    ],
+                    cancelable: true,
+                    sheet: false,
+                    input: None,
+                })
+                .await;
+                if answer.index == 1 {
+                    store.delete_session_in(workspace, session_id);
+                }
             })
-            .await;
-            if answer.index == 1 {
-                store.delete_session_in(workspace, session_id);
-            }
         });
     }
 
@@ -2893,14 +2991,17 @@ impl Store {
         );
     }
 
-    pub fn is_status_selectable(&self, status: &AgentStatus) -> bool {
-        status.enabled
-            && (status.installed
-                || self
-                    .agent_launch_signal()
-                    .get()
+    pub(crate) fn has_agent_command(&self, status: &AgentStatus) -> bool {
+        status.installed
+            || self.agent_launch_signal().with(|configs| {
+                configs
                     .get(&status.kind)
-                    .is_some_and(LaunchConfig::has_command))
+                    .is_some_and(LaunchConfig::has_command)
+            })
+    }
+
+    pub fn is_status_selectable(&self, status: &AgentStatus) -> bool {
+        status.enabled && self.has_agent_command(status)
     }
 
     pub fn is_agent_available(&self, kind: ProviderKind) -> bool {
@@ -2983,18 +3084,15 @@ impl Store {
         }
     }
 
-    pub fn session_rename_request_signal(&self) -> Signal<Option<SessionId>> {
-        self.inner.with(|inner| inner.session_rename_request)
+    pub(crate) fn rename_target(&self) -> Signal<Option<RenameTarget>> {
+        self.inner.with(|inner| inner.rename_target)
     }
 
     pub fn request_rename_active_session(&self) {
-        if let Some(session) = self.active_session() {
-            self.session_rename_request_signal().set(Some(session.id));
+        if let (Some(workspace), Some(session)) = (self.active_workspace(), self.active_session()) {
+            self.rename_target()
+                .set(Some(RenameTarget::Session(workspace.id, session.id)));
         }
-    }
-
-    pub fn clear_session_rename_request(&self) {
-        self.session_rename_request_signal().set(None);
     }
 
     pub fn sidebar_search_focus_request_signal(&self) -> Signal<bool> {
@@ -3002,6 +3100,9 @@ impl Store {
     }
 
     pub fn request_sidebar_search_focus(&self) {
+        if self.main_pane_signal().get_untracked() == MainPane::Remote {
+            self.open_sessions();
+        }
         self.sidebar_search_focus_request_signal().set(true);
     }
 
@@ -3029,38 +3130,34 @@ impl Store {
         self.inner.with(|inner| inner.automation_runs)
     }
 
-    pub fn automations_open_signal(&self) -> Signal<bool> {
-        self.inner.with(|inner| inner.automations_open)
+    pub(crate) fn main_pane_signal(&self) -> Signal<MainPane> {
+        self.inner.with(|inner| inner.main_pane)
     }
 
     pub fn quotas_signal(&self) -> Signal<Vec<ProviderQuota>> {
         self.inner.with(|inner| inner.quotas)
     }
 
+    pub fn quota_refreshing_signal(&self) -> Signal<bool> {
+        self.inner.with(|inner| inner.quota_refreshing)
+    }
+
     pub fn quota_enabled_providers_signal(&self) -> Signal<Vec<ProviderKind>> {
         self.inner.with(|inner| inner.quota_enabled_providers)
     }
 
-    pub fn usage_open_signal(&self) -> Signal<bool> {
-        self.inner.with(|inner| inner.usage_open)
-    }
-
     pub fn open_usage(&self) {
-        self.automations_open_signal().set(false);
-        self.usage_open_signal().set(true);
-    }
-
-    pub fn close_usage(&self) {
-        self.usage_open_signal().set(false);
+        self.main_pane_signal().set(MainPane::Usage);
     }
 
     pub fn toggle_usage(&self) {
-        let open = self.usage_open_signal().with_untracked(|open| *open);
-        if open {
-            self.close_usage();
-        } else {
-            self.open_usage();
-        }
+        self.main_pane_signal().update(|pane| {
+            *pane = if *pane == MainPane::Usage {
+                MainPane::Chat
+            } else {
+                MainPane::Usage
+            };
+        });
     }
 
     pub fn refresh_quotas(&self) {
@@ -3079,21 +3176,7 @@ impl Store {
     }
 
     pub fn open_automations(&self) {
-        self.usage_open_signal().set(false);
-        self.automations_open_signal().set(true);
-    }
-
-    pub fn close_automations(&self) {
-        self.automations_open_signal().set(false);
-    }
-
-    pub fn toggle_automations(&self) {
-        let open = self.automations_open_signal().with_untracked(|open| *open);
-        if open {
-            self.close_automations();
-        } else {
-            self.open_automations();
-        }
+        self.main_pane_signal().set(MainPane::Schedule);
     }
 
     pub fn automation_runs_for(&self, id: u64) -> Vec<AutomationRun> {
@@ -3188,14 +3271,21 @@ impl Store {
 
     pub fn delete_bot(&self, id: BotId) {
         self.call_or_log("delete_bot", json!({ "id": id }));
+        if self.bot(id).is_none() {
+            self.close_bot_settings();
+        }
     }
 
     pub async fn open_bot(&self, bot_id: BotId) -> bool {
-        self.call_method("open_bot", json!({ "id": bot_id }))
-            .await
-            .ok()
-            .and_then(|value| value.as_bool())
-            .unwrap_or(false)
+        let opened = matches!(
+            self.call_method("open_bot", json!({ "id": bot_id })).await,
+            Ok(Value::Bool(true))
+        );
+        if opened {
+            self.inner.with(|inner| inner.last_bot.set(Some(bot_id)));
+            self.show_directory(true);
+        }
+        opened
     }
 
     pub fn bot_sessions(&self, bot_id: BotId) -> Vec<BotSessionRef> {
@@ -3317,6 +3407,7 @@ mod tests {
             http_proxy: String::new(),
             http_proxy_bypass: String::new(),
             quotas: Vec::new(),
+            quota_refreshing: false,
             quota_enabled_providers: Vec::new(),
             sidebar_width: 240.0,
             follow_up_behavior: FollowUpBehavior::Queue,
@@ -4055,6 +4146,7 @@ mod tests {
         let store = Store::build(dir, false);
         let session = store.owner.run(|| SessionModel {
             id: 1,
+            history_loading: signal(false),
             meta: signal(SessionMeta {
                 title: "New Session".to_owned(),
                 title_source: TitleSource::Default,

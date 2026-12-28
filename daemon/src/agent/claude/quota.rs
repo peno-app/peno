@@ -27,10 +27,18 @@ struct Credentials {
 }
 
 pub fn fetch(proxy: Option<&ProxyConfig>) -> ProviderQuota {
+    fetch_reporting(proxy, || {})
+}
+
+pub(crate) fn fetch_reporting(
+    proxy: Option<&ProxyConfig>,
+    configured: impl FnOnce(),
+) -> ProviderQuota {
     let credentials = match read_default_credentials() {
         Ok(credentials) => credentials,
         Err(error) => return ProviderQuota::error(ProviderKind::Claude, error),
     };
+    configured();
     fetch_with(&api_base(), credentials, now_ms(), proxy)
 }
 

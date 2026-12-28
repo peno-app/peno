@@ -2,6 +2,7 @@ use super::*;
 use nsh_core::platform::Locale;
 use nsh_engine::{ColorScheme, EngineConfig};
 use nsh_testing::Headless;
+use probe::app::Workspace;
 
 fn snapshot(id: &str) -> View {
     View::Sessions {
@@ -18,10 +19,6 @@ fn snapshot(id: &str) -> View {
                 name: "Other Agent".into(),
             },
         ],
-        agent_icons: BTreeMap::from([
-            ("future".into(), ui::ICON_SEARCH.into()),
-            ("invalid".into(), "not an SVG".into()),
-        ]),
         sessions: vec![Session {
             id: 7,
             title: "Review".into(),
@@ -164,20 +161,23 @@ fn start(scheme: ColorScheme, scale: f32) -> Headless {
 }
 
 #[test]
-fn session_card_row_has_leading_icon_tile_and_trailing_age() -> Result<(), String> {
+fn flat_session_row_has_leading_icon_text_status_and_trailing_age() -> Result<(), String> {
     for (scheme, scale) in [(ColorScheme::Light, 1.), (ColorScheme::Dark, 1.5)] {
         let mut app = start(scheme, scale);
         let icon = "id:chat-open-7 >> id:chat-agent-icon";
         let preview = "id:chat-open-7 >> text:All tests passed.";
-        assert!(!app.shows("id:chat-open-7 >> text:Future Agent"));
+        assert!(
+            !app.screen()
+                .matches("id:chat-open-7 >> text:Future Agent")?
+        );
         let age = "id:chat-open-7 >> text:2m";
         app.wait_for(icon)?;
         app.wait_for("id:chat-open-7 >> text:Unavailable")?;
         let bounds = |selector| app.screen().layout(selector).unwrap().unwrap().bounds;
         let mark = bounds(icon);
-        assert_eq!(mark.size, Size::new(px(34.), px(34.)));
+        assert_eq!(mark.size, Size::new(px(40.), px(40.)));
         let tile = app.screen().view_style(icon)?.unwrap();
-        let background = MUTED.opacity(0.10);
+        let background = SIDE;
         let background = if scheme == ColorScheme::Dark {
             background.dark
         } else {
@@ -187,22 +187,31 @@ fn session_card_row_has_leading_icon_tile_and_trailing_age() -> Result<(), Strin
             tile.background_color,
             Some(nsh_core::Color::from(background).0)
         );
-        assert_eq!(tile.corner_radii, [px(10.); 4]);
+        assert_eq!(tile.corner_radii, [px(11.); 4]);
         let title = bounds("id:chat-open-7 >> text:Review");
         let label = bounds(preview);
         let time = bounds(age);
         let row = bounds("id:chat-open-7");
         // Leading icon tile sits left of the title; time sits on the title row at the trailing edge.
-        assert!(mark.right() <= title.origin.x);
-        assert_eq!(mark.origin.x, row.origin.x + px(17.));
+        assert_eq!(title.origin.x, mark.right() + px(14.));
+        assert_eq!(mark.origin.x, row.origin.x + px(4.));
         assert!((title.center().y.0 - time.center().y.0).abs() <= 1.0);
-        assert_eq!(time.right(), row.right() - px(14.));
-        // Preview line sits below the title line and stays inside the row's trailing inset.
-        assert!(label.origin.y >= title.bottom());
-        assert!(label.right() <= time.right());
-        let dot = bounds("id:chat-open-7 >> id:chat-status-dot");
-        assert!(dot.right() < title.origin.x);
-        assert!((dot.center().y.0 - title.center().y.0).abs() <= 1.0);
+        assert_eq!(time.right(), row.right() - px(4.));
+        // Both statuses remain readable; a long preview gets its own full line.
+        let unavailable = bounds("id:chat-open-7 >> text:Unavailable");
+        let pinned = bounds("id:chat-open-7 >> text:Pinned");
+        assert!(unavailable.origin.y >= title.bottom());
+        assert!(pinned.right() <= time.right());
+        assert!(label.origin.y > pinned.bottom());
+        assert_eq!(label.origin.x, title.origin.x);
+        assert_eq!(label.right(), time.right());
+        assert_eq!(
+            app.screen()
+                .view_style("id:chat-open-7")?
+                .unwrap()
+                .background_color,
+            None
+        );
         let a11y = app.screen().accessibility(Some("id:chat-open-7"))?.unwrap();
         assert_eq!(
             a11y.name,
@@ -213,7 +222,10 @@ fn session_card_row_has_leading_icon_tile_and_trailing_age() -> Result<(), Strin
         app.wait_for(icon)?;
         app.press("Replace")?;
         app.wait_for(preview)?;
-        assert!(!app.shows("id:chat-open-7 >> text:Future Agent"));
+        assert!(
+            !app.screen()
+                .matches("id:chat-open-7 >> text:Future Agent")?
+        );
         assert_eq!(app.screen().input_text("id:chat-search")?, Some("future"));
         // Grouped card insets and search list insets share the same horizontal edges.
         assert!(
@@ -228,7 +240,6 @@ fn workspace_snapshot(id: u64) -> View {
     if let View::Sessions {
         workspace_count,
         sessions,
-        agent_icons,
         agents,
         ..
     } = &mut reply
@@ -239,7 +250,6 @@ fn workspace_snapshot(id: u64) -> View {
             sessions[0].id = 6 + id;
             sessions[0].title = format!("Workspace {id} reply");
             sessions[0].agent_id = Some("other".into());
-            *agent_icons = BTreeMap::from([("other".into(), ui::ICON_SEARCH.into())]);
         }
     }
     reply
@@ -284,10 +294,6 @@ fn WorkspaceFlow() -> impl IntoElement {
                 id: "future".into(),
                 name: "Future Agent".into(),
             }],
-            agent_icons: BTreeMap::from([
-                ("future".into(), ui::ICON_SEARCH.into()),
-                ("other".into(), ui::ICON_SEARCH.into()),
-            ]),
             capabilities: Capabilities::default(),
             more: false,
         };
@@ -394,7 +400,6 @@ fn directory_reply(active: u64) -> View {
         ],
         agent: Some("Future Agent".into()),
         agents: Vec::new(),
-        agent_icons: BTreeMap::new(),
         capabilities: Capabilities::default(),
         more: false,
     }
@@ -435,7 +440,6 @@ fn OptimisticOpenHarness() -> impl IntoElement {
                         capabilities,
                         agent,
                         agents,
-                        agent_icons,
                         ..
                     } = snapshot("future")
                     else {
@@ -454,7 +458,6 @@ fn OptimisticOpenHarness() -> impl IntoElement {
                         capabilities,
                         agent,
                         agents,
-                        agent_icons,
                     });
                 }
                 Command::List {} => {
@@ -561,7 +564,7 @@ fn leaving_optimistically_opened_page_ignores_late_conversation_reply() -> Resul
         "{:?}",
         app.screen().texts()
     );
-    assert!(!app.shows("id:chat-timeline"));
+    assert!(!app.screen().matches("id:chat-timeline")?);
     assert!(!app.shows("Loading conversation…"));
     Ok(())
 }
@@ -576,6 +579,7 @@ fn cross_workspace_session_opens_immediately_then_switches_workspace() -> Result
     app.wait_for("text:log:workspaces,select:2,open:8")?;
     app.press("id:deliver-8")?;
     app.wait_for("Other reply")?;
+    app.wait_for("text:Studio · Future Agent")?;
     Ok(())
 }
 
@@ -595,7 +599,8 @@ fn workspace_disclosures_are_seeded_once_and_survive_refresh_and_reconnect() -> 
     for action in ["Refresh", "Reconnect"] {
         app.press(action)?;
         app.wait_for("id:chat-open-9")?;
-        app.wait_for("id:workspace-1 >> text:1 session")?;
+        app.wait_for("id:workspace-1 >> text:1")?;
+        app.wait_for("role:button[Demo, 1 session]")?;
         assert!(!app.screen().matches("id:chat-open-7")?);
         assert!(!app.screen().matches("id:chat-open-8")?);
     }
@@ -623,7 +628,7 @@ fn all_workspace_pages_are_ready_before_expansion_and_switch_only_when_opened() 
     ))
     .unwrap();
     app.wait_for("id:chat-open-7")?;
-    app.wait_for("id:workspace-2 >> text:1 session")?;
+    app.wait_for("id:workspace-2 >> text:1")?;
     assert!(!app.screen().matches("id:chat-open-8")?);
     app.press("id:workspace-2")?;
     app.wait_for("id:chat-open-8 >> text:Workspace 2 reply")?;
@@ -760,14 +765,18 @@ fn long_and_missing_previews_keep_the_time_visible() -> Result<(), String> {
     let updated = app.screen().layout(preview)?.unwrap().bounds;
     assert_eq!(updated.size.height, initial.size.height);
     let row = app.screen().layout("id:chat-open-7")?.unwrap().bounds;
-    assert!(
-        updated.right() <= row.right() - px(14.),
+    assert_eq!(
+        updated.right(),
+        row.right() - px(4.),
         "{updated:?}, {row:?}"
     );
     assert_eq!(app.screen().layout(time)?.unwrap().bounds, age);
     app.press("Update preview")?;
     app.wait_for("id:chat-open-7 >> text:No preview available")?;
-    assert!(!app.shows("id:chat-open-7 >> text:Future Agent"));
+    assert!(
+        !app.screen()
+            .matches("id:chat-open-7 >> text:Future Agent")?
+    );
     app.wait_for("role:button[Review, Future Agent, Agent unavailable, Pinned, 2 minutes ago]")
 }
 
@@ -783,13 +792,15 @@ fn dividers_only_appear_between_sessions_and_align_with_the_preview() -> Result<
         let bounds = |selector| app.screen().layout(selector).unwrap().unwrap().bounds;
         let first = bounds("id:chat-open-1");
         let next = bounds("id:chat-open-2");
-        // Divider starts at the second-line content column (after the 34pt icon tile and 11pt gap).
         let divider = bounds("id:chat-session-divider >> nth=0");
+        let preview = bounds("id:chat-open-1 >> id:chat-last-message");
         assert_eq!(
             divider.origin.x,
-            bounds("id:chat-open-1 >> id:chat-agent-icon").right() + px(11.)
+            bounds("id:chat-open-1 >> id:chat-agent-icon").right() + px(14.)
         );
-        assert!((divider.right().0 - first.right().0).abs() <= 1.0);
+        assert_eq!(divider.origin.x, preview.origin.x);
+        assert_eq!(divider.right(), preview.right());
+        assert_eq!(divider.right(), first.right() - px(4.));
         assert!(divider.size.height > px(0.) && divider.size.height <= px(1.));
         assert!(first.bottom() <= divider.origin.y && divider.bottom() <= next.origin.y);
         app.press("id:chat-search-open")?;
@@ -821,12 +832,14 @@ fn workspace_folds_its_sessions_in_place_and_keeps_the_fold_on_refresh() -> Resu
     );
     assert!(!app.shows("No sessions yet"));
     app.press("Many")?;
-    app.wait_for("id:workspace-1 >> text:96 sessions")?;
-    assert!(!app.shows("id:chat-open-1"));
+    app.wait_for("id:workspace-1 >> text:96")?;
+    app.wait_for("role:button[Demo, 96 sessions]")?;
+    assert!(!app.screen().matches("id:chat-open-1")?);
     app.press("id:workspace-1")?;
     app.wait_for("id:chat-open-1")?;
     app.press("Empty")?;
-    app.wait_for("id:workspace-1 >> text:0 sessions")?;
+    app.wait_for("id:workspace-1 >> text:0")?;
+    app.wait_for("role:button[Demo, 0 sessions]")?;
     app.wait_for("No sessions yet")
 }
 
@@ -858,7 +871,7 @@ fn partial_session_counts_follow_the_folder_and_survive_search() -> Result<(), S
 fn search_opens_in_the_header_and_clears_or_cancels() -> Result<(), String> {
     let mut app = start(ColorScheme::Light, 1.);
     app.wait_for("id:chat-open-7")?;
-    assert!(!app.shows("id:chat-search"));
+    assert!(!app.screen().matches("id:chat-search")?);
     let search = app.screen().layout("id:chat-search-open")?.unwrap().bounds;
     let add = app.screen().layout("id:chat-new")?.unwrap().bounds;
     let list = app.screen().layout("id:chat-sessions")?.unwrap().bounds;
@@ -867,7 +880,7 @@ fn search_opens_in_the_header_and_clears_or_cancels() -> Result<(), String> {
     assert!(add.origin.y < list.origin.y && add.size.height >= px(44.));
     app.wait_for("id:workspace-2 >> text:Studio")?;
     app.press("role:button[Search all sessions]")?;
-    assert!(!app.shows("id:chat-folders"));
+    assert!(!app.screen().matches("id:chat-folders")?);
     let bar = app.screen().layout("id:chat-search-bar")?.unwrap().bounds;
     let cancel = app
         .screen()
@@ -881,7 +894,7 @@ fn search_opens_in_the_header_and_clears_or_cancels() -> Result<(), String> {
         "{bar:?}, {cancel:?}"
     );
     assert_eq!(bar.center().y, cancel.center().y);
-    assert!(!app.shows("id:chat-new"));
+    assert!(!app.screen().matches("id:chat-new")?);
     app.press_key("z")?;
     app.wait_for("No matching sessions")?;
     assert_eq!(app.screen().input_text("id:chat-search")?, Some("z"));
@@ -891,7 +904,7 @@ fn search_opens_in_the_header_and_clears_or_cancels() -> Result<(), String> {
         app.screen().layout("id:chat-search-bar")?.unwrap().bounds,
         bar
     );
-    app.press("role:button[Clear search]")?;
+    app.press("id:chat-search-clear")?;
     app.wait_for("id:chat-open-7")?;
     app.press_key("r")?;
     assert_eq!(app.screen().input_text("id:chat-search")?, Some("r"));
@@ -899,6 +912,14 @@ fn search_opens_in_the_header_and_clears_or_cancels() -> Result<(), String> {
     app.wait_for("id:chat-open-7")?;
     app.press("id:chat-search-cancel")?;
     app.wait_for("id:workspace-1")?;
+    let status = app
+        .screen()
+        .layout("id:chat-online-status")?
+        .unwrap()
+        .bounds;
+    let group = app.screen().layout("id:workspace-1")?.unwrap().bounds;
+    assert_eq!(status.origin.x, group.origin.x);
+    assert_eq!(status.right(), group.right());
     app.press("id:chat-search-open")?;
     assert_eq!(app.screen().input_text("id:chat-search")?, Some(""));
     app.press_key("escape")?;
@@ -915,7 +936,7 @@ fn search_spans_all_workspaces_and_groups_results_by_workspace() -> Result<(), S
     app.wait_for("id:chat-open-7")?;
     app.wait_for("id:chat-open-8")?;
     app.wait_for("id:chat-search-groups")?;
-    assert!(!app.shows("id:chat-folders"));
+    assert!(!app.screen().matches("id:chat-folders")?);
     app.wait_for("id:search-group-1 >> text:Demo")?;
     app.wait_for("id:search-group-2 >> text:Studio")?;
     app.wait_for("text:2 matching sessions · 2 workspaces")?;
@@ -955,14 +976,14 @@ fn chinese_search_has_named_actions_and_a_reversible_empty_state() -> Result<(),
     config.viewport = Size::new(px(320.), px(640.));
     let mut app = Headless::start(config).unwrap();
     app.wait_for("role:button[Demo，1 个会话]")?;
-    app.wait_for("id:workspace-1 >> text:1 个会话")?;
+    app.wait_for("id:workspace-1 >> text:1")?;
     app.wait_for("role:button[Studio，0 个会话]")?;
     app.wait_for("role:button[新建会话]")?;
     app.press("role:button[搜索全部会话]")?;
     app.type_text("id:chat-search", "不存在")?;
     app.wait_for("没有匹配的会话")?;
     app.compose("id:chat-search", "pin")?;
-    app.press("role:button[清除搜索内容]")?;
+    app.press("id:chat-search-clear")?;
     app.wait_for("id:chat-open-7")?;
     app.press_key("r")?;
     assert_eq!(app.screen().input_text("id:chat-search")?, Some("r"));
@@ -1015,6 +1036,46 @@ fn recycled_rows_open_the_filtered_session_at_large_type() -> Result<(), String>
 }
 
 #[test]
+fn android_directory_and_search_stay_below_the_status_bar() -> Result<(), String> {
+    let mut config = EngineConfig::new(nsh_testing::windowed_root::<Fixture>());
+    config.environment.os = nsh_core::platform::Os::Android;
+    config.environment.color_scheme = ColorScheme::Dark;
+    config.environment.safe_area.top = px(32.);
+    config.environment.safe_area.bottom = px(24.);
+    config.environment.reduce_motion = true;
+    config.viewport = Size::new(px(360.), px(780.));
+    let mut app = Headless::start(config).unwrap();
+    app.wait_for("id:chat-online-status")?;
+    let hero = app
+        .screen()
+        .layout("id:chat-online-status")?
+        .unwrap()
+        .bounds;
+    for selector in ["id:chat-search-open", "id:chat-new"] {
+        let button = app.screen().layout(selector)?.unwrap();
+        assert!(
+            !button.clipped && button.bounds.origin.y >= px(32.),
+            "{selector}: {:?}",
+            button.bounds
+        );
+        assert!(button.bounds.size.width >= px(48.) && button.bounds.size.height >= px(48.));
+        assert!(button.bounds.bottom() <= hero.origin.y);
+    }
+    app.press("id:chat-search-open")?;
+    app.type_text("id:chat-search", "Review")?;
+    app.wait_for("id:chat-open-7")?;
+    assert_eq!(
+        app.screen()
+            .layout("id:chat-online-status")?
+            .unwrap()
+            .bounds,
+        hero
+    );
+    app.back()?;
+    app.wait_for("id:chat-search-open")
+}
+
+#[test]
 fn online_status_card_shows_connection_and_keeps_search_viewport_stable() -> Result<(), String> {
     let mut app = start(ColorScheme::Light, 1.);
     app.wait_for("id:chat-online-status")?;
@@ -1054,35 +1115,56 @@ fn empty_workspace_offers_inline_new_session_for_one_or_many_agents() -> Result<
     app.press("id:chat-new-empty")?;
     app.wait_for("Created future")?;
 
-    // Searching with no matches keeps the quiet text-only state.
+    // Clearing a no-match search returns to the empty active workspace.
     let mut app = start(ColorScheme::Light, 1.);
     app.press("Empty")?;
     app.press("id:chat-search-open")?;
     app.type_text("id:chat-search", "missing")?;
     app.wait_for("No matching sessions")?;
     assert!(!app.screen().matches("id:chat-new-empty")?);
+    app.press("id:chat-empty-search-clear")?;
+    app.wait_for("id:chat-new-empty")?;
+    assert!(!app.screen().matches("id:chat-search")?);
     Ok(())
 }
 
 #[test]
-fn empty_directory_shows_folder_guidance_card_without_new_session_button() -> Result<(), String> {
+fn empty_directory_shows_folder_guidance_and_desktop_switch_action() -> Result<(), String> {
     #[component]
     fn EmptyDirectoryFixture() -> impl IntoElement {
         let routes = signal(vec![Route::Home]);
         let chat = Chat::new(routes);
         chat.phase.set(Phase::Online);
+        chat.pending.set(true);
         view()
             .flex_1()
             .child(nav_stack().w_full().flex_1().child(chat.home_page(routes)))
+            .child(
+                button()
+                    .on_press(move || {
+                        // An empty directory is different from a workspace with zero sessions.
+                        chat.pending.set(false);
+                    })
+                    .child(text("Finish loading")),
+            )
+            .child(when(
+                move || routes.with(|r| r.last() == Some(&Route::Devices)),
+                || text("Opened desktops"),
+            ))
     }
     let mut app = Headless::start(EngineConfig::new(nsh_testing::windowed_root::<
         EmptyDirectoryFixture,
     >()))
     .map_err(|e| e.to_string())?;
     app.wait_for("id:chat-online-status")?;
+    app.wait_for("id:chat-directory-loading")?;
+    assert!(!app.shows("No workspaces yet"));
+    app.press("Finish loading")?;
     app.wait_for("Open a folder in the desktop app to see it here.")?;
     assert!(!app.screen().matches("id:chat-new-empty")?);
-    Ok(())
+    assert!(!app.screen().matches("id:chat-directory-loading")?);
+    app.press("id:chat-empty-desktops")?;
+    app.wait_for("Opened desktops")
 }
 
 #[test]
@@ -1126,4 +1208,92 @@ fn empty_workspace_new_session_button_fits_dark_narrow_large_type() -> Result<()
     assert!(button.bounds.size.height >= px(48.));
     app.press("id:chat-new-empty")?;
     app.wait_for("id:chat-empty-agent-future")
+}
+
+#[component]
+fn BundledIconFixture() -> impl IntoElement {
+    let routes = signal(vec![Route::Home]);
+    let chat = Chat::new(routes);
+    chat.phase.set(Phase::Online);
+    chat.workspace.set("Demo".into());
+    chat.active_workspace.set(1);
+    chat.workspace_expanded.set(HashSet::from([1]));
+    let mut agents: Vec<AgentOption> = peno_provider_icons::PROVIDER_IDS
+        .iter()
+        .map(|id| AgentOption {
+            id: (*id).to_owned(),
+            name: i18n::provider_display_name(id),
+        })
+        .collect();
+    agents.push(AgentOption {
+        id: "future".into(),
+        name: "Future Agent".into(),
+    });
+    let sessions: Vec<Session> = peno_provider_icons::PROVIDER_IDS
+        .iter()
+        .enumerate()
+        .map(|(index, id)| Session {
+            id: index as u64 + 1,
+            title: format!("Session {id}"),
+            agent: i18n::provider_display_name(id),
+            agent_id: Some((*id).to_owned()),
+            last_message: None,
+            status: Status::Idle,
+            writable: index % 2 == 0,
+            pinned: false,
+            updated_at_ms: None,
+        })
+        .collect();
+    chat.workspaces.set(vec![Workspace {
+        id: 1,
+        name: "Demo".into(),
+        collapsed: false,
+        sessions,
+        truncated: false,
+    }]);
+    chat.agents.set(agents);
+    view()
+        .flex_1()
+        .child(nav_stack().w_full().flex_1().child(chat.home_page(routes)))
+}
+
+#[test]
+fn bundled_icons_render_for_all_known_agents_in_rows_and_new_session_picker() -> Result<(), String>
+{
+    for scheme in [ColorScheme::Light, ColorScheme::Dark] {
+        let mut config = EngineConfig::new(nsh_testing::windowed_root::<BundledIconFixture>());
+        config.environment.color_scheme = scheme;
+        config.environment.reduce_motion = true;
+        config.viewport = Size::new(px(390.), px(844.));
+        let mut app = Headless::start(config).map_err(|e| e.to_string())?;
+
+        for (index, _) in peno_provider_icons::PROVIDER_IDS.iter().enumerate() {
+            let session_id = index + 1;
+            app.wait_for(&format!("id:chat-open-{session_id} >> id:chat-agent-svg"))?;
+        }
+
+        app.press("id:chat-new")?;
+        for id in peno_provider_icons::PROVIDER_IDS {
+            app.wait_for(&format!("id:chat-agent-{id} >> id:chat-agent-svg"))?;
+        }
+        app.wait_for("id:chat-agent-future")?;
+        assert_eq!(
+            app.screen()
+                .count("id:chat-agent-future >> id:chat-agent-svg")?,
+            0,
+            "an unknown provider ID uses the local fallback, never a wrong logo"
+        );
+        assert!(app.screen().matches("id:chat-agent-future >> text:F")?);
+    }
+    Ok(())
+}
+
+#[test]
+fn all_bundled_provider_svgs_parse_for_nsh_vector_rendering() {
+    for id in peno_provider_icons::PROVIDER_IDS {
+        let markup = peno_provider_icons::svg(id).unwrap();
+        assert!(nsh_core::svg::size(markup.as_bytes()).is_ok(), "{id} size");
+        let drawing = nsh_core::svg::drawing(markup).unwrap();
+        assert!(!drawing.ops.is_empty(), "{id} has no drawable operations");
+    }
 }

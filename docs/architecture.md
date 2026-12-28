@@ -47,7 +47,7 @@ Design principles:
   same persistent host/phone identities, Noise KKpsk0 session and application frames; the relay
   only splices and forwards opaque ciphertext, so it sees minimal routing metadata.
 - **LAN direct is opt-in and private-only.** The daemon starts its direct listener only when LAN
-  access is enabled in desktop **Settings → Remote connection** (TCP 6769 unless
+  access is enabled in desktop **Remote** (TCP 6769 unless
   `NSH_PENO_DIRECT_PORT` configures another port), accepts private/CGNAT addresses only, and still
   encrypts and mutually authenticates every connection with Noise. mDNS discovery only supplies
   candidates; it never authenticates a host.
@@ -84,6 +84,7 @@ peno/
       App.test.tsx
     mobile/                 # foreground workspace sessions and diagnostics
     peno-chat-presentation/      # shared process grouping, action summaries and en/zh chat labels
+    peno-provider-icons/         # shared bundled provider SVG marks and ID lookup (no wire icons)
     peno-link/                   # Link v2 identity, pairing, session primitives and transport codecs
   daemon/                   # Rust local daemon (owns agents, sessions and persistence)
     src/
@@ -139,7 +140,9 @@ process boundary, not by feature.
    clients; app frames are only between UI and daemon and are never parsed by the relay.
 6. **`harness/` means one subpackage per provider.** Protocol quirks stay sealed inside adapters,
    which expose only normalized events. Adding a provider = adding a subpackage; the session layer
-   does not change.
+   does not change. Its brand mark is added once as `assets/<provider_id>.svg` in
+   `peno-provider-icons` and embedded locally by both UIs, never sent over Link v2; a daemon catalog
+   parity test fails when `ProviderKind` and the bundled marks drift.
 
 ## Current repo to target mapping
 
@@ -297,12 +300,24 @@ from the queue panel. Local composer commands still run immediately.
   The phone projects the shared queue as a separate list with a count and a non-interrupting hint
   and substitutes its send icon with the queue glyph while running.
 
-Each agent row in Settings → Agents expands from a trailing chevron into an inline editor with
-Command, Arguments and Environment fields; detected agents (or agents given an explicit command)
-also show a Thinking level field when the provider/model catalog exposes reasoning effort
-options. Commands and arguments are parsed as literal tokens without a shell, environment
-values accept `KEY=VALUE` entries (single-line space-separated or one per line), and everything
-is persisted per provider under `agent_launch` in `state.json`. Overrides apply to session
+### Local agent installation and launch settings
+
+Each agent header in Settings → Agents toggles an inline editor across its full width, except
+for the independent enable switch or install action. On Unix, the desktop can install allowlisted
+npm packages into isolated user prefixes under `~/.local/share/peno/agents`, publishing only the
+expected executable in `~/.local/bin` without overwriting existing files. For Antigravity and
+Vercel fx on supported Macs and Linux hosts, the desktop fetches the same official archives as
+the vendor installers, checks SHA-512 or SHA-256 respectively, and publishes only the named
+executable without running a remote shell script or editing shell profiles. Other platforms
+retain official guides. Installation jobs are local to the desktop app and survive closing Settings;
+no remote installation command is exposed. The existing `refresh_agents` call confirms detection
+and preserves the current default and disabled choices. Sign-in stays with the CLI.
+
+The editor has Command, Arguments and Environment fields.
+Detected agents (or agents given an explicit command) also show a Thinking level field when the
+provider/model catalog exposes reasoning effort options. Commands and arguments are parsed as
+literal tokens without a shell, environment values accept `KEY=VALUE` entries (single-line
+space-separated or one per line), and everything is persisted per provider under `agent_launch` in `state.json`. Overrides apply to session
 processes and model-catalog probes; an explicit command also makes an undetected agent
 selectable. Explicit environment values replace provider fallback values for the same key, and
 the configured Thinking level seeds new sessions and provider switches. There is no automatic
@@ -476,13 +491,19 @@ border and subtle fill on hover, and the open state keeps the border with an acc
 wrappers instead of restyling raw NSH selects, switches or segmented radios, and custom popovers
 reuse `OptionRow` so option rows stay visually consistent with native selects.
 
-Brand theme tokens are centralized in `apps/desktop/src/ui/theme.rs` (charcoal `rail-*` main rail
-roles independent of the light/dark `theme().sidebar` used in modal dialogs, warm paper
-`background`/`card`, charcoal `primary` action fills with ivory text, soft orange `secondary` user
-bubbles, pure orange `brand-accent` for small non-text accents, and `success`/`warning` semantic
-roles), registered via `Registry::tokens_from` and `Root::tokens` (with an idempotent `App` fallback
-for headless `ui_sets`). Agent icons everywhere go through `controls::agent_icon_tile`. See
-`apps/desktop/DESIGN.md` and `docs/ui-mockups/desktop/` for the visual spec and motion inventory.
+Brand theme tokens live in `apps/desktop/src/ui/theme.rs`, registered via `Registry::tokens_from`
+and `Root::tokens` (with an idempotent `App` fallback for headless `ui_sets`). The fixed 76 pt
+charcoal navigation rail (`rail-*`) is separate from the resizable directory and Settings
+(`sidebar`); `sidebar_width` continues to store only the resizable region. Hiding it is local to
+the window. Sessions, Schedule, Bots and Usage each have a searchable directory. Schedule and
+Usage rows filter the corresponding pane by automation ID or provider without changing daemon
+settings. Sessions and Bots reuse the conversation pane; bot rows open their single Home chat.
+Remote opens a full-width main pane without a directory. Its pairing controller lives in the
+window shell so invitations and device connections survive navigation. Only Settings opens a
+secondary window. Provider marks use
+`controls::provider_icon_view` or `controls::agent_icon_tile`. Both clients use tinted user messages,
+plain agent replies, charcoal/ivory primary actions and small orange signals. See
+`apps/desktop/DESIGN.md` and `apps/mobile/DESIGN.md` for the visual and interaction specifications.
 
 ### Process supervision and lifecycle
 
@@ -503,7 +524,7 @@ for headless `ui_sets`). Agent icons everywhere go through `controls::agent_icon
 - **Host availability:** remote control works only while the host machine is awake and online.
   An opt-in daemon setting (`prevent_sleep`, default off) inhibits idle system sleep while
   enabled; the screen may still turn off, and closing a laptop lid still sleeps. The desktop
-  exposes it as **Keep computer awake** in Settings → Remote connection.
+  exposes it as **Keep computer awake** in Remote.
 
 ### State ownership
 
@@ -536,12 +557,16 @@ change through `set_quota_provider_enabled` freezes an explicit provider list in
 (`quota_providers`), and the effective list is exposed as `quota_enabled_providers` in snapshots.
 Disabled providers are neither fetched nor shown, and in-flight results for a provider disabled
 mid-refresh are discarded.
-Providers without a local sign-in are omitted
-from snapshots.
+The selection is a discovery list, not a list of accounts. The daemon starts with no cards.
+Adapters report a local sign-in from the worker before requesting usage; providers whose CLI
+reports sign-in and usage together appear on receipt of the report. Only known accounts receive
+loading cards. Desktop `quota_refreshing` covers discovery before any cards exist. Both clients
+use `quotas` independently of CLI installation, display names and the new-session picker.
+A signed-out result removes the card; an authenticated request failure does not.
 Other failures keep the last successful windows and timestamp beside a provider-neutral error code so
 the desktop can show stale data with a retry action instead of faking zeros. Provider quirks stay
 inside each provider module (`daemon/src/agent/<provider>/quota.rs`); the desktop **Usage** pane
-renders the cards and all user-facing copy is localized through `src/i18n.rs`. The mobile
+groups provider windows in a responsive table and all user-facing copy is localized through `src/i18n.rs`. The mobile
 client reaches the same store through Link v2 application frames when `capabilities.quotas`
 is set: `quotas` fetches the current `View::Usage` snapshot, and while connected the daemon
 also pushes `View::Usage` (`reply: 0`) alongside the 160 ms snapshot tick whenever quota cards
@@ -802,8 +827,8 @@ device socket. Direct-only pairings have no relay rows.
 - **No call-home:** except the deferred optional push gateway, the relay does not call any official
   service; daemon and mobile do not hardcode the official relay as the only option (it is only a
   suggested default). The official URL (`wss://relay.peno.app/v2/ws`) is built in as the
-  default address for desktop and mobile, including the iOS simulator. Desktop **Settings → Mobile
-  test → Connection route** lists the built-in official route and desktop-persisted custom routes
+  default address for desktop and mobile, including the iOS simulator. Desktop **Remote → Connection
+  route** lists the built-in official route and desktop-persisted custom routes
   (with `NSH_RELAY_URL` still overriding the official URL for development); the selected route is
   embedded in new invitations. When relay registration fails while LAN access is enabled, the
   daemon still creates a direct-only invitation so LAN pairing remains independent of the relay.
@@ -832,9 +857,12 @@ in another workspace switches that workspace first.
 To open a row in another group, the phone uses `select_workspace` and `open`.
 The desktop supplies `updated_at_ms` from the same metadata used to order sessions; the phone
 formats relative times locally without polling.
-The desktop projects each session's provider ID and display name, plus one directory-wide map of the
-same inline SVGs used in desktop Settings. This includes read-only providers independently of
-new-session eligibility. The phone uses the current snapshot, not a bundled provider registry.
+The daemon projects each session's provider ID and display name plus the selectable agent list;
+it never sends provider icon markup in application frames. Desktop and mobile share the
+`apps/peno-provider-icons` crate, which owns editable `.svg` files embedded at compile time and
+resolves marks by stable provider ID (with an exact official display-name fallback for legacy
+summaries without `agent_id`). The same marks serve the session rows, new-session picker,
+conversation headers and quota cards without frame-budget or version-skew dependencies.
 The session list uses the icon for agent identity and keeps the name for search and accessibility.
 The subtitle previews the latest user or assistant message. For unopened restored sessions, the
 engine reads provider history off-thread with bounded concurrency and caches only the preview in

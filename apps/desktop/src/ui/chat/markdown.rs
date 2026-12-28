@@ -29,6 +29,54 @@ fn code_block_view(code: CodeBlock) -> impl IntoElement {
         .language
         .clone()
         .filter(|language| !language.trim().is_empty());
+    if is_unified_patch(language.as_deref(), &code.code) {
+        let source = code.code;
+        let height = (source.lines().count() as f32 * 24.0).clamp(96.0, 336.0);
+        let patch = source.clone();
+        return view()
+            .w_full()
+            .rounded_2xl()
+            .border_1()
+            .border_color(move || theme().border)
+            .bg(crate::ui::theme::surface_subtle)
+            .overflow_hidden()
+            .child(
+                view()
+                    .w_full()
+                    .min_h(px(44.0))
+                    .px_4()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .border_b_1()
+                    .border_b_color(move || theme().border)
+                    .child(crate::ui::controls::control_icon(
+                        crate::ui::composer::FILE_ICON,
+                        16.0,
+                    ))
+                    .child(
+                        text(move || tr("Changes", "更改"))
+                            .flex_1()
+                            .text_sm()
+                            .font_weight(FontWeight::MEDIUM),
+                    )
+                    .child(copy_icon_action(
+                        "Copy changes",
+                        "复制更改",
+                        move || source.clone(),
+                    )),
+            )
+            .child(
+                nsh_base::diff_view()
+                    .patch(patch)
+                    .layout(nsh_base::DiffLayout::Unified)
+                    .font_size(px(14.0))
+                    .line_height(px(24.0))
+                    .w_full()
+                    .h(px(height)),
+            )
+            .into_element();
+    }
     let language_fallback = language.clone();
     let code_text = code.code.clone();
     let block = CodeBlock::new(language.clone(), code.code);
@@ -49,10 +97,10 @@ fn code_block_view(code: CodeBlock) -> impl IntoElement {
     view()
         .w_full()
         .flex_col()
-        .rounded(px(10.0))
+        .rounded_2xl()
         .border_1()
         .border_color(move || theme().border)
-        .bg(move || theme().muted)
+        .bg(crate::ui::theme::surface_subtle)
         .overflow_hidden()
         .child(
             view()
@@ -73,7 +121,7 @@ fn code_block_view(code: CodeBlock) -> impl IntoElement {
                             .clone()
                             .unwrap_or_else(|| tr("Code", "代码"))
                     })
-                    .text_size(px(11.0))
+                    .text_size(px(13.0))
                     .font_weight(FontWeight::MEDIUM)
                     .font_family("monospace")
                     .text_color(move || theme().muted_foreground),
@@ -83,6 +131,27 @@ fn code_block_view(code: CodeBlock) -> impl IntoElement {
                 })),
         )
         .child(body)
+        .into_element()
+}
+
+// Loose +/- examples are common in answers. Keep them as ordinary, copyable
+// code unless the native diff viewer has actual file headers and a hunk.
+fn is_unified_patch(language: Option<&str>, code: &str) -> bool {
+    matches!(language, Some("diff" | "patch"))
+        && code.lines().any(|line| line.starts_with("--- "))
+        && code.lines().any(|line| line.starts_with("+++ "))
+        && code
+            .lines()
+            .any(|line| line.starts_with("@@ -") && line.contains(" @@"))
+}
+
+#[test]
+fn only_unified_diffs_use_the_patch_viewer() {
+    let patch = "--- a/cache.rs\n+++ b/cache.rs\n@@ -1 +1 @@\n-old\n+new";
+    assert!(is_unified_patch(Some("diff"), patch));
+    assert!(is_unified_patch(Some("patch"), patch));
+    assert!(!is_unified_patch(Some("text"), patch));
+    assert!(!is_unified_patch(Some("diff"), "-old\n+new"));
 }
 
 pub(super) fn assistant_text(
@@ -102,6 +171,10 @@ pub(super) fn assistant_text(
             })))
         })
         .options(markdown_options(streaming))
+        .text_base()
+        .line_height(px(24.0))
+        .text_color(move || theme().foreground)
+        .gap_3()
         .selectable(true)
         .links(TextViewLinks::Open)
         .render_image(

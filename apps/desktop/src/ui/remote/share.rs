@@ -2,15 +2,16 @@
 //! dispatch; this window connects over local IPC for pairing controls and
 //! status updates.
 
-use super::{Button, ButtonTone, ControlSize, qr, settings_card};
+use super::{
+    CARD_RADIUS, PENCIL_ICON, PHONE_ICON, action_button, control_icon, palette, qr, section_title,
+    settings_input,
+};
 use crate::host_info::HostInfo;
 use crate::i18n::{tr, tr_ago, tr_count};
 use crate::state::{MobileSettingsFile, RelayLine, RelaySelection, RouteInputError, Store};
-use crate::ui::controls::IconButton;
+use crate::ui::controls::{Button, ButtonTone, CHECK_ICON, ControlSize, IconButton};
 use nsh_base::theme;
-use nsh_core::element::{AdaptiveColor, ImageSrc, input, svg};
 use nsh_core::prelude::*;
-use nsh_core::{DialogButton, DialogButtonStyle};
 use peno_daemon::local::{
     DesktopMessage, DeviceInfo, DevicePhase, DeviceState, HostStatus, ServerMessage,
     connect_or_spawn_in, send_line,
@@ -42,8 +43,6 @@ enum BridgeCommand {
     SetAlias { link_id: u64, alias: Option<String> },
     RetryDevice { link_id: u64 },
 }
-
-const PENCIL_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.17 6.81a2.83 2.83 0 0 0-4-4L3.84 16.17a2 2 0 0 0-.5.83l-1.32 4.35a.5.5 0 0 0 .62.62l4.35-1.32a2 2 0 0 0 .83-.5z"/><path d="m15 5 4 4"/></svg>"#;
 
 async fn send_desktop(writer: &mut OwnedWriteHalf, message: DesktopMessage) -> std::io::Result<()> {
     send_line(writer, &message).await
@@ -399,6 +398,7 @@ pub(crate) struct Share {
     devices: Signal<Vec<DeviceInfo>>,
     now_ms: Signal<i64>,
     ticket: Stored<String>,
+    invitation_received: Signal<Option<std::time::Instant>>,
     bridge: Stored<Option<mpsc::UnboundedSender<BridgeCommand>>>,
     started: Stored<bool>,
     ticker_started: Stored<bool>,
@@ -419,6 +419,7 @@ impl Share {
             now_ms: signal(now_millis()),
             settings_dir: stored(dir),
             ticket: stored(String::new()),
+            invitation_received: signal(None),
             bridge: stored(None),
             started: stored(false),
             ticker_started: stored(false),
@@ -556,17 +557,16 @@ impl Share {
     }
 
     pub(super) fn device_status_label(self) -> String {
-        let devices = self.devices.get();
-        if !devices.is_empty() {
-            return aggregate_device_status(&devices);
-        }
-        match self.phase.with(|phase| phase.clone()) {
-            Phase::Connecting | Phase::Invite | Phase::Verify(_) | Phase::Confirmed => {
-                tr("Waiting for phone", "等待手机")
+        self.devices.with(|devices| {
+            if !devices.is_empty() {
+                return aggregate_device_status(devices);
             }
-            Phase::Failed(_) => tr("Connection failed", "连接失败"),
-            Phase::Copied | Phase::CopyFailed | Phase::Off => tr("Not connected", "未连接"),
-        }
+            match self.phase.get() {
+                Phase::Off => tr("Not connected", "未连接"),
+                Phase::Failed(_) => tr("Connection failed", "连接失败"),
+                _ => tr("Waiting for phone", "等待手机"),
+            }
+        })
     }
 
     pub(super) fn busy(self) -> bool {
@@ -659,34 +659,27 @@ impl Share {
         });
     }
 
-    fn confirm_disconnect_device(self, link_id: u64, name: String) {
+    fn confirm_disconnect_device(self, link_id: u64, pairing_id: String, name: String) {
+        let title = tr("Unpair {name}?", "解除与{name}的配对？").replace("{name}", &name);
         spawn(async move {
-            let answer = nsh_core::element::dialog(AlertDialogRequest {
-                id: 0,
-                title: Some(tr("Unpair this phone?", "解除这台手机的配对？")),
-                message: Some(format!(
-                    "{name} — {}",
-                    tr(
-                        "Removes the pairing from this computer and the phone. Desktop sessions are not deleted.",
-                        "将解除电脑端与手机端的配对；电脑端会话不会删除。"
-                    )
-                )),
-                buttons: vec![
-                    DialogButton {
-                        text: tr("Cancel", "取消"),
-                        style: DialogButtonStyle::Cancel,
-                    },
-                    DialogButton {
-                        text: tr("Unpair", "解除配对"),
-                        style: DialogButtonStyle::Destructive,
-                    },
-                ],
-                cancelable: true,
-                sheet: false,
-                input: None,
-            })
-            .await;
-            if answer.index == 1 {
+            let answer = nsh_base::alert_dialog()
+                .title(title)
+                .description(tr(
+                    "Removes the pairing from this computer and the phone. Desktop sessions are not deleted.",
+                    "将解除电脑端与手机端的配对；电脑端会话不会删除。",
+                ))
+                .cancel("cancel", tr("Cancel", "取消"))
+                .destructive("unpair", tr("Unpair", "解除配对"))
+                .show()
+                .await;
+            // The phone can unpair itself while the confirmation is open.
+            if answer.is_ok_and(|answer| answer.action.as_deref() == Some("unpair"))
+                && self.devices.with_untracked(|devices| {
+                    devices
+                        .iter()
+                        .any(|device| device.link_id == link_id && device.pairing_id == pairing_id)
+                })
+            {
                 self.disconnect_device(link_id);
             }
         });
@@ -836,6 +829,7 @@ impl Share {
                         Ok(ServerMessage::Status { status }) => self.apply_status(status),
                         Ok(ServerMessage::Invitation { ticket }) => {
                             self.ticket.replace(ticket);
+                            self.invitation_received.set(Some(std::time::Instant::now()));
                             self.phase.set(Phase::Invite);
                         }
                         Ok(ServerMessage::Verify { code }) => {
@@ -856,37 +850,55 @@ impl Share {
     fn bridge_failed(self) {
         self.bridge.replace(None);
         self.started.replace(false);
+        self.ticket.replace(String::new());
         if self.phase.get() != Phase::Off {
             self.phase.set(Phase::Failed(Failure::Transport));
         }
     }
 
-    fn status(self) -> String {
+    fn status(self, store: Store) -> String {
         match self.phase.get() {
-            Phase::Off if !self.devices.get().is_empty() => tr(
-                "Paired phones stay listed below and reconnect automatically. Generate another pairing code to add a device.",
-                "已配对的手机显示在下方并会自动重连，可继续生成配对码添加新设备。",
+            Phase::Off if self.devices.with(|devices| !devices.is_empty()) => tr(
+                "Paired phones reconnect automatically. Generate another pairing code to add a device.",
+                "已配对的手机会自动重连，可继续生成配对码添加新设备。",
             ),
             Phase::Off => tr(
                 "Pair once with a private pairing code. The phone reconnects automatically afterwards.",
                 "使用私密配对码配对一次，之后手机会自动重连。",
             ),
             Phase::Connecting => tr("Generating pairing code…", "正在生成配对码…"),
-            Phase::Invite => tr(
-                "Scan this QR code with your iPhone Camera, or paste the private pairing code into Connect desktop within 5 minutes. Do not forward.",
-                "请在 5 分钟内用 iPhone 相机扫描二维码，或将私密配对码粘贴到手机「连接桌面」。请勿转发。",
-            ),
-            Phase::Copied => tr(
-                "Pairing code copied. Scan the QR code or paste it on your phone and tap Connect.",
-                "已复制配对码。请扫码或在手机端粘贴，点击「连接」。",
-            ),
+            Phase::Invite | Phase::Copied => {
+                // The daemon enforces expiry. Its IPC message contains the ticket,
+                // not its issue time; estimate the remaining TTL from receipt.
+                let Some(received) = self.invitation_received.get() else {
+                    return tr("Generating pairing code…", "正在生成配对码…");
+                };
+                let elapsed = store
+                    .clock_signal()
+                    .get()
+                    .saturating_duration_since(received)
+                    .as_secs();
+                let left = peno_link::link::OFFER_TTL_SECONDS.saturating_sub(elapsed);
+                let template = if self.phase.get() == Phase::Copied {
+                    tr(
+                        "Paste the pairing code in Peno on your phone and tap Connect. It expires in {time}. Do not forward it.",
+                        "请在手机端 Peno 中粘贴配对码，点击「连接」。配对码将在 {time} 后失效，请勿转发。",
+                    )
+                } else {
+                    tr(
+                        "Scan with Peno or your iPhone camera, or paste the private pairing code on your phone. It expires in {time}. Do not forward it.",
+                        "请用手机端 Peno 或 iPhone 相机扫码，或在手机上粘贴私密配对码。配对码将在 {time} 后失效，请勿转发。",
+                    )
+                };
+                template.replace("{time}", &format!("{}:{:02}", left / 60, left % 60))
+            }
             Phase::CopyFailed => tr(
-                "Clipboard access was blocked. Select and copy the peno://pair?… pairing code manually.",
-                "读取剪贴板被系统拦截。请手动选择并复制 peno://pair? 开头的配对码。",
+                "Clipboard access was blocked. Scan the code or allow clipboard access and retry.",
+                "无法访问剪贴板。请扫码，或允许访问剪贴板后重试。",
             ),
             Phase::Verify(_) => tr(
-                "Compare both codes. Only allow access if they match.",
-                "请核对手机和桌面上的验证码，仅在一致时允许访问。",
+                "Only allow access if the same code appears on both devices.",
+                "请核对手机和电脑上的验证码，仅在一致时允许访问。",
             ),
             Phase::Confirmed => tr("Waiting for confirmation on the phone…", "等待手机确认…"),
             Phase::Failed(Failure::Address) => tr(
@@ -932,165 +944,204 @@ impl Share {
         if ticket.is_empty() {
             return;
         }
-        self.phase.set(Phase::Copied);
-        let owner = self.owner;
-        owner.run(|| {
+        let received = self.invitation_received.get_untracked();
+        self.owner.run(|| {
             spawn(async move {
                 let outcome = set_clipboard_text(ticket).await;
-                self.phase.set(if outcome == ClipboardWrite::Failed {
-                    Phase::CopyFailed
-                } else {
-                    Phase::Copied
-                });
+                // A clipboard response must not reopen a cancelled or verified ticket.
+                if self.scan_phase() && self.invitation_received.get_untracked() == received {
+                    self.phase.set(if outcome == ClipboardWrite::Failed {
+                        Phase::CopyFailed
+                    } else {
+                        Phase::Copied
+                    });
+                }
             });
         });
     }
 
-    fn scan_panel(self) -> impl IntoElement {
+    fn start_button(self, store: Store) -> impl IntoElement {
+        const QR_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3h6v6H3zM15 3h6v6h-6zM3 15h6v6H3zM15 15v3h3v3m3-6v1m-7 5h.2m6.8 0h.1"/></svg>"#;
+        action_button(
+            "share-start",
+            move || tr("Generate pairing code", "生成配对码"),
+            QR_ICON,
+            194.0,
+            true,
+            move || self.start(store),
+        )
+    }
+
+    fn cancel_button(self) -> impl IntoElement {
+        action_button(
+            "share-stop",
+            move || tr("Cancel", "取消"),
+            "",
+            90.0,
+            false,
+            move || self.stop(),
+        )
+    }
+
+    fn status_text(self, store: Store) -> impl IntoElement {
+        text(move || self.status(store))
+            .test_id("share-status")
+            .text_sm()
+            .line_height(px(21.0))
+            .text_color(move || theme().muted_foreground)
+    }
+
+    fn scan_panel(self, store: Store) -> impl IntoElement {
+        const COPY_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 8h9q2 0 2 2v9q0 2-2 2h-9q-2 0-2-2v-9q0-2 2-2ZM15 4q0-2-2-2H5Q3 2 3 4v10q0 2 2 2"/></svg>"#;
         let scan_label = move || match self.phase.get() {
             Phase::Copied => tr("Pairing code copied", "配对码已复制"),
             Phase::CopyFailed => tr("Copy blocked", "复制被拦截"),
             _ => tr("Waiting for scan", "等待手机扫码"),
         };
         let scan_color = move || match self.phase.get() {
-            Phase::Copied => crate::ui::theme::success_color(),
+            Phase::Copied => palette::success_color(),
             Phase::CopyFailed => theme().destructive,
-            _ => crate::ui::theme::brand_accent(),
+            _ => theme().foreground,
         };
         view()
             .w_full()
+            .min_h(px(192.0))
             .flex_row()
             .items_center()
-            .gap(px(24.0))
-            .p(px(18.0))
-            .rounded(px(14.0))
-            .border_curve(BorderCurve::Continuous)
-            .border_1()
-            .border_color(move || theme().border)
-            .bg(move || theme().background)
-            .child(qr::panel(&self.ticket.get(), "share-qr"))
+            .gap_6()
+            .child(dynamic(move || {
+                let _ = self.invitation_received.get();
+                qr::panel(&self.ticket.get(), "share-qr")
+            }))
             .child(
                 view()
                     .flex_1()
-                    .min_w(px(0.0))
-                    .flex_col()
-                    .gap(px(12.0))
+                    .min_w_0()
+                    .gap(px(18.0))
                     .child(
                         view()
                             .flex_row()
                             .items_center()
-                            .gap(px(7.0))
-                            .child(
-                                view()
-                                    .flex_none()
-                                    .w(px(7.0))
-                                    .h(px(7.0))
-                                    .rounded_full()
-                                    .bg(scan_color),
-                            )
+                            .gap_2()
+                            .text_color(scan_color)
+                            .child(control_icon(palette::signal_icon(), 19.0))
                             .child(
                                 text(scan_label)
-                                    .text_size(px(12.5))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(scan_color),
+                                    .text_base()
+                                    .font_weight(FontWeight::SEMIBOLD),
                             ),
                     )
-                    .child(
-                        text(move || {
-                            tr(
-                                "The phone opens the app and connects automatically after scanning.",
-                                "扫码后手机会自动打开 App 并连接。",
-                            )
-                        })
-                        .text_size(px(12.5))
-                        .line_height(px(19.0))
-                        .text_color(move || theme().muted_foreground),
-                    )
+                    .child(self.status_text(store))
                     .child(
                         view()
+                            .mt_3()
                             .flex_row()
                             .items_center()
                             .gap(px(10.0))
-                            .child(
-                                Button::new(move || {
+                            .child(action_button(
+                                "share-copy",
+                                move || {
                                     if self.phase.get() == Phase::Copied {
-                                        tr("Copied", "已复制").to_owned()
+                                        tr("Copied", "已复制")
                                     } else {
-                                        tr("Copy pairing code", "复制配对码").to_owned()
+                                        tr("Copy pairing code", "复制配对码")
                                     }
-                                })
-                                .size(ControlSize::Md)
-                                .tone(ButtonTone::Primary)
-                                .test_id("share-copy")
-                                .on_press(move || self.copy_invitation())
-                                .into_element(),
-                            )
-                            .child(
-                                Button::tr("Cancel", "取消")
-                                    .size(ControlSize::Md)
-                                    .test_id("share-stop")
-                                    .on_press(move || self.stop())
-                                    .into_element(),
-                            ),
+                                },
+                                COPY_ICON,
+                                170.0,
+                                true,
+                                move || self.copy_invitation(),
+                            ))
+                            .child(self.cancel_button()),
                     ),
             )
     }
 
-    fn device_row(self, store: Store, device: ReadSignal<DeviceInfo>) -> impl IntoElement {
-        const PHONE_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="20" x="5" y="2" rx="2" ry="2"/><path d="M12 18h.01"/></svg>"#;
-        let link_id = device.with_untracked(|device| device.link_id);
-        let index = self.devices.with_untracked(|devices| {
-            devices
-                .iter()
-                .position(|item| item.link_id == link_id)
-                .unwrap_or(0)
-        });
-        let editing = signal(false);
-        let draft = signal(String::new());
-        let row_id = format!("share-device-{link_id}");
-        let name_id = format!("share-device-name-{link_id}");
-        let alias_id = format!("share-device-alias-{link_id}");
-        let alias_input_id = format!("share-device-alias-input-{link_id}");
-        let status_id = format!("share-device-status-{link_id}");
-        let detail_id = format!("share-device-detail-{link_id}");
-        let retry_id = format!("share-device-retry-{link_id}");
-        let re_pair_id = format!("share-device-repair-{link_id}");
-        let disconnect_id = format!("share-device-disconnect-{link_id}");
+    fn verify_panel(self, store: Store) -> impl IntoElement {
+        const LOCK_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 10h12q2 0 2 2v7q0 2-2 2H6q-2 0-2-2v-7q0-2 2-2ZM7 10V7a5 5 0 0 1 10 0v3m-5 4v3"/></svg>"#;
         view()
-            .test_id(&row_id)
             .w_full()
-            .flex_row()
-            .items_center()
-            .gap(px(12.0))
-            .px(px(12.0))
-            .py(px(10.0))
-            .rounded(px(12.0))
-            .border_curve(BorderCurve::Continuous)
-            .border_1()
-            .border_color(move || theme().border)
-            .bg(move || theme().background)
+            .min_h(px(192.0))
+            .justify_center()
+            .gap_4()
             .child(
                 view()
-                    .flex_none()
-                    .w(px(32.0))
-                    .h(px(32.0))
-                    .rounded(px(9.0))
-                    .bg(crate::ui::theme::nav_selected_bg)
-                    .text_color(crate::ui::theme::accent_ink)
+                    .flex_row()
                     .items_center()
-                    .justify_center()
-                    .child(
-                        svg(ImageSrc::svg_markup(PHONE_ICON))
-                            .w(px(15.0))
-                            .h(px(15.0)),
-                    ),
+                    .gap_3()
+                    .text_color(move || theme().foreground)
+                    .child(control_icon(LOCK_ICON, 19.0))
+                    .child(section_title(
+                        "Compare with your phone",
+                        "请与手机上的验证码核对",
+                    )),
+            )
+            .child(
+                text(move || match self.phase.get() {
+                    Phase::Verify(code) => code,
+                    _ => String::new(),
+                })
+                .test_id("share-code")
+                .font_family("monospace")
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_size(px(33.0))
+                .text_color(move || theme().foreground),
+            )
+            .child(self.status_text(store))
+            .child(
+                view()
+                    .flex_row()
+                    .gap(px(10.0))
+                    .child(action_button(
+                        "share-allow",
+                        move || tr("Codes match · Allow", "验证码一致，允许访问"),
+                        CHECK_ICON,
+                        190.0,
+                        true,
+                        move || self.confirm(),
+                    ))
+                    .child(self.cancel_button()),
+            )
+    }
+
+    fn device_row(
+        self,
+        store: Store,
+        device: ReadSignal<DeviceInfo>,
+        index: ReadSignal<usize>,
+    ) -> impl IntoElement {
+        let link_id = device.with_untracked(|device| device.link_id);
+        let name = computed(move || device.with(|device| phone_display_name(device, index.get())));
+        let detail = computed(move || {
+            device.with(|device| device_detail_line(device, &name.get(), self.now_ms.get()))
+        });
+        let action_label = move |en, zh| format!("{} {}", tr(en, zh), name.get());
+        let editing = signal(false);
+        let draft = signal(String::new());
+        let owner = Owner::current();
+        view()
+            .test_id(&format!("share-device-{link_id}"))
+            .w_full()
+            .min_h(px(68.0))
+            .py_3()
+            .flex_row()
+            .items_center()
+            .gap(px(14.0))
+            .border_b_1()
+            .border_b_color(move || theme().border)
+            .bg(palette::settings_nav_bg)
+            .child(
+                view()
+                    .w(px(30.0))
+                    .items_center()
+                    .text_color(move || theme().foreground)
+                    .child(control_icon(PHONE_ICON, 21.0)),
             )
             .child(
                 view()
                     .flex_1()
-                    .min_w(px(0.0))
-                    .flex_col()
-                    .gap(px(2.0))
+                    .min_w_0()
+                    .gap_1()
                     .child(when(
                         move || !editing.get(),
                         move || {
@@ -1100,28 +1151,27 @@ impl Share {
                                 .items_center()
                                 .gap(px(6.0))
                                 .child(
-                                    view().test_id(&name_id).flex_1().min_w(px(0.0)).child(
-                                        text(move || phone_display_name(&device.get(), index))
-                                            .text_size(px(13.5))
-                                            .font_weight(FontWeight::MEDIUM)
-                                            .text_color(move || theme().foreground)
-                                            .truncate(),
-                                    ),
+                                    view()
+                                        .test_id(&format!("share-device-name-{link_id}"))
+                                        .min_w_0()
+                                        .flex_shrink(1.0)
+                                        .child(
+                                            text(move || name.get())
+                                                .text_size(px(15.0))
+                                                .font_weight(FontWeight::MEDIUM)
+                                                .text_color(move || theme().foreground)
+                                                .truncate(),
+                                        ),
                                 )
                                 .child(
                                     IconButton::new(
-                                        &alias_id,
-                                        move || tr("Set alias", "设置别名"),
-                                        svg(ImageSrc::svg_markup(PENCIL_ICON))
-                                            .w(px(13.0))
-                                            .h(px(13.0)),
+                                        format!("share-device-alias-{link_id}"),
+                                        move || action_label("Set alias", "设置别名"),
+                                        control_icon(PENCIL_ICON, 14.0),
                                     )
                                     .size(ControlSize::Sm)
                                     .on_press(move || {
-                                        draft.set(phone_display_name(
-                                            &device.get_untracked(),
-                                            index,
-                                        ));
+                                        draft.set(name.get_untracked());
                                         editing.set(true);
                                     })
                                     .into_element(),
@@ -1137,37 +1187,27 @@ impl Share {
                                 .items_center()
                                 .gap(px(6.0))
                                 .child(
-                                    input()
-                                        .test_id(&alias_input_id)
-                                        .accessible(true)
-                                        .role(AccessibilityRole::Textbox)
-                                        .label(move || tr("Phone alias", "手机别名"))
-                                        .value(move || draft.get())
-                                        .auto_focus(true)
-                                        .select_text_on_focus(true)
-                                        .max_length(crate::state::DEVICE_NAME_MAX_CHARS as u32)
-                                        .auto_capitalize(AutoCapitalize::None)
-                                        .auto_correct(false)
-                                        .text_size(px(13.0))
-                                        .text_color(move || theme().foreground)
-                                        .flex_1()
-                                        .min_w(px(0.0))
-                                        .h(px(30.0))
-                                        .px(px(8.0))
-                                        .rounded(px(8.0))
-                                        .bg(move || theme().background)
-                                        .border_1()
-                                        .border_color(crate::ui::theme::accent_line)
-                                        .on_change(move |text: &str| draft.set(text.to_owned()))
-                                        .on_submit(move |text: &str| {
-                                            self.set_alias(link_id, text);
-                                            editing.set(false);
-                                        })
-                                        .on_key_press(move |key: &str| {
+                                    settings_input(
+                                        &format!("share-device-alias-input-{link_id}"),
+                                        move || tr("Phone alias", "手机别名"),
+                                    )
+                                    .flex_1()
+                                    .value(draft)
+                                    .auto_focus(true)
+                                    .select_text_on_focus(true)
+                                    .max_length(crate::state::DEVICE_NAME_MAX_CHARS as u32)
+                                    .on_change(move |text: &str| draft.set(text.to_owned()))
+                                    .on_submit(move |text: &str| {
+                                        self.set_alias(link_id, text);
+                                        editing.set(false);
+                                    })
+                                    .on_key_press(
+                                        move |key: &str| {
                                             if key == "Escape" {
                                                 editing.set(false);
                                             }
-                                        }),
+                                        },
+                                    ),
                                 )
                                 .child(
                                     Button::tr("Save", "保存")
@@ -1198,46 +1238,47 @@ impl Share {
                                     .w(px(7.0))
                                     .h(px(7.0))
                                     .rounded_full()
-                                    .bg(move || device_status_color(&device.get())),
+                                    .bg(move || device.with(device_status_color)),
                             )
                             .child(
-                                view().test_id(&status_id).child(
-                                    text(move || {
-                                        device_status_text(&device.get(), self.now_ms.get())
-                                    })
-                                    .text_size(px(12.0))
-                                    .text_color(move || device_status_color(&device.get()))
-                                    .truncate(),
-                                ),
+                                view()
+                                    .test_id(&format!("share-device-status-{link_id}"))
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(
+                                        text(move || {
+                                            device.with(|device| {
+                                                device_status_text(device, self.now_ms.get())
+                                            })
+                                        })
+                                        .text_size(px(13.0))
+                                        .text_color(move || device.with(device_status_color)),
+                                    ),
                             ),
                     )
                     .child(when(
+                        move || !detail.get().is_empty(),
                         move || {
-                            let current = device.get();
-                            let title = phone_display_name(&current, index);
-                            !device_detail_line(&current, &title, self.now_ms.get()).is_empty()
-                        },
-                        move || {
-                            view().test_id(&detail_id).child(
-                                text(move || {
-                                    let current = device.get();
-                                    let title = phone_display_name(&current, index);
-                                    device_detail_line(&current, &title, self.now_ms.get())
-                                })
-                                .text_size(px(11.5))
-                                .text_color(move || theme().muted_foreground)
-                                .truncate(),
-                            )
+                            view()
+                                .test_id(&format!("share-device-detail-{link_id}"))
+                                .child(
+                                    text(move || detail.get())
+                                        .text_xs()
+                                        .text_color(move || theme().muted_foreground)
+                                        .truncate(),
+                                )
                         },
                     )),
             )
             .child(when(
-                move || device_phase(&device.get()) == DevicePhase::AuthFailed,
+                move || device.with(device_phase) == DevicePhase::AuthFailed,
                 move || {
                     Button::tr("Re-pair", "重新配对")
                         .size(ControlSize::Sm)
                         .tone(ButtonTone::Outline)
-                        .test_id(&re_pair_id)
+                        .test_id(format!("share-device-repair-{link_id}"))
+                        .accessibility_label(move || action_label("Re-pair", "重新配对"))
+                        .disabled(move || self.busy())
                         .on_press(move || self.start(store))
                         .into_element()
                 },
@@ -1245,7 +1286,7 @@ impl Share {
             .child(when(
                 move || {
                     matches!(
-                        device_phase(&device.get()),
+                        device.with(device_phase),
                         DevicePhase::Unreachable | DevicePhase::Retrying
                     )
                 },
@@ -1253,7 +1294,8 @@ impl Share {
                     Button::tr("Retry", "重试")
                         .size(ControlSize::Sm)
                         .tone(ButtonTone::Outline)
-                        .test_id(&retry_id)
+                        .test_id(format!("share-device-retry-{link_id}"))
+                        .accessibility_label(move || action_label("Retry", "重试"))
                         .on_press(move || self.retry_device(link_id))
                         .into_element()
                 },
@@ -1262,126 +1304,144 @@ impl Share {
                 Button::tr("Unpair", "解除配对")
                     .size(ControlSize::Sm)
                     .tone(ButtonTone::Outline)
-                    .test_id(&disconnect_id)
+                    .test_id(format!("share-device-disconnect-{link_id}"))
+                    .accessibility_label(move || action_label("Unpair", "解除配对"))
                     .on_press(move || {
-                        let name = phone_display_name(&device.get_untracked(), index);
-                        self.confirm_disconnect_device(link_id, name);
+                        let pairing_id = device.with_untracked(|device| device.pairing_id.clone());
+                        let name = name.get_untracked();
+                        owner.run(|| self.confirm_disconnect_device(link_id, pairing_id, name));
                     })
                     .into_element(),
             )
     }
 
-    fn devices_panel(self, store: Store) -> impl IntoElement {
+    fn failure_panel(self, store: Store) -> impl IntoElement {
+        const WARNING: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M10.4 4a1.8 1.8 0 0 1 3.2 0l8 14a2 2 0 0 1-1.6 3H4a2 2 0 0 1-1.6-3ZM12 9v5m0 3v.2"/></svg>"#;
         view()
-            .test_id("share-devices")
             .w_full()
-            .flex_col()
-            .gap(px(8.0))
-            .child(each(
-                move || self.devices.get(),
-                |device: &DeviceInfo| device.link_id.to_string(),
-                move |device, _| self.device_row(store, device),
-            ))
+            .min_h(px(192.0))
+            .justify_center()
+            .gap_6()
+            .child(
+                view()
+                    .flex_row()
+                    .items_center()
+                    .gap_3()
+                    .text_color(move || theme().destructive)
+                    .child(control_icon(WARNING, 24.0))
+                    .child(
+                        text(move || match self.phase.get() {
+                            Phase::Failed(Failure::Timeout) => {
+                                tr("Pairing code expired", "配对码已过期")
+                            }
+                            _ => tr("Connection failed", "连接失败"),
+                        })
+                        .text_size(px(17.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(move || theme().foreground),
+                    ),
+            )
+            .child(self.status_text(store))
+            .child(view().flex_row().child(self.start_button(store)))
+    }
+
+    fn pending_panel(self, store: Store) -> impl IntoElement {
+        let spin = motion();
+        effect(move || {
+            if reduce_motion() {
+                spin.reset();
+            } else {
+                spin.play(MotionPreset::Spin);
+            }
+        });
+        view()
+            .w_full()
+            .min_h(px(84.0))
+            .flex_row()
+            .items_center()
+            .gap_3()
+            .child(
+                view()
+                    .text_color(move || theme().foreground)
+                    .bind_motion(&spin)
+                    .child(control_icon(palette::signal_icon(), 19.0)),
+            )
+            .child(view().flex_1().min_w_0().child(self.status_text(store)))
+            .child(self.cancel_button())
     }
 
     pub(super) fn card(self, store: Store) -> impl IntoElement {
-        let scan_phase = move || self.scan_phase();
-        settings_card(
-            view()
-                .w_full()
-                .p(px(20.0))
-                .flex_col()
-                .gap(px(14.0))
-                .child(
-                    text(move || tr("Pair a phone", "配对手机"))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .truncate(),
-                )
-                .child(
-                    text(move || self.status())
-                        .test_id("share-status")
-                        .text_size(px(13.0))
-                        .line_height(px(20.0))
-                        .text_color(move || theme().muted_foreground),
-                )
-                .child(when(
-                    move || !self.devices.get().is_empty(),
-                    move || self.devices_panel(store),
-                ))
-                .child(when(scan_phase, move || self.scan_panel()))
-                .child(when(
-                    move || matches!(self.phase.get(), Phase::Verify(_)),
-                    move || {
-                        view()
-                            .w_full()
-                            .flex_col()
-                            .items_center()
-                            .gap(px(8.0))
-                            .px(px(20.0))
-                            .py(px(18.0))
-                            .rounded(px(14.0))
-                            .border_curve(BorderCurve::Continuous)
-                            .border_1()
-                            .border_color(move || theme().border)
-                            .bg(move || theme().background)
-                            .child(
-                                text(move || tr("Verification code", "验证码"))
-                                    .text_size(px(12.0))
-                                    .text_color(move || theme().muted_foreground),
-                            )
-                            .child(
-                                text(move || match self.phase.get() {
-                                    Phase::Verify(code) => code,
-                                    _ => String::new(),
-                                })
-                                .test_id("share-code")
-                                .font_family("monospace")
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_size(px(26.0))
-                                .text_color(move || theme().foreground),
-                            )
-                    },
-                ))
-                .child(when(
-                    move || !scan_phase(),
+        let has_devices = move || self.devices.with(|devices| !devices.is_empty());
+        let idle = move || matches!(self.phase.get(), Phase::Off);
+        view()
+            .w_full()
+            .gap(px(18.0))
+            .child(section_title("Pair a phone", "配对手机"))
+            .child(
+                when(
+                    move || idle() && !has_devices(),
                     move || {
                         view()
                             .flex_row()
-                            .gap(px(10.0))
-                            .child(when(
-                                move || !self.busy(),
-                                move || {
-                                    Button::tr("Generate pairing code", "生成配对码")
-                                        .size(ControlSize::Md)
-                                        .tone(ButtonTone::Primary)
-                                        .test_id("share-start")
-                                        .on_press(move || self.start(store))
-                                        .into_element()
-                                },
-                            ))
-                            .child(when(
-                                move || matches!(self.phase.get(), Phase::Verify(_)),
-                                move || {
-                                    Button::tr("Codes match · Allow", "验证码一致，允许访问")
-                                        .size(ControlSize::Md)
-                                        .tone(ButtonTone::Primary)
-                                        .test_id("share-allow")
-                                        .on_press(move || self.confirm())
-                                        .into_element()
-                                },
-                            ))
-                            .child(when(
-                                move || self.busy(),
-                                move || {
-                                    Button::tr("Cancel", "取消")
-                                        .size(ControlSize::Md)
-                                        .test_id("share-stop")
-                                        .on_press(move || self.stop())
-                                        .into_element()
-                                },
-                            ))
+                            .min_h(px(44.0))
+                            .items_center()
+                            .justify_between()
+                            .gap_6()
+                            .mb_4()
+                            .child(
+                                view()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .max_w(px(368.0))
+                                    .child(self.status_text(store)),
+                            )
+                            .child(self.start_button(store))
                     },
-                )),
-        )
+                )
+                .otherwise(move || {
+                    view()
+                        .w_full()
+                        .p(px(19.0))
+                        .gap_5()
+                        .rounded(px(CARD_RADIUS))
+                        .border_curve(BorderCurve::Continuous)
+                        .border_1()
+                        .border_color(move || theme().border)
+                        .bg(palette::settings_nav_bg)
+                        .child(when(
+                            move || self.scan_phase(),
+                            move || self.scan_panel(store),
+                        ))
+                        .child(when(
+                            move || matches!(self.phase.get(), Phase::Verify(_)),
+                            move || self.verify_panel(store),
+                        ))
+                        .child(when(
+                            move || matches!(self.phase.get(), Phase::Failed(_)),
+                            move || self.failure_panel(store),
+                        ))
+                        .child(when(
+                            move || {
+                                matches!(self.phase.get(), Phase::Connecting | Phase::Confirmed)
+                            },
+                            move || self.pending_panel(store),
+                        ))
+                        .child(when(has_devices, move || {
+                            view().test_id("share-devices").w_full().child(each(
+                                self.devices,
+                                |device: &DeviceInfo| device.pairing_id.clone(),
+                                move |device, index| self.device_row(store, device, index),
+                            ))
+                        }))
+                        .child(when(idle, move || {
+                            view()
+                                .flex_row()
+                                .items_center()
+                                .gap_6()
+                                .child(view().flex_1().min_w_0().child(self.status_text(store)))
+                                .child(self.start_button(store))
+                        }))
+                }),
+            )
     }
 }

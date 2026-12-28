@@ -23,7 +23,6 @@ pub(crate) use select::{SelectSize, SelectTriggerTone, app_select, select_trigge
 pub(crate) use switch::switch_control;
 pub(crate) use tokens::*;
 
-use crate::agent::icons::provider_icon;
 use crate::agent::provider::ProviderKind;
 use crate::i18n::tr;
 
@@ -64,7 +63,7 @@ where
                     view()
                         .absolute()
                         .inset_0()
-                        .bg(AdaptiveColor::rgb(0x000000, 0x000000).opacity(0.42)),
+                        .bg(move || super::theme::SCRIM.opacity(if dark() { 0.56 } else { 0.31 })),
                 )
                 .child(card),
         )
@@ -82,19 +81,18 @@ where
 {
     view()
         .w_full()
-        .h(px(52.0))
+        .h(px(64.0))
         .flex_none()
-        .px(px(20.0))
+        .px(px(24.0))
         .flex_row()
         .items_center()
-        .gap(px(10.0))
-        .border_b_1()
-        .border_b_color(move || theme().border.opacity(0.35))
+        .gap(px(12.0))
         .child(
             text(title)
                 .flex_1()
                 .min_w(px(0.0))
-                .text_size(px(15.0))
+                .text_size(px(20.0))
+                .role(AccessibilityRole::Header)
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(move || theme().foreground)
                 .truncate(),
@@ -103,7 +101,7 @@ where
             IconButton::new(
                 close_test_id,
                 move || tr("Close", "关闭").to_owned(),
-                text("×").text_size(px(16.0)),
+                control_icon(CLOSE_ICON, 18.0),
             )
             .size(ControlSize::Md)
             .on_press(on_close)
@@ -155,14 +153,17 @@ macro_rules! quiet_trigger {
                 })
             })
             .transition_colors()
+            .duration($crate::ui::controls::feedback_ms)
             .active(|s| s.opacity($crate::ui::controls::QUIET_TRIGGER_ACTIVE_OPACITY))
     }};
 }
 pub(crate) use quiet_trigger;
 
+pub(crate) const CHECK_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg>"#;
+pub(crate) const CLOSE_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>"#;
 pub(crate) const CHEVRON_DOWN_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>"#;
 pub(crate) const FOLDER_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>"#;
-pub(crate) const USAGE_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg>"#;
+pub(crate) const USAGE_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a10 10 0 1 0 10 10H12zM16 2.5V8h5.5A9 9 0 0 0 16 2.5Z"/></svg>"#;
 pub(crate) const SHIELD_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 5 6v6c0 4.3 2.9 7.7 7 9 4.1-1.3 7-4.7 7-9V6z"/><path d="m9 12 2 2 4-4"/></svg>"#;
 pub(crate) const QUEUE_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h12"/><path d="M3 12h9"/><path d="M3 18h12"/><path d="M18 9v6"/><path d="M15 12h6"/></svg>"#;
 pub(crate) const STEER_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 14 20 9 15 4"/><path d="M4 20v-7a4 4 0 0 1 4-4h12"/></svg>"#;
@@ -177,28 +178,25 @@ pub(crate) fn control_icon(markup: &'static str, size: f32) -> impl IntoElement 
 }
 
 pub(crate) fn provider_icon_view(kind: ProviderKind, size: f32) -> impl IntoElement {
-    svg(ImageSrc::svg_markup(provider_icon(kind)))
+    let markup = peno_provider_icons::svg(kind.as_str())
+        .expect("every ProviderKind has a bundled provider icon");
+    svg(ImageSrc::svg_markup(markup))
         .flex_none()
         .w(px(size))
         .h(px(size))
 }
 
-/// Single canonical Agent icon badge across the whole desktop UI: charcoal
-/// rounded tile + logo-orange glyph, scaled proportionally by `size`.
+/// Neutral provider marks keep orange reserved for activity and selection.
 pub(crate) fn agent_icon_tile(kind: ProviderKind, size: f32) -> impl IntoElement {
-    let tile_bg = AdaptiveColor::rgb(0x312F2C, 0x3B3834);
-    let glyph_color = theme()
-        .color("brand-accent")
-        .unwrap_or_else(|| AdaptiveColor::rgb(0xFF8001, 0xFF8001));
     view()
         .flex_none()
         .w(px(size))
         .h(px(size))
         .rounded(px(size * 0.28))
         .border_curve(BorderCurve::Continuous)
-        .bg(tile_bg)
+        .bg(move || theme().muted)
         .items_center()
         .justify_center()
-        .text_color(glyph_color)
-        .child(provider_icon_view(kind, size * 0.64))
+        .text_color(move || theme().foreground)
+        .child(provider_icon_view(kind, size * 0.6))
 }

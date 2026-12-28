@@ -70,9 +70,10 @@ impl Store {
         self.close_automations();
         let path = std::fs::canonicalize(&path).unwrap_or(path);
         let existing = self.workspaces_signal().with_untracked(|list| {
-            list.iter()
-                .filter(|w| w.bot_owner.is_none())
-                .position(|w| std::path::Path::new(w.path.get_untracked().as_ref()) == path)
+            // Activation indexes the full list, including hidden bot workspaces.
+            list.iter().position(|w| {
+                w.bot_owner.is_none() && Path::new(w.path.get_untracked().as_ref()) == path
+            })
         });
         let index = match existing {
             Some(index) => index,

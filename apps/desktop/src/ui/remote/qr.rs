@@ -1,5 +1,5 @@
 //! Pairing QR codes: the desktop displays the invitation link the phone's camera app opens directly.
-use nsh_base::theme;
+use crate::i18n::tr;
 use nsh_core::element::{ImageSrc, svg};
 use nsh_core::prelude::*;
 use qrcode::{EcLevel, QrCode, render::svg as qr_svg};
@@ -16,27 +16,36 @@ fn markup(link: &str) -> Option<String> {
 }
 
 pub(super) fn panel(invitation: &str, test_id: &'static str) -> impl IntoElement + use<> {
-    let markup = markup(invitation);
-    let has_qr = markup.is_some();
-    view().test_id(test_id).flex_none().child(when(
-        move || has_qr,
-        move || {
-            let markup = markup.clone().unwrap_or_default();
-            view()
-                .p(px(12.0))
-                .rounded(px(16.0))
-                .border_curve(BorderCurve::Continuous)
-                .border_1()
-                .border_color(move || theme().border)
-                .bg(AdaptiveColor::rgb(0xffffff, 0xffffff))
-                .child(
-                    svg(ImageSrc::svg_markup(&markup))
-                        .flex_none()
-                        .w(px(208.0))
-                        .h(px(208.0)),
+    // The QR encoder includes the four-module quiet zone. Keep the entire SVG
+    // on white in either appearance and never render a sweep across its data.
+    let code = markup(invitation);
+    view()
+        .test_id(test_id)
+        .flex_none()
+        .size(px(184.0))
+        .rounded_lg()
+        .overflow_hidden()
+        .items_center()
+        .justify_center()
+        .bg(super::palette::WHITE)
+        .child(match code {
+            Some(markup) => svg(ImageSrc::svg_markup(&markup))
+                .w_full()
+                .h_full()
+                .label(move || tr("Pairing QR code", "配对二维码"))
+                .into_element(),
+            None => text(move || {
+                tr(
+                    "QR unavailable. Copy the pairing code instead.",
+                    "无法生成二维码，请复制配对码。",
                 )
-        },
-    ))
+            })
+            .px_3()
+            .text_center()
+            .text_sm()
+            .text_color(super::palette::rail_bg)
+            .into_element(),
+        })
 }
 
 #[cfg(test)]

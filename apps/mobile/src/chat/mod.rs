@@ -11,8 +11,6 @@ use nsh_base::{
     menu_item, menu_separator, sheet,
 };
 use nsh_core::HeaderSystemItem;
-use nsh_core::element::desktop::MenuItem;
-use nsh_core::element::header::HeaderItem;
 use nsh_core::notifications::{Notification, NotificationPermission};
 use nsh_core::platform::Os;
 use nsh_core::storage::Storage;
@@ -24,7 +22,7 @@ use probe::{
         Problem, ProviderQuota, Query, Session, SessionControls, Status, ToolStatus, Update, View,
     },
 };
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use tokio::sync::{Notify, mpsc};
 
@@ -48,6 +46,7 @@ mod contrast_tests;
 
 mod attachments;
 use attachments::{DraftAttachment, PendingPick};
+
 const PUSH_TOKEN_KEY: &str = "push_token_v1";
 const DIAG_KEY: &str = "reconnect_diag_v1";
 const MAX_DIAG_ENTRIES: usize = 30;
@@ -193,7 +192,6 @@ pub(super) struct Chat {
     commands: Stored<Option<mpsc::Sender<Command>>>,
     workspace: Signal<String>,
     workspaces: Signal<Vec<probe::app::Workspace>>,
-    workspace_agent_icons: Signal<BTreeMap<String, String>>,
     active_workspace: Signal<u64>,
     workspace_expanded: Signal<HashSet<u64>>,
     workspace_state_initialized: Stored<bool>,
@@ -239,6 +237,7 @@ pub(super) struct Chat {
     voice_lang_sheet_open: Signal<bool>,
     voice_input_ref: Stored<Option<ElementRef>>,
     timeline: ElementRef,
+    opening_disclosure: Signal<bool>,
     follow_animated: Signal<bool>,
     saved: Stored<Option<Credentials>>,
     devices: Signal<Devices>,
@@ -257,7 +256,8 @@ pub(super) struct Chat {
     transport: Signal<Option<probe::link::Transport>>,
     refresh: Stored<bool>,
     quotas: Signal<Vec<ProviderQuota>>,
-    provider_icons: Signal<BTreeMap<String, String>>,
+    pending_usage: Signal<Vec<String>>,
+    visible_quotas: Memo<Vec<ProviderQuota>>,
     usage_sheet: Signal<Option<String>>,
     usage_timeout_task: Stored<Option<Spawned<()>>>,
     parked_files: Stored<HashMap<String, HashMap<u64, Vec<DraftAttachment>>>>,
@@ -294,6 +294,8 @@ impl Chat {
             Vec::new()
         };
         let current = signal(None);
+        let quotas = signal(Vec::new());
+        let pending_usage = signal(Vec::new());
         let messages = signal(Vec::<Message>::new());
         let previews = Previews::new(current);
         previews.restore(devices.draft_key());
@@ -307,7 +309,6 @@ impl Chat {
             commands: stored(None),
             workspace: signal(String::new()),
             workspaces: signal(Vec::new()),
-            workspace_agent_icons: signal(BTreeMap::new()),
             active_workspace: signal(0),
             workspace_expanded: signal(HashSet::new()),
             workspace_state_initialized: stored(false),
@@ -360,8 +361,9 @@ impl Chat {
             registered: signal(false),
             transport: signal(None),
             refresh: stored(false),
-            quotas: signal(Vec::new()),
-            provider_icons: signal(BTreeMap::new()),
+            quotas,
+            pending_usage,
+            visible_quotas: usage::visible_quotas(quotas, pending_usage),
             usage_sheet: signal(None),
             usage_timeout_task: stored(None),
             parked_files: stored(HashMap::new()),
@@ -383,6 +385,7 @@ impl Chat {
             voice_lang_sheet_open: signal(false),
             voice_input_ref: stored(None),
             timeline: element_ref(),
+            opening_disclosure: signal(false),
             follow_animated: signal(false),
             saved: stored(saved),
             push_token: signal(load_push_token()),
@@ -475,59 +478,26 @@ impl Chat {
         let online = move || self.phase.get() == Phase::Online;
         let title = move || {
             if online() {
-                let label = self.active_desktop_label();
-                if label != tr("电脑", "电脑") && !label.starts_with("Desktop ") {
-                    label
-                } else {
-                    tr("Sessions", "会话").to_owned()
-                }
-            } else {
-                tr("Connect desktop", "连接桌面").to_owned()
-            }
-        };
-        let back_title = move || {
-            if online() {
                 tr("Sessions", "会话")
             } else {
-                tr("Connect desktop", "连接桌面")
+                i18n::connect_desktop()
             }
         };
         let searching = computed(move || self.query.with(Option::is_some));
-        let show_desktop_title = move || online() && !searching.get() && self.has_active_device();
-        let devices = move || online() && !searching.get() && self.has_devices();
         nav_page()
             .title(title)
-            .header_back_title(back_title)
-            .header_style_with(move |s| s.bg(PANEL).text_color(INK).tint_color(INK))
-            .header_title(when(
-                move || online() && searching.get(),
-                move || self.session_search(),
-            ))
-            .header_title(when(show_desktop_title, move || {
-                self.home_online_title_view()
-            }))
-            .header_left_items(move || {
-                if devices() {
-                    vec![
-                        HeaderItem::symbol("desktopcomputer")
-                            .key("chat-devices")
-                            .label(i18n::my_desktops())
-                            .on_press(move || self.open_devices()),
-                    ]
-                } else {
-                    Vec::new()
-                }
-            })
-            .header_left(when(devices, move || {
-                crate::ui::folders::desktops(move || self.open_devices())
-            }))
-            .header_right_items(move || self.session_header_items(searching.get()))
-            .header_right(when(online, move || self.session_actions(searching)))
+            .header_back_title(tr("Sessions", "会话"))
+            // The root has no Back action. Keep search and the agent sheet in one
+            // full-width toolbar instead of duplicating them in UIKit's menu.
+            .header_visible(false)
+            .header_shadow_visible(false)
             .child(
                 view()
                     .flex_1()
                     .w_full()
                     .items_center()
+                    // Both root states share the headerless page and the same system inset.
+                    .pt(|| safe_area().top)
                     .pl_safe_area()
                     .pr_safe_area()
                     .bg(PAPER)
@@ -537,82 +507,43 @@ impl Chat {
                             .flex_1()
                             .max_w(px(620.))
                             .pb_keyboard()
-                            .child(when(online, move || self.index(searching)).otherwise(
-                                move || {
+                            .child(
+                                when(online, move || {
                                     view()
-                                        .w_full()
                                         .flex_1()
-                                        .pb_safe_area_plus(px(10.))
-                                        .child(self.pairing())
-                                },
-                            )),
+                                        .w_full()
+                                        .child(self.directory_toolbar(searching))
+                                        .child(self.index(searching))
+                                })
+                                .otherwise(move || self.pairing()),
+                            ),
                     ),
             )
     }
 
-    fn home_online_title_view(self) -> impl IntoElement {
-        button()
-            .test_id("chat-home-desktop-title")
-            .accessibility_label(move || {
-                Some(SharedString::from(format!(
-                    "{} · {}",
-                    self.active_desktop_label(),
-                    i18n::switch_desktop()
-                )))
-            })
-            .h(px(44.))
-            .max_w(px(230.))
-            .px(px(8.))
-            .rounded(px(12.))
+    fn directory_toolbar(self, searching: Memo<bool>) -> impl IntoElement {
+        view()
+            .test_id("sessions-toolbar")
+            .flex_none()
+            .w_full()
+            .min_h(px(56.))
+            .pl(px(18.))
+            .pr_4()
             .flex_row()
             .items_center()
-            .justify_center()
-            .gap(px(5.))
-            .active(|s| s.opacity(0.65))
-            .focus_visible(|s| s.outline(px(2.)).outline_color(BLUE))
-            .on_press(move || self.open_devices())
-            .child(
-                text(move || self.active_desktop_label())
-                    .min_w_0()
-                    .flex_shrink(1.)
-                    .text_base()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(INK)
-                    .truncate(),
-            )
-            .child(icon(ICON_CHEVRON_DOWN, 13., MUTED))
-    }
-
-    /// Resolve the provider SVG icon for a session's agent from the workspace icon catalog.
-    pub(super) fn agent_icon_source(
-        self,
-        agent_id: Option<String>,
-        agent_name: String,
-    ) -> Memo<Option<ImageSrc>> {
-        let agent_id_cloned = agent_id.clone();
-        let agent_name_cloned = agent_name.clone();
-        computed(move || {
-            let agent_id = agent_id_cloned.clone();
-            let agent_name = agent_name_cloned.clone();
-            self.workspace_agent_icons.with(|icons| {
-                if let Some(id) = agent_id.as_deref()
-                    && let Some(svg) = icons.get(id)
-                    && nsh_core::svg::size(svg.as_bytes()).is_ok()
-                {
-                    return Some(ImageSrc::svg_markup(svg));
-                }
-                let want = agent_name.to_lowercase();
-                for (key, svg) in icons.iter() {
-                    let k = key.to_lowercase();
-                    if (want.contains(&k) || k.contains(&want))
-                        && nsh_core::svg::size(svg.as_bytes()).is_ok()
-                    {
-                        return Some(ImageSrc::svg_markup(svg));
-                    }
-                }
-                None
-            })
-        })
+            .gap_1()
+            .child(view().flex_1().min_w_0().justify_center().child(
+                when(searching, move || self.session_search()).otherwise(move || {
+                    view().items_start().child(
+                        when(
+                            move || self.has_devices(),
+                            move || ui::folders::desktops(move || self.open_devices()),
+                        )
+                        .otherwise(ui::folders::directory_title),
+                    )
+                }),
+            ))
+            .child(self.session_actions(searching))
     }
 
     pub(super) fn conversation_page(self) -> NavPage {
@@ -629,21 +560,31 @@ impl Chat {
                 .unwrap_or_default()
         };
         let status = move || {
-            self.current
-                .get()
-                .map(|s| {
-                    let access = session_access(s.status, s.writable);
-                    if s.agent.is_empty() {
-                        access.to_owned()
-                    } else {
-                        format!("{} · {access}", s.agent)
-                    }
-                })
-                .unwrap_or_default()
+            self.current.with(|session| {
+                let Some(session) = session else {
+                    return String::new();
+                };
+                if session.status == Status::Idle && session.writable {
+                    return self.workspace.with(|workspace| {
+                        [workspace.as_str(), session.agent.as_str()]
+                            .into_iter()
+                            .filter(|part| !part.is_empty())
+                            .collect::<Vec<_>>()
+                            .join(" · ")
+                    });
+                }
+                let access = session_access(session.status, session.writable);
+                if session.agent.is_empty() {
+                    access.to_owned()
+                } else {
+                    format!("{access} · {}", session.agent)
+                }
+            })
         };
         nav_page()
             .title(title)
-            .header_style_with(|s| s.bg(PANEL).text_color(INK).tint_color(BLUE))
+            .header_title_align(nsh_core::HeaderTitleAlign::Center)
+            .header_style_with(|s| s.bg(PAPER).text_color(INK).tint_color(INK))
             .header_title(
                 view()
                     .items_center()
@@ -653,7 +594,7 @@ impl Chat {
                         text(title)
                             .truncate()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_size(px(16.))
+                            .text_size(px(17.))
                             .text_color(INK),
                     )
                     .child(
@@ -661,23 +602,35 @@ impl Chat {
                             .flex_row()
                             .items_center()
                             .gap(px(5.))
-                            .child(
-                                view()
-                                    .accessibility_elements_hidden(true)
-                                    .size(px(5.5))
-                                    .rounded_full()
-                                    .bg(move || {
-                                        self.current
-                                            .get()
-                                            .map(|s| crate::ui::sessions::status_color(s.status))
-                                            .unwrap_or(MUTED)
-                                    }),
-                            )
+                            .child(when(
+                                move || {
+                                    self.current.with(|s| {
+                                        s.as_ref().is_some_and(|s| s.status != Status::Idle)
+                                    })
+                                },
+                                move || {
+                                    view()
+                                        .accessibility_elements_hidden(true)
+                                        .size(px(6.))
+                                        .rounded_full()
+                                        .bg(move || {
+                                            self.current.with(|s| {
+                                                s.as_ref()
+                                                    .map(|s| {
+                                                        crate::ui::sessions::status_color(s.status)
+                                                    })
+                                                    .unwrap_or(MUTED)
+                                            })
+                                        })
+                                },
+                            ))
                             .child(
                                 text(status)
                                     .test_id("chat-status")
+                                    .min_w_0()
+                                    .flex_shrink(1.)
                                     .truncate()
-                                    .text_size(px(11.5))
+                                    .text_size(px(13.))
                                     .text_color(move || {
                                         match self.current.get().map(|s| s.status) {
                                             Some(Status::Approval) => RED,
@@ -688,41 +641,7 @@ impl Chat {
                             ),
                     ),
             )
-            .header_right_items(move || {
-                if !self.capabilities.with(|c| c.manage) {
-                    return Vec::new();
-                }
-                let pinned = self.current.get().is_some_and(|s| s.pinned);
-                let busy = self.pending.get();
-                vec![
-                    HeaderItem::symbol("ellipsis")
-                        .key("chat-more")
-                        .label(tr("More", "更多"))
-                        .menu([
-                            MenuItem::new(tr("Rename", "重命名"))
-                                .symbol("pencil")
-                                .disabled(busy)
-                                .on_select(move || self.rename()),
-                            MenuItem::new(if pinned {
-                                tr("Unpin", "取消置顶")
-                            } else {
-                                tr("Pin", "置顶")
-                            })
-                            .symbol(if pinned { "pin.slash" } else { "pin" })
-                            .disabled(busy)
-                            .on_select(move || self.pin_session()),
-                            MenuItem::new(tr("Archive", "归档"))
-                                .symbol("archivebox")
-                                .disabled(busy)
-                                .on_select(move || self.archive_session()),
-                            MenuItem::new(tr("Delete", "删除"))
-                                .symbol("trash")
-                                .destructive(true)
-                                .disabled(busy)
-                                .on_select(move || self.delete_session()),
-                        ]),
-                ]
-            })
+            .header_right_symbol("ellipsis")
             .header_right(when(
                 move || self.capabilities.with(|c| c.manage),
                 move || self.more_menu(),
@@ -759,9 +678,6 @@ fn composer_bottom_padding() -> Points {
         }
 }
 
-fn label(name: impl Fn() -> &'static str + 'static) -> impl IntoElement {
-    text(name).text_size(px(14.)).text_color(MUTED)
-}
 fn action<S: Into<SharedString> + 'static>(
     id: &'static str,
     name: impl Fn() -> S + 'static,
@@ -831,7 +747,6 @@ const ICON_ARROW_UP: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="
 const ICON_LIST_PLUS: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M3 12h10"/><path d="M3 18h18"/><path d="M18 10v4"/><path d="M16 12h4"/></svg>"#;
 const ICON_STOP: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2.5" fill="currentColor"/></svg>"#;
 const ICON_SLIDERS: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h9"/><path d="M17 7h3"/><circle cx="15" cy="7" r="2"/><path d="M4 17h3"/><path d="M11 17h9"/><circle cx="9" cy="17" r="2"/></svg>"#;
-const ICON_CHEVRON_DOWN: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>"#;
 const ICON_MORE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="19" cy="12" r="1.9"/></svg>"#;
 const ICON_IMAGE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>"#;
 const ICON_FILE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h8"/></svg>"#;

@@ -104,10 +104,18 @@ impl OptionRow {
                     AdaptiveColor::TRANSPARENT
                 }
             })
-            .hover(move |s| s.bg(move || theme().foreground.opacity(SURFACE_HOVER_ALPHA)))
+            .hover(move |s| {
+                s.bg(move || {
+                    if selected() {
+                        theme().accent
+                    } else {
+                        theme().foreground.opacity(SURFACE_HOVER_ALPHA)
+                    }
+                })
+            })
             .transition_colors()
-            .active(|s| s.opacity(BUTTON_ACTIVE_OPACITY))
-            .cursor_pointer();
+            .duration(super::feedback_ms)
+            .active(|s| s.opacity(BUTTON_ACTIVE_OPACITY));
         if let Some(on_press) = self.on_press {
             row = row.on_press(move || on_press());
         }
@@ -137,7 +145,7 @@ impl OptionRow {
                 .bg(move || theme().foreground.opacity(0.06))
                 .child(
                     text(move || badge_text.clone())
-                        .text_size(px(10.5))
+                        .text_size(px(12.0))
                         .text_color(move || theme().muted_foreground),
                 );
             if let Some(test_id) = badge_test_id {
@@ -155,7 +163,7 @@ impl OptionRow {
             content = content.child(
                 text(move || description.clone())
                     .w_full()
-                    .text_size(px(11.5))
+                    .text_size(px(12.0))
                     .text_color(move || theme().muted_foreground),
             );
         }
@@ -168,11 +176,11 @@ impl OptionRow {
             ));
         }
         row.child(
-            text(move || if selected_check() { "✓" } else { "" })
+            view()
                 .flex_none()
-                .w(px(14.0))
-                .text_size(px(12.5))
-                .text_color(crate::ui::theme::accent_ink),
+                .opacity(move || if selected_check() { 1.0_f32 } else { 0.0 })
+                .text_color(crate::ui::theme::accent_ink)
+                .child(super::control_icon(super::CHECK_ICON, 16.0)),
         )
         .into_element()
     }

@@ -56,14 +56,14 @@ fn sidebar_width_can_be_dragged_clamped_and_persists() {
         let mut app = start();
         app.wait_for("id:sidebar-resize-handle").unwrap();
         assert!(
-            (width(&app) - 296.0).abs() < 1.0,
+            (width(&app) - 244.0).abs() < 1.0,
             "initial width {}",
             width(&app)
         );
 
         app.drag(
             "id:sidebar-resize-handle",
-            point(px(80.0), px(0.0)),
+            point(px(132.0), px(0.0)),
             DragOptions::default(),
         )
         .unwrap();
@@ -261,10 +261,31 @@ fn sidebar_search_collapse_all_and_session_menu() {
 
     // Session row More menu offers copy-ID (when saved) and delete.
     // Typing in the draft composer previews the seed title in the sidebar.
-    app.press("Session actions for Draft").unwrap();
-    app.wait_for("Delete session").unwrap();
-    app.press("Delete session").unwrap();
+    app.answer_dialogs_myself();
+    for decision in ["Cancel", "Delete"] {
+        app.press("Session actions for Draft").unwrap();
+        app.wait_for("Delete session").unwrap();
+        app.press("Delete session").unwrap();
+        let dialog = app
+            .pending_dialog()
+            .expect("confirm deleting the selected session");
+        assert_eq!(dialog.title.as_deref(), Some("Delete session?"));
+        assert!(
+            dialog
+                .message
+                .as_deref()
+                .unwrap_or_default()
+                .contains("Draft")
+        );
+        app.answer_dialog(nsh_testing::DialogAnswer::Press(decision.into()))
+            .unwrap();
+    }
     app.wait_for("New Session").unwrap();
+    app.wait_for_gone(
+        "Session actions for Draft",
+        std::time::Duration::from_secs(2),
+    )
+    .unwrap();
 
     let _ = std::fs::remove_dir_all(&data_dir);
 }

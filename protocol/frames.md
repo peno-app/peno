@@ -272,9 +272,8 @@ object with `v: 2` and `type`:
 
 ## Application frames
 
-The application frame set is shared by both transports and carried inside Noise. It is unchanged
-from the previous session contract; see the [golden frames](fixtures/app-v2.jsonl) and
-[Rust types](rust/src/app.rs).
+The application frame set is shared by both transports and carried inside Noise. See the
+[golden frames](fixtures/app-v2.jsonl) and [Rust types](rust/src/app.rs).
 
 Phone sends `{id, command}` with positive increasing IDs per link and one outstanding request.
 [Attachment uploads](#attachment-uploads) use additional reliable frames. Repeated/out-of-order
@@ -293,10 +292,10 @@ first load the phone expands the active workspace and any others with `collapsed
 snapshots preserve local disclosure choices. The `workspaces` request subscribes to the full
 directory, including empty and collapsed groups. Each entry has `id`, `name`, `collapsed`, `sessions` and `truncated`.
 Include every non-archived, non-bot session, pinned first and then newest first. There is no
-per-group row cap. The first frame carries `agent`, `agents` and a shared `agent_icons` map. If
-necessary, split a snapshot across consecutive reliable frames of at most 60 KiB each, with the
-same `reply`, `active` and `capabilities`. Continuations use null `agent`, empty `agents` and
-empty `agent_icons`. Append rows for a group that continues with the same ID across a frame
+per-group row cap. The first frame carries `agent` and `agents` (every selectable agent, even
+without a session). If necessary, split a snapshot across consecutive reliable frames of at most
+60 KiB each, with the same `reply`, `active` and `capabilities`. Continuations use null `agent`
+and empty `agents`. Append rows for a group that continues with the same ID across a frame
 boundary. `more: true` means keep collecting; only `more: false` completes the request and
 replaces the visible index. Discard incomplete snapshots on disconnect. Return `unavailable`
 rather than a partial index if more than 512 frames would be required. Interleaved non-directory
@@ -336,15 +335,17 @@ Workspace, session and conversation views carry `capabilities` (`stop`, `approva
 actions whose flag is false. `sessions` carries the selectable `agents`, shows up to 96
 non-archived rows (pinned first, then most recently active), and each row has `pinned`. A
 session's `agent` is the desktop display name. Its optional `agent_id` is the stable provider ID.
-The optional `sessions.agent_icons` object maps those IDs to self-contained monochrome SVG markup
-(`currentColor`), once per distinct agent in the list, including read-only agents. It does not
-grant permission to create sessions. Icons are omitted before dropping rows to fit the frame
-budget and never sent in conversation updates. Replace the map on each snapshot. The phone uses
-`agent` for search and accessibility, not the subtitle. A `sessions` row may carry
+Provider icons are client presentation assets and never travel in Link v2 application frames:
+`workspaces`, `sessions` and `usage` omit `agent_icons` and `provider_icons`, and strict readers
+reject frames carrying them. Upgrade daemon and mobile together for this app-frame revision.
+Clients resolve bundled marks from `agent_id`, `AgentOption.id` or `ProviderQuota.provider` (with
+an exact display-name fallback when `agent_id` is absent) and draw a local fallback for unknown
+IDs. Bounded `sessions` replies prioritize rows and then previews. The phone uses `agent` for
+search and accessibility, not the subtitle. A `sessions` row may carry
 `last_message`, a single-line preview of the latest nonblank user or assistant message (first
 attachment name for an attachment-only prompt). The host collapses whitespace and sends up to 80
 characters plus an optional ellipsis. Skip tools, thoughts and notices. Missing means no preview
-is available yet or it did not fit after rows and icons; clipping a preview does not set
+is available yet or it did not fit after rows; clipping a preview does not set
 `truncated`. Conversation headers omit it. The optional `updated_at_ms` on a session is its last
 activity in Unix milliseconds; missing or zero means unknown. An absent `attachments` capability
 is false. `sessions` carries `workspace_count`, the number of currently open desktop
@@ -396,9 +397,8 @@ are independent of the workspace/session subscription: while connected, the daem
 carousel receives background refreshes without disturbing its current directory or conversation
 view.
 
-A `usage` view is `{type: "usage", quotas: [...], provider_icons?, capabilities}` and fits a
-single frame of at most 60 KiB (`provider_icons` is added last, bounded by the remaining frame
-budget, and omitted when empty). Each card has `provider` (stable ID string such as `claude`),
+A `usage` view is `{type: "usage", quotas: [...], capabilities}` and fits a single frame of at
+most 60 KiB. Each card has `provider` (stable ID string such as `claude`),
 optional `account` (at most 120 characters) and `plan`, `status` (`loading`, `ready` or `error`),
 optional `windows`, optional typed `error` (`{"code":"not_signed_in"}`, `unauthorized`,
 `no_subscription`, `unsupported_plan` with `plan_id`, `rate_limited` with optional
@@ -410,8 +410,11 @@ provider-specific), optional `label`, optional `used_percent` (0–100), `used`,
 is `loading` with the last successful windows and `updated_at_ms` kept; a failed refresh keeps
 stale windows beside `error` rather than inventing zeros. Hosts bound each refresh batch to 20 s
 and settle cards still `loading` after that deadline into `timeout` (the phone also applies a 22 s
-local loading deadline so Home never spins indefinitely). Providers not signed in on the desktop
-are omitted from `quotas`. Desktop and phone localize labels and error copy in their own UI
+local loading deadline so Home never spins indefinitely). The daemon only publishes loading cards
+for known accounts, never the full selection. A signed-out provider is omitted; a configured
+account with a failed usage check remains as `error`. Neither the optional `account` label nor
+the list of launchable agents determines card membership. The desktop-only snapshot flag
+`quota_refreshing` (default false) covers discovery even with no cards. Desktop and phone localize labels and error copy in their own UI
 layers. Upgrade strict app-frame readers before a daemon advertises this flag.
 
 ### Attachment uploads

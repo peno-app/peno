@@ -54,8 +54,8 @@ impl Store {
         self.inner.with(|inner| inner.quota_providers)
     }
 
-    /// Providers that currently fetch and display usage. An explicit selection
-    /// wins; otherwise it follows the enabled state of their agents.
+    /// Providers eligible for account discovery. Selection is not proof of a sign-in.
+    /// An explicit selection wins; otherwise follow the agents' enabled state.
     pub fn quota_enabled_providers(&self) -> Vec<ProviderKind> {
         let explicit = self
             .quota_providers_signal()
@@ -148,36 +148,14 @@ impl Store {
         let pending_signal = self.quota_refresh_pending_signal();
         let mut pending = pending_signal.get_untracked();
         let in_flight = self.quota_refresh_in_flight_signal().get_untracked();
-        let quotas_signal = self.quotas_signal();
-        let mut quotas = quotas_signal.get_untracked();
-        let mut quotas_changed = false;
-        let mut pending_changed = false;
+        let before = pending.len();
         for target in targets {
-            let existing = quotas.iter().position(|quota| quota.provider == target);
-            if pending.contains(&target) || in_flight.contains(&target) {
-                if existing.is_none() {
-                    quotas.push(ProviderQuota::loading(target));
-                    quotas_changed = true;
-                }
-                continue;
+            if !pending.contains(&target) && !in_flight.contains(&target) {
+                pending.push(target);
             }
-            if let Some(index) = existing {
-                let card = &mut quotas[index];
-                card.status = QuotaStatus::Loading;
-                card.error = None;
-                card.retry_after_ms = None;
-            } else {
-                quotas.push(ProviderQuota::loading(target));
-            }
-            quotas_changed = true;
-            pending.push(target);
-            pending_changed = true;
         }
-        if quotas_changed {
-            sort_quotas(&mut quotas);
-            quotas_signal.set(quotas);
-        }
-        if pending_changed {
+        if pending.len() != before {
+            self.mark_known_quotas_loading(&pending[before..]);
             pending_signal.set(pending);
         }
     }
@@ -195,6 +173,10 @@ impl Store {
     pub fn begin_quota_refresh(&self, providers: &[ProviderKind]) {
         self.quota_refresh_in_flight_signal()
             .set(providers.to_vec());
+        self.mark_known_quotas_loading(providers);
+    }
+
+    fn mark_known_quotas_loading(&self, providers: &[ProviderKind]) {
         let signal = self.quotas_signal();
         let mut quotas = signal.get_untracked();
         let mut changed = false;
@@ -213,6 +195,33 @@ impl Store {
         if changed {
             signal.set(quotas);
         }
+    }
+
+    /// First-load placeholders are only valid after the adapter found credentials.
+    /// Existing cards already carry the last reading and must not be overwritten.
+    pub(crate) fn quota_account_found(&self, provider: ProviderKind) {
+        if self.quota_enabled_providers().contains(&provider)
+            && !self
+                .quotas_signal()
+                .with_untracked(|cards| cards.iter().any(|q| q.provider == provider))
+        {
+            self.quotas_signal().update(|cards| {
+                cards.push(ProviderQuota::loading(provider));
+                sort_quotas(cards);
+            });
+        }
+    }
+
+    /// A failed worker cannot tell us whether any undiscovered account exists.
+    pub(crate) fn fail_known_quotas(&self, providers: &[ProviderKind], error: QuotaError) {
+        let failures = self.quotas_signal().with_untracked(|cards| {
+            cards
+                .iter()
+                .filter(|card| providers.contains(&card.provider))
+                .map(|card| ProviderQuota::error(card.provider, error.clone()))
+                .collect()
+        });
+        self.apply_quota_results(failures);
     }
 
     pub fn finish_quota_refresh(&self) {
@@ -242,6 +251,7 @@ impl Store {
                 && let Some(previous) = quotas
                     .iter()
                     .find(|quota| quota.provider == result.provider)
+                && (result.account.is_none() || result.account == previous.account)
             {
                 let mut merged = result;
                 if merged.windows.is_empty() {
@@ -291,17 +301,14 @@ mod tests {
         run_in_runtime(Box::pin(async {
             let store = Store::new();
             assert_eq!(store.quota_enabled_providers(), SUPPORTED_PROVIDERS);
-            assert_eq!(
-                store.quotas_signal().get_untracked().len(),
-                SUPPORTED_PROVIDERS.len()
-            );
-            // Simulate the startup fetch having completed.
-            let quotas_signal = store.quotas_signal();
-            let mut quotas = quotas_signal.get_untracked();
-            for quota in &mut quotas {
-                quota.status = QuotaStatus::Ready;
-            }
-            quotas_signal.set(quotas);
+            assert!(store.quotas_signal().get_untracked().is_empty());
+            store.quota_account_found(ProviderKind::Claude);
+            store.quota_account_found(ProviderKind::Codex);
+            store.quotas_signal().update(|cards| {
+                for card in cards {
+                    card.status = QuotaStatus::Ready;
+                }
+            });
 
             store.set_agent_enabled(ProviderKind::Codex, false);
             assert!(
@@ -321,8 +328,14 @@ mod tests {
             assert!(pending.contains(&ProviderKind::Claude));
             assert!(!pending.contains(&ProviderKind::Codex));
             store.take_quota_refresh_pending();
+            let cards = store.quotas_signal().get_untracked();
+            assert_eq!(cards.len(), 1);
+            assert_eq!(cards[0].provider, ProviderKind::Claude);
+            assert_eq!(cards[0].status, QuotaStatus::Loading);
 
             store.set_quota_provider_enabled(ProviderKind::Codex, true);
+            assert_eq!(store.quotas_signal().get_untracked(), cards);
+            store.quota_account_found(ProviderKind::Codex);
             assert!(
                 store
                     .quota_enabled_providers()

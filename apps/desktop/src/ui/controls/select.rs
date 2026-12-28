@@ -1,12 +1,13 @@
 //! Select triggers and app-styled select popups.
 
 use nsh_base::theme;
-use nsh_base::{SelectEntry, SelectEvent, SelectItem, select};
+use nsh_base::{SelectElement, SelectEntry, SelectEvent, SelectItem, select};
 use nsh_core::prelude::*;
 
 use super::quiet_trigger;
 use super::tokens::{
-    QUIET_TRIGGER_FONT_SIZE, QUIET_TRIGGER_HEIGHT, QUIET_TRIGGER_PADDING_X, QUIET_TRIGGER_RADIUS,
+    FIELD_HEIGHT, FIELD_RADIUS, QUIET_TRIGGER_FONT_SIZE, QUIET_TRIGGER_HEIGHT,
+    QUIET_TRIGGER_PADDING_X, QUIET_TRIGGER_RADIUS,
 };
 use super::{CHEVRON_DOWN_ICON, control_icon};
 
@@ -21,14 +22,14 @@ pub(crate) enum SelectSize {
 impl SelectSize {
     fn height(self) -> f32 {
         match self {
-            SelectSize::Regular => 40.0,
+            SelectSize::Regular => FIELD_HEIGHT,
             SelectSize::Compact => QUIET_TRIGGER_HEIGHT,
         }
     }
 
     fn radius(self) -> f32 {
         match self {
-            SelectSize::Regular => 10.0,
+            SelectSize::Regular => FIELD_RADIUS,
             SelectSize::Compact => QUIET_TRIGGER_RADIUS,
         }
     }
@@ -87,21 +88,21 @@ where
         .items_center()
         .gap(px(8.0))
         .px(px(size.padding()))
-        .rounded(px(size.radius()))
-        .cursor_pointer();
+        .rounded(px(size.radius()));
     trigger = if quiet {
         quiet_trigger!(trigger, open.clone())
     } else {
         trigger
             .border_curve(BorderCurve::Continuous)
             .border_1()
-            .border_color(move || theme().border)
+            .border_color(move || theme().input)
             .bg(move || match size {
                 SelectSize::Regular => theme().card,
                 SelectSize::Compact => theme().foreground.opacity(0.05),
             })
             .hover(move |s| s.bg(move || size.hover()))
             .transition_colors()
+            .duration(super::feedback_ms)
             .active(|s| s.opacity(0.75))
     };
     if full_width {
@@ -151,7 +152,7 @@ pub(crate) fn app_select(
     empty_label: impl Fn() -> String + 'static,
     render_item: impl Fn(&SelectEntry) -> AnyElement + 'static,
     trigger: impl IntoElement,
-) -> impl IntoElement {
+) -> SelectElement {
     let picker = select()
         .items(items)
         .value(value)
@@ -166,12 +167,13 @@ pub(crate) fn app_select(
         .accessibility_label(accessibility_label)
         .item_class("rounded-[8px] focus:bg-accent")
         .popup_style(|s| {
-            s.p(px(4.0))
-                .rounded(px(12.0))
-                .min_w(px(240.0))
+            s.p(px(6.0))
+                .rounded(px(14.0))
+                .border_curve(BorderCurve::Continuous)
                 .border_1()
                 .border_color(theme().border)
-                .bg(theme().card)
+                .bg(theme().popover)
+                .shadow_md()
         })
         .empty(
             view().px(px(10.0)).py(px(10.0)).child(
