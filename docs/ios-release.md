@@ -10,7 +10,7 @@ This guide covers packaging the mobile app for iOS, uploading builds to TestFlig
 | App Store Connect app ID | `6852986116` |
 | App Store Connect name | `Peno Remote` |
 | Home screen display name | `Peno` |
-| Version / build | `version` and `build` in `apps/mobile/nsh.json` |
+| Version / build | `version` and `build` in `apps/mobile/nsh.json` (mobile line, independent of desktop `v*` and Android `android-v*` tags) |
 
 `Peno` is already used by another developer in App Store Connect, so the store
 record is named `Peno Remote`. The installed app still shows `Peno` under the

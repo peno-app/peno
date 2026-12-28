@@ -67,7 +67,9 @@ Android release builds require `ANDROID_KEYSTORE_BASE64` (base64 of a release ke
 `ANDROID_KEY_ALIAS` and `ANDROID_KEYSTORE_PASSWORD` as repository secrets; the workflow fails
 instead of publishing a debug-signed APK. The keystore certificate must match the pinned release
 fingerprint in `scripts/apk-release-cert.sha256`, and the packaged APK is checked against it before
-upload. Releases signed with different keys cannot upgrade one another.
+upload. Releases signed with different keys cannot upgrade one another. APKs published before
+Android in-app updates were added need one manual install of an updater-enabled build; later
+`android-v*` releases update through the signed mobile manifest.
 
 Verify published releases after the workflows finish:
 

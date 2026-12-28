@@ -37,8 +37,10 @@ you continue the same sessions from your phone.
   delete, pin/archive and resume from provider history.
 - **Settings** — detect, enable and configure local agent CLIs, choose the default agent/model, and
   set theme and language.
-- **Updates** — packaged macOS builds check for signed releases on launch and from Settings →
-  About, verify the manifest signature and archive checksum, then install and restart.
+- **Updates** — packaged desktop builds check for signed releases on launch and from Settings →
+  About, verify the manifest signature and archive checksum, then install and restart. Android
+  APKs check their signed mobile feed on launch and from Devices → About, then hand off to the
+  system installer.
 - **Mobile remote control** — pair a phone to watch live sessions, send prompts and attachments,
   answer approvals and switch between multiple desktops, over a relay or an opt-in LAN direct
   connection.

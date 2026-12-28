@@ -1064,7 +1064,7 @@ The MVP relay self-test (`probe` module and the **Test connection only** UI) has
 See the [integration tests](../tests/README.md) for local verification and the
 [Phase 3 checklist](#phase-3--mobile-app) for remaining platform work.
 
-## Desktop distribution and updates
+## Distribution and updates
 
 - `apps/desktop/nsh.json` carries `updater.github = "peno-app/peno"` and the Ed25519 public key;
   `nsh package` bakes them into `Contents/Resources/nsh/assets/nsh-updater.json` together with the

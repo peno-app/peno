@@ -23,7 +23,8 @@ open-source setup rules are in `docs/ios-release.md`.
 - Use an **Apple Distribution** identity and an **App Store** provisioning
   profile. Development/Ad Hoc profiles fail TestFlight/App Store upload.
 - Keep `apps/mobile/nsh.json` `build` increasing for every upload. Do not reuse
-  an uploaded `(version, build)` pair.
+  an uploaded `(version, build)` pair. The mobile version line is independent of
+  desktop `v*` and Android `android-v*` release tags.
 - Run `scripts/verify-ios-release` before every upload.
 - Do not run real agent CLIs in tests or store test/screenshot fixtures in the
   release build.
