@@ -141,6 +141,7 @@ async fn daemon_keeps_working_after_local_clients_disconnect() {
             id: 1, snapshot, ..
         } = message
         {
+            let snapshot = snapshot.expect("first RPC carries snapshot");
             break (
                 snapshot.workspaces[0].id,
                 snapshot.workspaces[0]
@@ -786,7 +787,10 @@ async fn call(
             snapshot,
         } = serde_json::from_str(&line).unwrap()
         {
-            return (result.unwrap_or(serde_json::Value::Null), snapshot);
+            return (
+                result.unwrap_or(serde_json::Value::Null),
+                snapshot.expect("first RPC carries snapshot"),
+            );
         }
     }
 }

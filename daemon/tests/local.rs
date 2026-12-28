@@ -396,7 +396,7 @@ async fn call_desktop(
                 snapshot,
             } if got == id => {
                 result.unwrap();
-                return snapshot;
+                return snapshot.expect("first RPC carries snapshot");
             }
             ServerMessage::CallResult { .. }
             | ServerMessage::State { .. }

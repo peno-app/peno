@@ -145,11 +145,18 @@ impl Store {
                     Ok((result, snapshot)) => {
                         // The rescan confirms this job even if a newer subscription
                         // or command has already updated the rest of the store.
-                        let found = snapshot
-                            .agents
-                            .iter()
-                            .any(|a| a.kind == kind && a.installed);
-                        store.apply_rpc_snapshot(snapshot, guard);
+                        let found = match snapshot.as_ref() {
+                            Some(snapshot) => snapshot
+                                .agents
+                                .iter()
+                                .any(|a| a.kind == kind && a.installed),
+                            None => store
+                                .agents_signal()
+                                .get_untracked()
+                                .iter()
+                                .any(|a| a.kind == kind && a.installed),
+                        };
+                        store.apply_rpc_reply(snapshot, guard);
                         store.set_daemon_error(None);
                         phase.set(match result {
                             Err(_) => InstallPhase::Failed(InstallError::Rescan),

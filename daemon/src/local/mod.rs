@@ -262,7 +262,10 @@ pub enum ServerMessage {
     CallResult {
         id: u64,
         result: Result<Value, String>,
-        snapshot: StateSnapshot,
+        /// Omitted when the daemon knows this connection already has the exact
+        /// same snapshot (repeated no-op/read-only calls).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        snapshot: Option<StateSnapshot>,
     },
 }
 

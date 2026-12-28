@@ -31,7 +31,7 @@ enum ServerOut {
     CallResult {
         id: u64,
         result: Result<Value, String>,
-        snapshot: Arc<StateSnapshot>,
+        snapshot: Option<Arc<StateSnapshot>>,
     },
 }
 
@@ -54,7 +54,24 @@ struct CallResultFrameRef<'a> {
     kind: &'static str,
     id: u64,
     result: &'a Result<Value, String>,
-    snapshot: &'a StateSnapshot,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    snapshot: Option<&'a StateSnapshot>,
+}
+
+/// Keep the full snapshot out of repeated RPC replies on one connection when
+/// the exact same state object was already returned there.
+fn dedupe_rpc_snapshot(
+    last: &mut Option<Arc<StateSnapshot>>,
+    current: Arc<StateSnapshot>,
+) -> Option<Arc<StateSnapshot>> {
+    if last
+        .as_ref()
+        .is_some_and(|previous| Arc::ptr_eq(previous, &current))
+    {
+        return None;
+    }
+    *last = Some(current.clone());
+    Some(current)
 }
 
 async fn write_out<W: tokio::io::AsyncWriteExt + Unpin>(
@@ -84,7 +101,7 @@ async fn write_out<W: tokio::io::AsyncWriteExt + Unpin>(
                     kind: "call_result",
                     id: *id,
                     result,
-                    snapshot,
+                    snapshot: snapshot.as_deref(),
                 },
             )
             .await
@@ -317,6 +334,7 @@ async fn handle_connection(
     let mut snaps = shared.engine.subscribe();
     let mut link_rx = shared.link_events.subscribe();
     let mut subscribed = false;
+    let mut last_rpc_snapshot: Option<Arc<StateSnapshot>> = None;
     loop {
         tokio::select! {
             biased;
@@ -368,8 +386,14 @@ async fn handle_connection(
                             });
                         }
                         let result = reply.result;
+                        let snapshot =
+                            dedupe_rpc_snapshot(&mut last_rpc_snapshot, reply.snapshot);
                         if out_tx
-                            .send(ServerOut::CallResult { id, result, snapshot: reply.snapshot })
+                            .send(ServerOut::CallResult {
+                                id,
+                                result,
+                                snapshot,
+                            })
                             .await
                             .is_err()
                         {
@@ -497,17 +521,53 @@ mod tests {
                     kind: "call_result",
                     id: 7,
                     result: &result,
-                    snapshot: &snapshot,
+                    snapshot: Some(&snapshot),
                 };
                 let leaked = ServerMessage::CallResult {
                     id: 7,
                     result: result.clone(),
-                    snapshot: (*snapshot).clone(),
+                    snapshot: Some((*snapshot).clone()),
                 };
                 assert_eq!(
                     serde_json::to_value(&borrowed).unwrap(),
                     serde_json::to_value(&leaked).unwrap()
                 );
+                let borrowed = CallResultFrameRef {
+                    kind: "call_result",
+                    id: 8,
+                    result: &result,
+                    snapshot: None,
+                };
+                let leaked = ServerMessage::CallResult {
+                    id: 8,
+                    result: result.clone(),
+                    snapshot: None,
+                };
+                assert_eq!(
+                    serde_json::to_value(&borrowed).unwrap(),
+                    serde_json::to_value(&leaked).unwrap()
+                );
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn repeated_rpc_replies_omit_the_same_snapshot_object() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let first = Arc::new(crate::state::Store::new().snapshot());
+                let second = Arc::new(crate::state::Store::new().snapshot());
+                let mut last = None;
+                assert!(Arc::ptr_eq(
+                    &dedupe_rpc_snapshot(&mut last, first.clone()).unwrap(),
+                    &first
+                ));
+                assert!(dedupe_rpc_snapshot(&mut last, first).is_none());
+                assert!(Arc::ptr_eq(
+                    &dedupe_rpc_snapshot(&mut last, second.clone()).unwrap(),
+                    &second
+                ));
+                assert!(dedupe_rpc_snapshot(&mut last, second).is_none());
             })
             .await;
     }
