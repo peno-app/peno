@@ -71,6 +71,7 @@ gh workflow run release.yml --ref vX.Y.Z -f publish_only=true
 
 - `scripts/package-macos-release <version> <build> <out>`: build the daemon, package macOS arm64, inject and re-sign the daemon, and create both archives. Shared by CI and the local fallback; needs no secrets.
 - `scripts/package-windows-release <version> <build> <out>`: build the Windows daemon, package Windows x64 with `nsh package --target windows`, inject `peno-daemon.exe`, and create the updater zip. Runs on the Windows CI job; needs no secrets.
+- `scripts/release-macos-local` and `dry_run=true`: the Release workflow accepts `gh workflow run release.yml --ref <branch> -f dry_run=true` to build macOS and Windows assets as workflow artifacts without opening or publishing a release.
 - `scripts/publish-release <tag> --key <file>`: sign `latest.json`, write `SHA256SUMS`, publish the draft Release, and verify it. Shared by the CI `publish` job and the local fallback.
 - `scripts/release-macos-local <tag> --key <file>`: complete a draft Release by building macOS artifacts locally, then reusing `scripts/publish-release` with the draft Android APK. Add `--upload-only` (instead of `--key`) to upload the macOS assets without publishing.
 - `scripts/verify-release <tag>`: read-only verification of published macOS, Windows and Android assets.
