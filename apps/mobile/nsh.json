@@ -9,6 +9,10 @@
   "schemes": [
     "peno"
   ],
+  "updater": {
+    "url": "https://github.com/peno-app/peno/releases/download/android-latest/latest.json",
+    "publicKey": "NpuR5+QNR7P5ecjehztC1rBlynx4jDUpumRBdzMzL9w="
+  },
   "locales": [
     "zh-CN"
   ],

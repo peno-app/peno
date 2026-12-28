@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# Complete a vX.Y.Z draft release by building the macOS arm64 assets locally.
-# Requires an unpublished draft created by the Release workflow with the
-# release-signed Android APK already uploaded.
+# Complete a vX.Y.Z desktop draft release by building the macOS arm64 assets locally.
+# Requires an unpublished draft created by the Release workflow.
 # Usage: scripts/release-macos-local <tag> --key <update-secret-file>
 #        scripts/release-macos-local <tag> --upload-only
 # --upload-only stops after uploading the macOS assets to the draft; publish
@@ -82,12 +81,6 @@ git -C "$root" ls-remote --exit-code origin "refs/tags/$tag" >/dev/null || fail 
 draft_state=$(gh release view "$tag" --json isDraft,isPrerelease --jq '"\(.isDraft) \(.isPrerelease)"' 2>/dev/null) \
     || fail "draft release $tag not found; push the tag and let the release workflow create the draft first"
 [[ "$draft_state" == "true false" ]] || fail "release $tag must be an unpublished non-prerelease draft (got: $draft_state)"
-
-apk="peno-mobile-${version}-android.apk"
-assets=$(gh release view "$tag" --json assets --jq '.assets[].name') \
-    || fail "cannot read draft release assets"
-grep -qxF "$apk" <<< "$assets" \
-    || fail "draft release $tag is missing $apk; let the Android job finish and upload it first"
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/peno-release.XXXXXX")
 orig_nsh="$work/nsh.json.orig"

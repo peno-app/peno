@@ -42,39 +42,51 @@ banner instead of silently talking to an incompatible daemon.
 
 ## Releases
 
-The `Release` workflow builds the ad-hoc signed macOS app and the release-keystore-signed Android
-APK on a non-prerelease `vX.Y.Z` tag, then publishes a GitHub Release with the signed `latest.json`
-and `latest.json.sig` updater manifest. Run it by pushing a tag, or with
-`gh workflow run release.yml --ref v1.2.3`.
+Desktop and Android release independently:
 
-Before the first release, add the desktop update signing key to repository secrets:
+- The `Release` workflow builds the ad-hoc signed macOS app and Windows x64 archive on a
+  non-prerelease `vX.Y.Z` tag, then publishes a GitHub Release with the signed desktop
+  `latest.json` and `latest.json.sig`. Run it by pushing a tag, or with
+  `gh workflow run release.yml --ref v1.2.3`.
+- The `Android Release` workflow builds the release-keystore-signed APK on an `android-vX.Y.Z`
+  tag, publishes its own GitHub Release with the mobile `latest.json` / `latest.json.sig`, and
+  refreshes the rolling `android-latest` update feed. Run it by pushing a tag, or with
+  `gh workflow run android-release.yml --ref android-v0.2.0`.
+
+Before the first release, add the shared update signing key to repository secrets:
 
 ```sh
 gh secret set NSH_UPDATE_KEY < keys/update.secret
 ```
 
 `keys/update.secret` is generated with `nsh keygen keys/update` (the `keys/` directory is ignored);
-its public half is committed in `apps/desktop/nsh.json` under `updater.publicKey`. Keep the secret
-private and never commit it.
+its public half is committed in `apps/desktop/nsh.json` and `apps/mobile/nsh.json` under
+`updater.publicKey`. Keep the secret private and never commit it.
 
 Android release builds require `ANDROID_KEYSTORE_BASE64` (base64 of a release keystore),
 `ANDROID_KEY_ALIAS` and `ANDROID_KEYSTORE_PASSWORD` as repository secrets; the workflow fails
 instead of publishing a debug-signed APK. The keystore certificate must match the pinned release
 fingerprint in `scripts/apk-release-cert.sha256`, and the packaged APK is checked against it before
-upload. Releases signed with different keys cannot upgrade one another.
+upload. Releases signed with different keys cannot upgrade one another. APKs published before
+Android in-app updates were added need one manual install of an updater-enabled build; later
+`android-v*` releases update through the signed mobile manifest.
 
-Verify a published release (macOS arm64 and Android) after the workflow finishes:
+Verify published releases after the workflows finish:
 
 ```sh
 scripts/verify-release v1.2.3
+scripts/verify-android-release android-v0.2.0
 ```
 
-`verify-release` checks the APK signer certificate against `scripts/apk-release-cert.sha256` (pass
-`--apk-cert-sha256` to override), and finds `apksigner` on `PATH`, under `ANDROID_HOME` /
-`ANDROID_SDK_ROOT`, or in `~/Library/Android/sdk`.
+`verify-release` checks the desktop archives, desktop manifest signature and checksums.
+`verify-android-release` checks the Android APK signer certificate against
+`scripts/apk-release-cert.sha256` (pass `--apk-cert-sha256` to override), the mobile manifest
+signature and checksums, and that the `android-latest` feed matches the published release. It
+finds `apksigner` on `PATH`, under `ANDROID_HOME` / `ANDROID_SDK_ROOT`, or in
+`~/Library/Android/sdk`.
 
 When GitHub's macOS runners are unavailable, the macOS assets can be built locally and used to
-complete an existing draft Release whose Android APK is already uploaded:
+complete an existing desktop draft Release:
 
 ```sh
 scripts/release-macos-local v1.2.3 --key keys/update.secret
@@ -87,21 +99,23 @@ scripts/release-macos-local v1.2.3 --upload-only
 gh workflow run release.yml --ref v1.2.3 -f publish_only=true
 ```
 
-`publish_only=true` skips the macOS, Windows and Android jobs and only publishes the existing
-draft; it also recovers a failed or cancelled `publish` job without rebuilding.
+`publish_only=true` skips the desktop build jobs and only publishes the existing draft; it also
+recovers a failed or cancelled `publish` job without rebuilding. The Android workflow has the same
+`publish_only` input for its own draft release.
 
-To test the desktop packaging on a branch without creating or publishing a release, run the
-Release workflow with `dry_run=true`; it builds the macOS and Windows assets and uploads them as
-workflow artifacts:
+To test packaging on a branch without creating or publishing a release, run either workflow with
+`dry_run=true`; it builds the platform assets and uploads them as workflow artifacts:
 
 ```sh
 gh workflow run release.yml --ref <branch> -f dry_run=true
+gh workflow run android-release.yml --ref <branch> -f dry_run=true
 ```
 
 The project scripts are shared tooling; `scripts/package-macos-release` is the shared macOS
 packaging step, `scripts/package-windows-release` the Windows x64 packaging step (Windows runner
-only), and `scripts/publish-release` is the shared manifest-signing and publishing step, used by
-both CI and the local fallback. Never print or commit secret values.
+only), `scripts/publish-release` signs and publishes desktop releases (used by both CI and the
+local fallback), and `scripts/publish-android-release` signs and publishes Android releases and
+refreshes the mobile update feed. Never print or commit secret values.
 
 For iOS TestFlight and App Store releases, signing setup, screenshots, and App Store Connect
 metadata, see [ios-release.md](ios-release.md).

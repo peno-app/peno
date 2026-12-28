@@ -2811,6 +2811,7 @@ dependencies = [
  "log",
  "naga",
  "nsh-macros",
+ "nsh-updater",
  "ordered-float",
  "percent-encoding",
  "resvg",

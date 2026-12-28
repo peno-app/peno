@@ -413,6 +413,10 @@ impl Chat {
         if !self.started.replace(true) {
             self.start_push();
             self.observe_lifecycle();
+            #[cfg(target_os = "android")]
+            spawn(nsh_core::runtime::prompt_for_update(
+                nsh_core::runtime::UpdatePromptOptions::default().quiet(true),
+            ));
         }
         if self.saved.with(|saved| saved.is_some()) && self.cancel.with(|cancel| cancel.is_none()) {
             self.resume();
