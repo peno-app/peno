@@ -78,6 +78,7 @@ fn message_times_reveal_on_hover() {
         texts.iter().filter(|text| **text == "just now").count() >= 2,
         "user and assistant messages both carry a relative timestamp: {texts:?}"
     );
+    app.wait_for("label:Copy message").unwrap();
 
     let effective_opacity = |app: &nsh_testing::Headless, selector: &str| {
         app.screen()
@@ -108,6 +109,24 @@ fn message_times_reveal_on_hover() {
         },
     )
     .unwrap();
+    let copy = app
+        .screen()
+        .layout("label:Copy message")
+        .unwrap()
+        .expect("user copy action is laid out")
+        .bounds;
+    let time = app
+        .screen()
+        .layout("id:message-time-1")
+        .unwrap()
+        .expect("user time is laid out")
+        .bounds;
+    assert!(
+        time.origin.x.0 < copy.origin.x.0,
+        "user footer time should sit left of copy: time={time:?} copy={copy:?}"
+    );
+    app.press("label:Copy message").unwrap();
+    assert_eq!(app.screen().clipboard(), Some("hello"));
     assert!(
         effective_opacity(&app, "id:message-time-2") <= 0.01,
         "only the hovered message reveals its footer"

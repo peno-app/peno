@@ -774,8 +774,8 @@ fn message_row(row: Memo<Option<Message>>, chat: Chat) -> impl IntoElement {
         .child(dynamic(move || match kind.get() {
             Some(MessageKind::User) => view()
                 .w_full()
-                .flex_row()
-                .justify_end()
+                .flex_col()
+                .items_end()
                 .child(
                     view()
                         .test_id("chat-user-bubble")
@@ -786,6 +786,15 @@ fn message_row(row: Memo<Option<Message>>, chat: Chat) -> impl IntoElement {
                         .max_w(Percentage(0.88))
                         .child(dynamic(move || chat.previews.bubble(row.get()))),
                 )
+                .child(view().pt_2().child(process::copy_message_button(
+                    "chat-copy-message",
+                    move || {
+                        row.with(|message| match message {
+                            Some(Message::User { text, .. }) => text.clone(),
+                            _ => String::new(),
+                        })
+                    },
+                )))
                 .into_element(),
             Some(MessageKind::Assistant) => assistant(row).into_element(),
             Some(MessageKind::Thinking) => step_row(row, chat, false).into_element(),

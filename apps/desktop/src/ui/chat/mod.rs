@@ -432,6 +432,12 @@ fn user_view(slot: ItemSlot, store: Store) -> impl IntoElement {
     let data = slot.data;
     let hovered = signal(false);
     let has_time = slot.created_at_ms.is_some_and(|ms| ms > 0);
+    let has_text = computed(move || {
+        data.with(|item| match item {
+            ItemData::User { text, .. } => !text.trim().is_empty(),
+            _ => false,
+        })
+    });
     let test_id = format!("message-{}", slot.key);
     view()
         .test_id(&test_id)
@@ -495,11 +501,12 @@ fn user_view(slot: ItemSlot, store: Store) -> impl IntoElement {
                 ),
         )
         .child(when(
-            move || has_time,
+            move || has_text.get() || has_time,
             move || {
                 view()
                     .flex_row()
                     .items_center()
+                    .gap_2()
                     .mt(px(4.0))
                     .mr(px(2.0))
                     .opacity(0.0)
@@ -508,7 +515,21 @@ fn user_view(slot: ItemSlot, store: Store) -> impl IntoElement {
                     .group_focus_within(|s| s.opacity(1.0).pointer_events(PointerEvents::Auto))
                     .transition_opacity()
                     .duration(move || if reduce_motion() { 0.0_f32 } else { 150.0_f32 })
-                    .child(message_time_view(slot, store, hovered))
+                    .child(when(
+                        move || has_time,
+                        move || message_time_view(slot, store, hovered),
+                    ))
+                    .child(when(
+                        move || has_text.get(),
+                        move || {
+                            copy_icon_action("Copy message", "复制消息", move || {
+                                data.with(|item| match item {
+                                    ItemData::User { text, .. } => text.clone(),
+                                    _ => String::new(),
+                                })
+                            })
+                        },
+                    ))
             },
         ))
 }
@@ -664,32 +685,35 @@ fn assistant_view(
                     .w_full()
                     .gap_2()
                     .mt_1()
-                    .child(when(
-                        move || show_copy.get(),
-                        move || {
-                            copy_icon_action("Copy reply", "复制回复", move || {
-                                data.with(|item| match item {
-                                    ItemData::Assistant { text, .. } => text.clone(),
-                                    _ => String::new(),
-                                })
+                    .child(
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .gap_2()
+                            .opacity(0.0)
+                            .pointer_events(PointerEvents::None)
+                            .group_hover(|s| s.opacity(1.0).pointer_events(PointerEvents::Auto))
+                            .group_focus_within(|s| {
+                                s.opacity(1.0).pointer_events(PointerEvents::Auto)
                             })
-                        },
-                    ))
-                    .child(when(
-                        move || has_time,
-                        move || {
-                            view()
-                                .opacity(0.0)
-                                .pointer_events(PointerEvents::None)
-                                .group_hover(|s| s.opacity(1.0).pointer_events(PointerEvents::Auto))
-                                .group_focus_within(|s| {
-                                    s.opacity(1.0).pointer_events(PointerEvents::Auto)
-                                })
-                                .transition_opacity()
-                                .duration(move || if reduce_motion() { 0.0_f32 } else { 150.0_f32 })
-                                .child(message_time_view(slot, store, hovered))
-                        },
-                    ))
+                            .transition_opacity()
+                            .duration(move || if reduce_motion() { 0.0_f32 } else { 150.0_f32 })
+                            .child(when(
+                                move || show_copy.get(),
+                                move || {
+                                    copy_icon_action("Copy reply", "复制回复", move || {
+                                        data.with(|item| match item {
+                                            ItemData::Assistant { text, .. } => text.clone(),
+                                            _ => String::new(),
+                                        })
+                                    })
+                                },
+                            ))
+                            .child(when(
+                                move || has_time,
+                                move || message_time_view(slot, store, hovered),
+                            )),
+                    )
                     .child(view().flex_1())
                     .child(when(
                         move || !stats.get().is_empty(),

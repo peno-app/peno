@@ -597,6 +597,11 @@ fn tinted_user_bubble_and_unboxed_reply_use_the_reading_surface() -> Result<(), 
             .background_color
             .is_none()
     );
+    app.press("id:chat-copy-message")?;
+    assert_eq!(
+        app.screen().clipboard(),
+        Some("Help me redesign the home page")
+    );
     app.press("id:chat-copy-reply")?;
     assert_eq!(
         app.screen().clipboard(),

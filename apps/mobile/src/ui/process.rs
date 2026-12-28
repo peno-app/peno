@@ -80,6 +80,27 @@ pub(crate) fn copy_button(
     code: bool,
     source: impl Fn() -> String + 'static,
 ) -> impl IntoElement {
+    if code {
+        copy_action(id, "Copy code", "复制代码", false, source)
+    } else {
+        copy_action(id, "Copy reply", "复制回复", true, source)
+    }
+}
+
+pub(crate) fn copy_message_button(
+    id: &str,
+    source: impl Fn() -> String + 'static,
+) -> impl IntoElement {
+    copy_action(id, "Copy message", "复制消息", true, source)
+}
+
+fn copy_action(
+    id: &str,
+    label_en: &'static str,
+    label_zh: &'static str,
+    show_text: bool,
+    source: impl Fn() -> String + 'static,
+) -> impl IntoElement {
     let result = signal(None::<bool>);
     let pending = stored(None::<Spawned<()>>);
     let copy = move || {
@@ -112,11 +133,7 @@ pub(crate) fn copy_button(
     };
     chat_button(id)
         .accessibility_label(move || {
-            let action = if code {
-                tr("Copy code", "复制代码")
-            } else {
-                tr("Copy reply", "复制回复")
-            };
+            let action = tr(label_en, label_zh);
             Some(match result.get() {
                 None => action.into(),
                 Some(ok) => format!("{action} — {}", i18n::copy_result(ok)).into(),
@@ -134,7 +151,7 @@ pub(crate) fn copy_button(
                 .child(glyph(Some(true), ICON_CHECK, GREEN))
                 .child(glyph(Some(false), ICON_WARNING, RED)),
         )
-        .child((!code).then(|| {
+        .child(show_text.then(|| {
             text(move || {
                 result
                     .get()
