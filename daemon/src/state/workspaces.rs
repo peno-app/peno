@@ -6,29 +6,31 @@ impl Store {
     /// Cached file list for a workspace, walking it on first use.
     pub fn workspace_files(&self, workspace: WorkspaceModel) -> Vec<String> {
         let path = PathBuf::from(workspace.path.get_untracked().as_ref());
-        if let Some(files) = self
-            .inner
-            .with(|i| i.file_index.borrow().get(&path).cloned())
-        {
+        if let Some(files) = self.cached_workspace_files(&path) {
             return files;
         }
         let files = composer::collect_workspace_files(&path, composer::workspace_file_limit());
-        self.inner
-            .with(|i| i.file_index.borrow_mut().insert(path, files.clone()));
+        self.cache_workspace_files_at(path, files.clone());
         files
+    }
+
+    pub(crate) fn cached_workspace_files(&self, path: &Path) -> Option<Vec<String>> {
+        self.inner
+            .with(|i| i.file_index.borrow().get(path).cloned())
+    }
+
+    pub(crate) fn cache_workspace_files_at(&self, path: PathBuf, files: Vec<String>) {
+        self.inner
+            .with(|i| i.file_index.borrow_mut().insert(path, files));
     }
 
     /// Ranked `@file` mention candidates for the active workspace. The cached
     /// index is queried in place, without cloning every path on each keystroke.
     pub fn search_workspace_files(&self, workspace: WorkspaceModel, query: &str) -> Vec<String> {
         let path = PathBuf::from(workspace.path.get_untracked().as_ref());
-        let indexed = self
-            .inner
-            .with(|i| i.file_index.borrow().contains_key(&path));
-        if !indexed {
+        if self.cached_workspace_files(&path).is_none() {
             let files = composer::collect_workspace_files(&path, composer::workspace_file_limit());
-            self.inner
-                .with(|i| i.file_index.borrow_mut().insert(path.clone(), files));
+            self.cache_workspace_files_at(path.clone(), files);
         }
         self.inner.with(|i| {
             i.file_index
@@ -39,6 +41,26 @@ impl Store {
         })
     }
 
+    pub(crate) fn cached_agent_skills(
+        &self,
+        path: &Path,
+        kind: ProviderKind,
+    ) -> Option<Vec<skills::AgentSkill>> {
+        let key = (path.to_path_buf(), kind);
+        self.inner
+            .with(|i| i.skill_index.borrow().get(&key).cloned())
+    }
+
+    pub(crate) fn cache_agent_skills_at(
+        &self,
+        path: PathBuf,
+        kind: ProviderKind,
+        found: Vec<skills::AgentSkill>,
+    ) {
+        self.inner
+            .with(|i| i.skill_index.borrow_mut().insert((path, kind), found));
+    }
+
     /// Cached skill catalog for a workspace and provider, scanning on first use.
     pub fn agent_skills(
         &self,
@@ -46,16 +68,11 @@ impl Store {
         kind: ProviderKind,
     ) -> Vec<skills::AgentSkill> {
         let path = PathBuf::from(workspace.path.get_untracked().as_ref());
-        let key = (path, kind);
-        if let Some(skills) = self
-            .inner
-            .with(|i| i.skill_index.borrow().get(&key).cloned())
-        {
+        if let Some(skills) = self.cached_agent_skills(&path, kind) {
             return skills;
         }
-        let found = skills::discover_skills(&key.0, kind);
-        self.inner
-            .with(|i| i.skill_index.borrow_mut().insert(key, found.clone()));
+        let found = skills::discover_skills(&path, kind);
+        self.cache_agent_skills_at(path, kind, found.clone());
         found
     }
 

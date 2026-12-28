@@ -4,6 +4,8 @@
 
 pub mod engine;
 
+use std::path::PathBuf;
+
 use serde_json::{Value, json};
 
 use crate::agent::events::{ModelInfo, PermissionMode};
@@ -11,9 +13,11 @@ use crate::agent::provider::ProviderKind;
 use crate::i18n::LanguagePreference;
 use crate::state::ThemePreference;
 use crate::state::composer::ComposerDraft;
+use crate::state::skills::{self, AgentSkill};
 use crate::state::{
-    AutomationInput, BotInput, BranchTarget, FollowUpBehavior, PermissionDecision, SendMode,
-    SessionId, SessionModel, Store, WorkspaceId, WorkspaceModel,
+    AutomationInput, BotInput, BranchBlocker, BranchEnvironment, BranchSwitchError, BranchTarget,
+    FollowUpBehavior, PermissionDecision, SendMode, SessionId, SessionModel, Store, WorkspaceId,
+    WorkspaceModel, composer,
 };
 
 fn arg<T: for<'de> serde::Deserialize<'de>>(args: &Value, key: &str) -> Result<T, String> {
@@ -56,6 +60,209 @@ fn ok() -> Result<Value, String> {
 
 fn to_value<T: serde::Serialize>(value: T) -> Result<Value, String> {
     serde_json::to_value(value).map_err(|error| error.to_string())
+}
+
+/// Blocking work that can run on `spawn_blocking` without touching thread-local
+/// daemon signals. Results are applied back on the engine thread.
+pub enum BlockingWork {
+    BranchEnvironment {
+        path: PathBuf,
+    },
+    SwitchBranch {
+        workspace: WorkspaceId,
+        path: PathBuf,
+        target: BranchTarget,
+    },
+    WorkspaceFiles {
+        path: PathBuf,
+    },
+    SearchWorkspaceFiles {
+        path: PathBuf,
+        query: String,
+    },
+    AgentSkills {
+        path: PathBuf,
+        kind: ProviderKind,
+    },
+}
+
+pub enum BlockingResult {
+    BranchEnvironment(Result<BranchEnvironment, String>),
+    SwitchBranch {
+        workspace: WorkspaceId,
+        result: Result<(), BranchSwitchError>,
+    },
+    WorkspaceFiles {
+        path: PathBuf,
+        files: Vec<String>,
+    },
+    SearchWorkspaceFiles {
+        path: PathBuf,
+        query: String,
+        files: Vec<String>,
+    },
+    AgentSkills {
+        path: PathBuf,
+        kind: ProviderKind,
+        skills: Vec<AgentSkill>,
+    },
+    Failed(String),
+}
+
+pub enum BlockingPlan {
+    Immediate(Result<Value, String>),
+    Spawn(BlockingWork),
+}
+
+/// Ask whether `method` can avoid blocking the engine thread. Cache hits and
+/// validation failures still resolve synchronously; process/FS work is handed
+/// to [`run_blocking`].
+pub fn prepare_blocking(store: &Store, method: &str, args: &Value) -> Option<BlockingPlan> {
+    let args = if args.is_null() {
+        json!({})
+    } else {
+        args.clone()
+    };
+    match method {
+        "load_branch_environment" => Some(match workspace(store, &args) {
+            Ok(workspace) => BlockingPlan::Spawn(BlockingWork::BranchEnvironment {
+                path: PathBuf::from(workspace.path.get_untracked().as_ref()),
+            }),
+            Err(error) => BlockingPlan::Immediate(Err(error)),
+        }),
+        "switch_branch" => Some(
+            match (
+                workspace(store, &args),
+                arg::<BranchTarget>(&args, "target"),
+            ) {
+                (Ok(workspace), Ok(target)) => {
+                    if store.workspace_has_running_agent(workspace) {
+                        BlockingPlan::Immediate(to_value(BranchSwitchError::Blocked(
+                            BranchBlocker::AgentRunning,
+                        )))
+                    } else {
+                        BlockingPlan::Spawn(BlockingWork::SwitchBranch {
+                            workspace: workspace.id,
+                            path: PathBuf::from(workspace.path.get_untracked().as_ref()),
+                            target,
+                        })
+                    }
+                }
+                (Err(error), _) | (_, Err(error)) => BlockingPlan::Immediate(Err(error)),
+            },
+        ),
+        "workspace_files" => Some(match workspace(store, &args) {
+            Ok(workspace) => {
+                let path = PathBuf::from(workspace.path.get_untracked().as_ref());
+                match store.cached_workspace_files(&path) {
+                    Some(files) => BlockingPlan::Immediate(to_value(files)),
+                    None => BlockingPlan::Spawn(BlockingWork::WorkspaceFiles { path }),
+                }
+            }
+            Err(error) => BlockingPlan::Immediate(Err(error)),
+        }),
+        "search_workspace_files" => Some(
+            match (workspace(store, &args), arg::<String>(&args, "query")) {
+                (Ok(workspace), Ok(query)) => {
+                    let path = PathBuf::from(workspace.path.get_untracked().as_ref());
+                    match store.cached_workspace_files(&path) {
+                        Some(files) => BlockingPlan::Immediate(to_value(
+                            composer::mention_candidates(&files, &query),
+                        )),
+                        None => {
+                            BlockingPlan::Spawn(BlockingWork::SearchWorkspaceFiles { path, query })
+                        }
+                    }
+                }
+                (Err(error), _) | (_, Err(error)) => BlockingPlan::Immediate(Err(error)),
+            },
+        ),
+        "agent_skills" => Some(
+            match (
+                workspace(store, &args),
+                arg::<ProviderKind>(&args, "provider"),
+            ) {
+                (Ok(workspace), Ok(kind)) => {
+                    let path = PathBuf::from(workspace.path.get_untracked().as_ref());
+                    match store.cached_agent_skills(&path, kind) {
+                        Some(found) => BlockingPlan::Immediate(to_value(found)),
+                        None => BlockingPlan::Spawn(BlockingWork::AgentSkills { path, kind }),
+                    }
+                }
+                (Err(error), _) | (_, Err(error)) => BlockingPlan::Immediate(Err(error)),
+            },
+        ),
+        _ => None,
+    }
+}
+
+/// Execute prepared blocking work on a worker thread.
+pub fn run_blocking(work: BlockingWork) -> BlockingResult {
+    match work {
+        BlockingWork::BranchEnvironment { path } => {
+            BlockingResult::BranchEnvironment(crate::state::load_branch_environment(&path))
+        }
+        BlockingWork::SwitchBranch {
+            workspace,
+            path,
+            target,
+        } => BlockingResult::SwitchBranch {
+            workspace,
+            result: crate::state::switch_branch(&path, &target),
+        },
+        BlockingWork::WorkspaceFiles { path } => {
+            let files = composer::collect_workspace_files(&path, composer::workspace_file_limit());
+            BlockingResult::WorkspaceFiles { path, files }
+        }
+        BlockingWork::SearchWorkspaceFiles { path, query } => {
+            let files = composer::collect_workspace_files(&path, composer::workspace_file_limit());
+            BlockingResult::SearchWorkspaceFiles { path, query, files }
+        }
+        BlockingWork::AgentSkills { path, kind } => {
+            let found = skills::discover_skills(&path, kind);
+            BlockingResult::AgentSkills {
+                path,
+                kind,
+                skills: found,
+            }
+        }
+    }
+}
+
+/// Apply a blocking result's cache updates and git checkout refresh on the
+/// engine thread, then serialize the RPC result.
+pub fn finish_blocking(store: &Store, result: BlockingResult) -> Result<Value, String> {
+    match result {
+        BlockingResult::BranchEnvironment(result) => match result {
+            Ok(environment) => to_value(environment),
+            Err(error) => Err(error),
+        },
+        BlockingResult::SwitchBranch { workspace, result } => {
+            if let Some(workspace) = store.workspace_by_id(workspace) {
+                store.refresh_git_checkout(workspace);
+            }
+            match result {
+                Ok(()) => ok(),
+                Err(error) => to_value(error),
+            }
+        }
+        BlockingResult::WorkspaceFiles { path, files } => {
+            let value = to_value(files.clone());
+            store.cache_workspace_files_at(path, files);
+            value
+        }
+        BlockingResult::SearchWorkspaceFiles { path, query, files } => {
+            let value = to_value(composer::mention_candidates(&files, &query));
+            store.cache_workspace_files_at(path, files);
+            value
+        }
+        BlockingResult::AgentSkills { path, kind, skills } => {
+            let value = to_value(skills.clone());
+            store.cache_agent_skills_at(path, kind, skills);
+            value
+        }
+        BlockingResult::Failed(error) => Err(error),
+    }
 }
 
 /// Execute one state call. Unknown methods return an error rather than
@@ -568,7 +775,8 @@ fn send_composer(store: &Store, draft: ComposerDraft, mode: SendMode) -> crate::
 mod tests {
     use super::*;
     use crate::state::{BranchBlocker, BranchEnvironment, BranchSwitchError, GitCheckout};
-    use std::path::{Path, PathBuf};
+    use std::path::Path;
+    use std::path::PathBuf;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     fn git(dir: &Path, args: &[&str]) {
@@ -726,5 +934,67 @@ mod tests {
         crate::env_overrides::replace(std::collections::HashMap::new());
         let _ = std::fs::remove_dir_all(&repo);
         let _ = std::fs::remove_dir_all(&data_dir);
+    }
+    #[tokio::test(flavor = "current_thread")]
+    async fn workspace_file_scan_runs_as_blocking_work_and_then_hits_cache() {
+        let _env_guard = crate::env_overrides::test_lock().await;
+        crate::env_overrides::replace(std::collections::HashMap::from([(
+            "NSH_CLAUDE_BIN".to_owned(),
+            "/nonexistent-peno-test/claude".to_owned(),
+        )]));
+        let dir = std::env::temp_dir().join(format!(
+            "{}-files-{}",
+            temp_git_repo("unused")
+                .file_name()
+                .unwrap()
+                .to_string_lossy(),
+            std::process::id()
+        ));
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(dir.join("README.md"), "hi").unwrap();
+        std::fs::write(dir.join("src/main.rs"), "fn main() {}").unwrap();
+
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let store = Store::new();
+                assert!(store.add_workspace(dir.clone()));
+                let workspace = store.workspaces_signal().get_untracked()[0];
+                let first = prepare_blocking(
+                    &store,
+                    "workspace_files",
+                    &json!({ "workspace": workspace.id }),
+                )
+                .expect("blocking method");
+                let BlockingPlan::Spawn(work) = first else {
+                    panic!("uncached scan must run off the engine thread");
+                };
+                let result = finish_blocking(&store, run_blocking(work)).unwrap();
+                let files: Vec<String> = serde_json::from_value(result).unwrap();
+                assert!(files.contains(&"README.md".to_owned()));
+                assert!(files.contains(&"src/main.rs".to_owned()));
+
+                let second = prepare_blocking(
+                    &store,
+                    "workspace_files",
+                    &json!({ "workspace": workspace.id }),
+                )
+                .expect("blocking method");
+                let BlockingPlan::Immediate(result) = second else {
+                    panic!("cached scan must answer without blocking work");
+                };
+                assert_eq!(result.unwrap(), json!(files));
+                let searched = prepare_blocking(
+                    &store,
+                    "search_workspace_files",
+                    &json!({ "workspace": workspace.id, "query": "main" }),
+                )
+                .expect("blocking method");
+                let BlockingPlan::Immediate(result) = searched else {
+                    panic!("search over cached files must stay on the engine thread");
+                };
+                assert_eq!(result.unwrap(), json!(["src/main.rs"]));
+            })
+            .await;
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
