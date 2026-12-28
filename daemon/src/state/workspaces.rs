@@ -283,6 +283,9 @@ impl Store {
                 i.runtime.remove(&entry.id);
             }
         });
+        for entry in &entries {
+            entry.model.dispose();
+        }
         let path = PathBuf::from(workspace.path.get_untracked().as_ref());
         self.inner.with(|i| {
             i.file_index.borrow_mut().remove(&path);
@@ -301,6 +304,7 @@ impl Store {
         }
         self.workspaces_signal()
             .update(|list| list.retain(|candidate| candidate.id != id));
+        workspace.dispose();
         let active = self.active_workspace_signal();
         match active.get_untracked() {
             Some(current) if current == index => {

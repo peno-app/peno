@@ -522,12 +522,16 @@ impl Store {
         };
         let entries = workspace.sessions.with_untracked(|list| list.clone());
         self.inner.with(|i| {
-            for entry in entries {
+            for entry in &entries {
                 i.runtime.remove(&entry.id);
             }
         });
+        for entry in &entries {
+            entry.model.dispose();
+        }
         self.workspaces_signal()
             .update(|list| list.retain(|candidate| candidate.id != workspace.id));
+        workspace.dispose();
         let active = self.active_workspace_signal();
         if let Some(active_index) = active.get_untracked() {
             if active_index == index {
