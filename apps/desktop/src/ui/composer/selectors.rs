@@ -6,7 +6,7 @@ use crate::agent::provider::{self, ProviderKind};
 use crate::ui::controls::{
     CHEVRON_DOWN_ICON, OptionRow, QUIET_TRIGGER_FONT_SIZE, QUIET_TRIGGER_HEIGHT,
     QUIET_TRIGGER_PADDING_X, QUIET_TRIGGER_RADIUS, SelectTriggerTone, app_select, control_icon,
-    provider_icon_view, quiet_trigger, select_trigger,
+    provider_icon_view, quiet_trigger, select_trigger, spinning_refresh_icon,
 };
 use crate::ui::labels::{permission_mode_description, permission_mode_label};
 use nsh_base::{HoverCardEvent, hover_card, toolbar};
@@ -15,6 +15,7 @@ use nsh_core::geometry::Axis;
 use peno_daemon::state::effort_map_key;
 
 const CHEVRON_RIGHT_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>"#;
+const MANAGE_AGENTS_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 4h7m4 0h7M3 12h5m4 0h9M3 20h9m4 0h5M14 2v4m-6 4v4m8 4v4"/></svg>"#;
 
 fn picker_divider() -> impl IntoElement {
     view()
@@ -280,9 +281,18 @@ fn session_config_panel(
                 }))),
         )
         .child(picker_divider())
-        .child(
+        .child({
+            let loading = computed(move || store.agent_model_catalog(provider.get()).loading);
+            let refresh_label = move || {
+                if loading.get() {
+                    tr("Refreshing models…", "正在刷新模型…").to_owned()
+                } else {
+                    tr("Refresh models", "刷新模型").to_owned()
+                }
+            };
             view()
                 .w_full()
+                .px_2()
                 .flex_row()
                 .items_center()
                 .gap_2()
@@ -317,26 +327,53 @@ fn session_config_panel(
                     }),
                 )
                 .child(
-                    Button::tr("Refresh models", "刷新模型")
-                        .test_id("session-config-refresh-models")
-                        .size(ControlSize::Md)
-                        .tone(ButtonTone::Ghost)
-                        .disabled(move || store.agent_model_catalog(provider.get()).loading)
-                        .on_press(move || store.refresh_agent_models(provider.get_untracked()))
-                        .into_element(),
+                    view()
+                        .flex_none()
+                        .tooltip(
+                            tooltip()
+                                .placement(Placement::Top)
+                                .offset(Points(6.0))
+                                .child(tooltip_bubble(refresh_label)),
+                        )
+                        .child(
+                            IconButton::new(
+                                "session-config-refresh-models",
+                                refresh_label,
+                                spinning_refresh_icon(move || loading.get(), 15.0),
+                            )
+                            .size(ControlSize::Md)
+                            .tone(IconButtonTone::Default)
+                            .disabled(move || loading.get())
+                            .on_press(move || store.refresh_agent_models(provider.get_untracked()))
+                            .into_element(),
+                        ),
                 )
-                .child(
-                    Button::tr("Manage agents…", "管理智能体…")
-                        .test_id("session-config-manage-agents")
-                        .size(ControlSize::Md)
-                        .tone(ButtonTone::Ghost)
-                        .on_press(move || {
-                            open.set(false);
-                            store.open_settings_at(crate::state::SettingsTab::Agents);
-                        })
-                        .into_element(),
-                ),
-        )
+                .child({
+                    let manage_label = move || tr("Manage agents…", "管理智能体…").to_owned();
+                    view()
+                        .flex_none()
+                        .tooltip(
+                            tooltip()
+                                .placement(Placement::Top)
+                                .offset(Points(6.0))
+                                .child(tooltip_bubble(manage_label)),
+                        )
+                        .child(
+                            IconButton::new(
+                                "session-config-manage-agents",
+                                manage_label,
+                                control_icon(MANAGE_AGENTS_ICON, 15.0),
+                            )
+                            .size(ControlSize::Md)
+                            .tone(IconButtonTone::Default)
+                            .on_press(move || {
+                                open.set(false);
+                                store.open_settings_at(crate::state::SettingsTab::Agents);
+                            })
+                            .into_element(),
+                        )
+                })
+        })
 }
 
 fn agent_matches(kind: ProviderKind, query: &str) -> bool {

@@ -177,6 +177,26 @@ pub(crate) fn control_icon(markup: &'static str, size: f32) -> impl IntoElement 
         .h(px(size))
 }
 
+const REFRESH_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10a9 9 0 0 0-15-5L3 8m0-5v5h5m-5 6a9 9 0 0 0 15 5l3-3m0 5v-5h-5"/></svg>"#;
+
+/// Refresh glyph that spins while `loading` is true.
+pub(crate) fn spinning_refresh_icon(
+    loading: impl Fn() -> bool + 'static,
+    size: f32,
+) -> impl IntoElement {
+    let spin = motion();
+    effect(move || {
+        if loading() && !reduce_motion() {
+            spin.play(MotionPreset::Spin);
+        } else {
+            spin.reset();
+        }
+    });
+    view()
+        .bind_motion(&spin)
+        .child(control_icon(REFRESH_ICON, size))
+}
+
 pub(crate) fn provider_icon_view(kind: ProviderKind, size: f32) -> impl IntoElement {
     let markup = peno_provider_icons::svg(kind.as_str())
         .expect("every ProviderKind has a bundled provider icon");

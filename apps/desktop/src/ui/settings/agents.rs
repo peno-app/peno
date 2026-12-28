@@ -760,20 +760,51 @@ fn model_catalog_row(
                     }
                 }),
         )
-        .child(when(available, move || {
-            Button::tr("Refresh models", "刷新模型")
-                .tone(ButtonTone::Ghost)
-                .test_id(format!("agent-models-refresh-{key}"))
-                .disabled(move || catalog().loading)
-                .accessibility_label(move || {
-                    format!(
-                        "{} {}",
-                        tr("Refresh models", "刷新模型"),
-                        kind.display_name()
+        .child(when(available, {
+            let loading = computed(move || catalog().loading);
+            move || {
+                let label = move || {
+                    let action = if loading.get() {
+                        tr("Refreshing models…", "正在刷新模型…")
+                    } else {
+                        tr("Refresh models", "刷新模型")
+                    };
+                    format!("{action} {}", kind.display_name())
+                };
+                view()
+                    .flex_none()
+                    .tooltip(
+                        tooltip()
+                            .placement(Placement::Top)
+                            .offset(Points(6.0))
+                            .child(
+                                view()
+                                    .px(px(9.0))
+                                    .py(px(6.0))
+                                    .rounded(px(8.0))
+                                    .border_1()
+                                    .border_color(move || theme().border.opacity(0.4))
+                                    .bg(move || theme().card.opacity(0.96))
+                                    .child(
+                                        text(label)
+                                            .text_size(px(13.0))
+                                            .text_color(move || theme().foreground),
+                                    ),
+                            ),
                     )
-                })
-                .on_press(move || store.refresh_agent_models(kind))
-                .into_element()
+                    .child(
+                        IconButton::new(
+                            format!("agent-models-refresh-{key}"),
+                            label,
+                            spinning_refresh_icon(move || loading.get(), 14.0),
+                        )
+                        .size(ControlSize::Sm)
+                        .tone(IconButtonTone::Default)
+                        .disabled(move || loading.get())
+                        .on_press(move || store.refresh_agent_models(kind))
+                        .into_element(),
+                    )
+            }
         }))
 }
 
