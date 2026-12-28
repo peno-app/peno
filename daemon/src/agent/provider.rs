@@ -305,11 +305,11 @@ impl ProviderKind {
                 permission_mode_at_start: true,
                 ..ProviderCapabilities::NONE
             },
-            ProviderKind::Qoder => ProviderCapabilities {
+            ProviderKind::Qoder | ProviderKind::CodeBuddy => ProviderCapabilities {
                 effort_tracks_model_config: true,
                 ..ProviderCapabilities::ACP
             },
-            ProviderKind::CodeBuddy | ProviderKind::Antigravity => ProviderCapabilities::ACP,
+            ProviderKind::Antigravity => ProviderCapabilities::ACP,
             ProviderKind::CommandCode
             | ProviderKind::OpenCode
             | ProviderKind::Dsh

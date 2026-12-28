@@ -378,8 +378,10 @@ A level applies model and effort together through `set_session_model_effort` (or
 effort alone when the model is already active). Effort levels are remembered per model in the session (`effort_by_model`, keyed by
 `<provider>:<model key>`, with `null` recording an explicit Default), persisted with the
 non-draft session in `state.json` and restored across restarts. Models whose effort configuration
-follows the active model (Qoder, Command Code, OpenCode, DeepSeek Harness, fx) are probed lazily
-when their flyout opens; an empty probe hides the affordance. Unavailable remembered ids fall back
+follows the active model (Qoder, CodeBuddy, Command Code, OpenCode, DeepSeek Harness, fx) are probed lazily
+when their flyout opens; an empty probe hides the affordance. When the catalog advertises each
+model's effort choices directly (CodeBuddy's `_meta.effortOptions`), those populate the flyout
+before the model is selected. Unavailable remembered ids fall back
 to the agent default or the model/provider default instead of being sent.
 
 ### Session permission modes

@@ -257,6 +257,40 @@ fn thought_level_config_option_becomes_effort_state() {
 }
 
 #[test]
+fn codebuddy_model_effort_options_parse_from_metadata() {
+    let mut adapter = AcpAdapter::new(AcpFlavor::CodeBuddy, false)
+        .with_permission_modes(crate::agent::codebuddy::permission_mode_from_agent);
+    // initialize first so the adapter is ready for session updates.
+    adapter.parse_line(r#"{"jsonrpc":"2.0","id":"init","result":{"protocolVersion":1,"agentCapabilities":{}}}"#);
+    let events = adapter.parse_line(
+        r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"config_option_update","configOptions":[{"type":"select","id":"model","category":"model","currentValue":"cb-two","options":[{"value":"cb-one","name":"CB One","_meta":{"supportsReasoning":true,"effortOptions":[{"value":"high","name":"High"}]}},{"value":"cb-two","name":"CB Two","_meta":{"supportsReasoning":true,"effortOptions":[{"value":"low","name":"Low"},{"value":"medium","name":"Medium"},{"value":"high","name":"High"}]}}]}]}}}"#,
+    );
+    let models = events
+        .iter()
+        .find_map(|event| match event {
+            AgentEvent::ModelsListed { models } => Some(models.clone()),
+            _ => None,
+        })
+        .expect("models listed from config options");
+    let one = models.iter().find(|model| model.id == "cb-one").unwrap();
+    let two = models.iter().find(|model| model.id == "cb-two").unwrap();
+    assert_eq!(
+        one.reasoning_efforts
+            .iter()
+            .map(|option| option.id.as_str())
+            .collect::<Vec<_>>(),
+        ["high", "enabled"]
+    );
+    assert_eq!(
+        two.reasoning_efforts
+            .iter()
+            .map(|option| option.id.as_str())
+            .collect::<Vec<_>>(),
+        ["low", "medium", "high", "enabled"]
+    );
+}
+
+#[test]
 fn effort_config_id_follows_the_advertised_option() {
     let mut adapter = AcpAdapter::new(AcpFlavor::Qoder, false);
     let events = adapter.parse_line(

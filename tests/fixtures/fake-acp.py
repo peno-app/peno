@@ -688,31 +688,56 @@ def session_payload(session_id):
                         "value": "fake-cb-model",
                         "name": "Fake CB Model",
                         "description": "x0.29 credits",
-                        "_meta": {"credits": "x0.29 credits"},
+                        "_meta": {
+                            "credits": "x0.29 credits",
+                            "supportsReasoning": True,
+                            "effortOptions": [
+                                {"value": "medium", "name": "Medium"},
+                                {"value": "high", "name": "High"},
+                            ],
+                        },
                     },
                     {
                         "value": "fake-cb-two",
                         "name": "Fake CB Two",
                         "description": "x1.20 credits",
-                        "_meta": {"credits": "x1.20 credits"},
+                        "_meta": {
+                            "credits": "x1.20 credits",
+                            "supportsReasoning": True,
+                            "effortOptions": [
+                                {"value": "low", "name": "Low"},
+                                {"value": "medium", "name": "Medium"},
+                                {"value": "high", "name": "High"},
+                            ],
+                        },
                     },
                 ],
             }
         )
+        cb_levels = (
+            [
+                {"value": "medium", "name": "Medium"},
+                {"value": "high", "name": "High"},
+            ]
+            if CURRENT_MODEL == "fake-cb-model"
+            else [
+                {"value": "low", "name": "Low"},
+                {"value": "medium", "name": "Medium"},
+                {"value": "high", "name": "High"},
+            ]
+        )
+        default_level = "medium"
+        current_level = CURRENT_CONFIG.get("thought_level", default_level)
+        if current_level not in [item["value"] for item in cb_levels]:
+            current_level = default_level
         config_options.append(
             {
                 "type": "select",
                 "id": "thought_level",
                 "name": "Deep Thinking",
                 "category": "thought_level",
-                "currentValue": CURRENT_CONFIG.get("thought_level", "medium"),
-                "options": [
-                    {"value": "disabled", "name": "Off"},
-                    {"value": "low", "name": "Low"},
-                    {"value": "medium", "name": "Medium"},
-                    {"value": "high", "name": "High"},
-                    {"value": "enabled", "name": "On (default)"},
-                ],
+                "currentValue": current_level,
+                "options": cb_levels + [{"value": "enabled", "name": "On (default)"}],
             }
         )
     else:

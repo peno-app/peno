@@ -526,13 +526,31 @@ impl Store {
                 entry.effort_allow_default = efforts.allow_default;
             }
             entry.model_efforts.clear();
+            let reported_efforts: Vec<(String, Vec<EffortOption>)> = entry
+                .models
+                .iter()
+                .filter(|model| !model.reasoning_efforts.is_empty())
+                .map(|model| (model.key(), model.reasoning_efforts.clone()))
+                .collect();
+            for (key, options) in reported_efforts {
+                entry.model_efforts.insert(key, Some(options));
+            }
             if let Some(key) = entry
                 .models
                 .iter()
                 .find(|model| model.is_default)
                 .map(ModelInfo::key)
             {
-                entry.model_efforts.insert(key, Some(entry.efforts.clone()));
+                let options = if entry.efforts.is_empty() {
+                    entry
+                        .model_efforts
+                        .get(&key)
+                        .and_then(|options| options.clone())
+                        .unwrap_or_default()
+                } else {
+                    entry.efforts.clone()
+                };
+                entry.model_efforts.insert(key, Some(options));
             }
             entry.loaded = true;
             entry.fetched_at = Some(now);
@@ -560,6 +578,11 @@ impl Store {
         if models.is_empty() {
             return;
         }
+        let reported_efforts: Vec<(String, Vec<EffortOption>)> = models
+            .iter()
+            .filter(|model| !model.reasoning_efforts.is_empty())
+            .map(|model| (model.key(), model.reasoning_efforts.clone()))
+            .collect();
         let base = self.catalog_input_base(kind);
         let version = self.agent_cli_version(kind);
         let now = super::helpers::now_unix_millis();
@@ -569,6 +592,9 @@ impl Store {
             entry.probe_generation = entry.probe_generation.saturating_add(1);
             entry.loading = false;
             entry.models = models;
+            for (key, options) in reported_efforts {
+                entry.model_efforts.insert(key, Some(options));
+            }
             entry.loaded = true;
             entry.fetched_at = Some(now);
             entry.input_stamp = Some(base);

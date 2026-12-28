@@ -11,6 +11,39 @@ use std::path::PathBuf;
 const CODEBUDDY_SESSION_ID: &str = "77777777-1111-4222-8333-444444444444";
 
 #[test]
+fn codebuddy_model_effort_options_follow_model_metadata() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _project, _claude_log) = start_app_with_os(
+        "codebuddy-effort-metadata",
+        Some(nsh_core::platform::Os::MacOs),
+    );
+
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+    open_session_picker(&mut app);
+    choose_agent_default(&mut app, "codebuddy");
+    wait_for_picker(&mut app, "Agent: CodeBuddy");
+
+    open_session_picker(&mut app);
+    app.wait_for("Fake CB Two").unwrap();
+    // The non-active model's menu is populated from its metadata before the
+    // model is selected, instead of reusing the active model's live options.
+    open_model_effort_menu(&mut app, "fake-cb-two");
+    app.wait_for("id:effort-option-low").unwrap();
+    app.wait_for("id:effort-option-medium").unwrap();
+    app.wait_for("id:effort-option-high").unwrap();
+    app.wait_for("id:effort-option-enabled").unwrap();
+    app.hover("id:model-option-fake-cb-model").unwrap();
+    app.wait_for_gone("id:effort-option-low", std::time::Duration::from_secs(2))
+        .unwrap();
+    app.wait_for("id:effort-option-medium").unwrap();
+    app.wait_for("id:effort-option-high").unwrap();
+    app.wait_for("id:effort-option-enabled").unwrap();
+    assert!(!app.shows("id:effort-option-low"));
+}
+
+#[test]
 fn codebuddy_provider_chats_switches_models_approves_legacy_tools_and_stops() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let (mut app, _project, _claude_log) = start_app("codebuddy");

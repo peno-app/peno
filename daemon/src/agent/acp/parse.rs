@@ -178,6 +178,51 @@ pub(super) fn is_auth_error(message: &str) -> bool {
         || lower.contains("401")
 }
 
+/// Per-model reasoning effort choices advertised in ACP model metadata
+/// (CodeBuddy exposes them as `_meta.effortOptions`, alongside a default
+/// pseudo-level that the live `thought_level` config option appends).
+fn model_reasoning_efforts(item: &Value) -> Vec<EffortOption> {
+    let Some(meta) = item.get("_meta") else {
+        return Vec::new();
+    };
+    let Some(items) = meta.get("effortOptions").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let mut options = Vec::new();
+    for option in items {
+        let Some(id) = option.get("value").and_then(Value::as_str) else {
+            continue;
+        };
+        if id.is_empty() {
+            continue;
+        }
+        let label = option
+            .get("name")
+            .and_then(Value::as_str)
+            .filter(|name| !name.is_empty())
+            .unwrap_or(id);
+        options.push(EffortOption {
+            id: id.to_owned(),
+            label: label.to_owned(),
+        });
+    }
+    if !options.is_empty()
+        && meta
+            .get("supportsReasoning")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+        && !options
+            .iter()
+            .any(|option| matches!(option.id.as_str(), "enabled" | "default"))
+    {
+        options.push(EffortOption {
+            id: "enabled".to_owned(),
+            label: "On (default)".to_owned(),
+        });
+    }
+    options
+}
+
 pub(super) fn models_from_result(result: &Value) -> Vec<ModelInfo> {
     let config_current = result
         .get("configOptions")
@@ -231,7 +276,7 @@ pub(super) fn models_from_available(list: &[Value], current: Option<&str>) -> Ve
                 .and_then(Value::as_u64)
                 .filter(|window| *window > 0),
             credit_multiplier: model_credit_multiplier(item),
-            reasoning_efforts: Vec::new(),
+            reasoning_efforts: model_reasoning_efforts(item),
             default_effort: None,
             is_default: current == Some(id),
         });
@@ -288,7 +333,7 @@ fn collect_config_models(
                 .and_then(Value::as_u64)
                 .filter(|window| *window > 0),
             credit_multiplier: model_credit_multiplier(option),
-            reasoning_efforts: Vec::new(),
+            reasoning_efforts: model_reasoning_efforts(option),
             default_effort: None,
             is_default: current == Some(id),
         });

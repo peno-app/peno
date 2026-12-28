@@ -735,6 +735,12 @@ fn model_effort_menu_state(
     }
     let catalog = store.agent_model_catalog(kind);
     if provider::provider(kind).effort_tracks_model_config() {
+        if !model.reasoning_efforts.is_empty() {
+            return EffortMenuState::Ready {
+                options: model.reasoning_efforts.clone(),
+                allow_default: false,
+            };
+        }
         if let Some(entry) = catalog.model_efforts.get(&key) {
             return match entry {
                 Some(options) if options.is_empty() => EffortMenuState::Unavailable,
