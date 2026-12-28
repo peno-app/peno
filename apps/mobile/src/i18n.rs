@@ -588,6 +588,30 @@ pub fn my_desktops() -> &'static str {
     tr("My desktops", "我的电脑")
 }
 
+pub fn about_title() -> &'static str {
+    tr("About", "关于")
+}
+
+pub fn version_label(version: &str, build: Option<u64>) -> String {
+    match build {
+        Some(build) if chinese() => format!("版本 {version} · 构建 {build}"),
+        Some(build) => format!("Version {version} · Build {build}"),
+        None if chinese() => format!("版本 {version}"),
+        None => format!("Version {version}"),
+    }
+}
+
+pub fn check_updates() -> &'static str {
+    tr("Check for updates", "检查更新")
+}
+
+pub fn check_updates_hint() -> &'static str {
+    tr(
+        "Download and install the latest Android build from GitHub Releases.",
+        "从 GitHub Releases 下载并安装最新 Android 版本。",
+    )
+}
+
 pub fn switch_desktop() -> &'static str {
     tr("Switch or add a desktop", "切换或添加电脑")
 }

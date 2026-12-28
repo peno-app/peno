@@ -1,0 +1,271 @@
+# Builds the release-keystore-signed Android APK for an `android-vX.Y.Z` tag,
+# publishes its own GitHub Release with a mobile update manifest
+# (`latest.json`), and refreshes the rolling `android-latest` feed the app
+# checks for updates. Desktop releases are independent (`.github/workflows/release.yml`).
+# Run `workflow_dispatch` on a tag ref (`gh workflow run android-release.yml --ref android-v0.2.0`).
+# With `publish_only=true`, skip the build and only publish assets already
+# uploaded to the draft release. With `dry_run=true`, build the APK and upload
+# it as a workflow artifact without touching any release.
+
+name: Android Release
+
+on:
+  push:
+    tags: ["android-v*"]
+  workflow_dispatch:
+    inputs:
+      publish_only:
+        description: "Publish assets already uploaded to the draft release (skip the Android build)"
+        type: boolean
+        default: false
+      dry_run:
+        description: "Build the Android APK as a workflow artifact without creating or publishing a release"
+        type: boolean
+        default: false
+
+concurrency:
+  group: android-release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      build: ${{ steps.meta.outputs.build }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Validate tag and open draft release
+        id: meta
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          PUBLISH_ONLY: ${{ inputs.publish_only }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          if [[ "$DRY_RUN" == "true" ]]; then
+            version=$(python3 -c 'import json; print(json.load(open("apps/mobile/nsh.json"))["version"])')
+            build=$(python3 -c 'import json; print(json.load(open("apps/mobile/nsh.json"))["build"])')
+            echo "version=$version" >> "$GITHUB_OUTPUT"
+            echo "build=$build" >> "$GITHUB_OUTPUT"
+            echo "Dry run: packaging Android version $version ($build) without opening a release"
+            exit 0
+          fi
+          if [[ "$REF_TYPE" != "tag" || ! "$TAG" =~ ^android-v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Android releases run on a tag like android-v0.2.0. For workflow_dispatch, run it on a tag ref (gh workflow run android-release.yml --ref android-v0.2.0)."
+            exit 1
+          fi
+          version="${TAG#android-v}"
+          IFS=. read -r major minor patch <<< "$version"
+          build=$(( 10#$major * 1000000 + 10#$minor * 1000 + 10#$patch ))
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+          state=$(gh release view "$TAG" --json isDraft --jq '.isDraft' 2>/dev/null || echo none)
+          if [[ "$state" == "false" ]]; then
+            echo "::error::$TAG is already published. Create a new tag for another release."
+            exit 1
+          fi
+          if [[ "$state" == "none" ]]; then
+            if [[ "$PUBLISH_ONLY" == "true" ]]; then
+              echo "::error::$TAG has no draft release; publish_only=true requires a draft created by an earlier run."
+              exit 1
+            fi
+            gh release create "$TAG" --draft --latest=false --verify-tag \
+              --title "Peno Android $version" --generate-notes
+          fi
+
+  android:
+    needs: prepare
+    if: ${{ !inputs.publish_only }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ github.ref_name }}
+      VERSION: ${{ needs.prepare.outputs.version }}
+      BUILD: ${{ needs.prepare.outputs.build }}
+      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: stable
+          targets: aarch64-linux-android,armv7-linux-androideabi
+      - name: Read NSH version
+        id: nsh-version
+        run: echo "version=$(tr -d '[:space:]' < .nsh_version)" >> "$GITHUB_OUTPUT"
+      - name: Set up NSH
+        uses: native-shell/setup-nsh@1c198b17b9d7af36855917cf8c1934652c70e54c # v1.0.0
+        with:
+          version: ${{ steps.nsh-version.outputs.version }}
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Install Android SDK packages
+        run: |
+          set -euo pipefail
+          android_home="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          echo "ANDROID_HOME=$android_home" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$android_home" >> "$GITHUB_ENV"
+          sdkmanager="$android_home/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$sdkmanager" ]]; then
+            sdkmanager="$(find "$android_home/cmdline-tools" "$android_home/tools" -maxdepth 4 -type f -name sdkmanager 2>/dev/null | head -n 1 || true)"
+          fi
+          if [[ ! -x "$sdkmanager" ]]; then
+            sdkmanager="$(command -v sdkmanager || true)"
+          fi
+          if [[ ! -x "$sdkmanager" ]]; then
+            echo "::error::Android sdkmanager not found in $android_home"
+            exit 1
+          fi
+          yes | "$sdkmanager" --licenses >/dev/null || true
+          "$sdkmanager" "platforms;android-36" "build-tools;36.0.0" "platform-tools" "ndk;27.1.12297006"
+          echo "ANDROID_NDK_HOME=$android_home/ndk/27.1.12297006" >> "$GITHUB_ENV"
+      - name: Stamp mobile metadata
+        run: |
+          python3 - "$VERSION" "$BUILD" <<'PY'
+          import json, sys
+          path = "apps/mobile/nsh.json"
+          with open(path) as file:
+              data = json.load(file)
+          data["version"], data["build"] = sys.argv[1], int(sys.argv[2])
+          with open(path, "w") as file:
+              json.dump(data, file, indent=2)
+              file.write("\n")
+          PY
+      - name: Package Android APK
+        env:
+          NSH_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/out"
+          mkdir -p "$out"
+          if [[ -z "$ANDROID_KEYSTORE_BASE64" || -z "$ANDROID_KEY_ALIAS" || -z "$ANDROID_KEYSTORE_PASSWORD" ]]; then
+            echo "::error::Set ANDROID_KEYSTORE_BASE64, ANDROID_KEY_ALIAS and ANDROID_KEYSTORE_PASSWORD repository secrets; release APKs must be signed with the release keystore to stay upgradeable."
+            exit 1
+          fi
+          args=(--target android --app-version "$VERSION" --build "$BUILD" -o "$out")
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n' | base64 --decode > "$RUNNER_TEMP/release.jks"
+          args+=(--keystore "$RUNNER_TEMP/release.jks" --key-alias "$ANDROID_KEY_ALIAS")
+          keytool -list -v -keystore "$RUNNER_TEMP/release.jks" \
+            -storepass:env ANDROID_KEYSTORE_PASSWORD -alias "$ANDROID_KEY_ALIAS" > "$RUNNER_TEMP/keystore-info.txt"
+          keystore_sha256=$(awk -F'SHA256: ' '/SHA256:/ { print $2; exit }' "$RUNNER_TEMP/keystore-info.txt" | tr -d ':' | tr 'A-F' 'a-f')
+          [[ "$keystore_sha256" =~ ^[0-9a-f]{64}$ ]] || {
+            echo "::error::Could not read the release keystore certificate SHA-256 fingerprint."
+            exit 1
+          }
+          pinned_sha256=$(tr -d '[:space:]:' < scripts/apk-release-cert.sha256 | tr 'A-F' 'a-f')
+          if [[ "$keystore_sha256" != "$pinned_sha256" ]]; then
+            echo "::error::Android release keystore certificate ($keystore_sha256) does not match scripts/apk-release-cert.sha256 ($pinned_sha256); a different signing key breaks upgrades."
+            exit 1
+          fi
+          (cd apps/mobile && nsh package "${args[@]}")
+          shopt -s nullglob
+          apks=("$out"/*.apk)
+          if [[ ${#apks[@]} -ne 1 ]]; then
+            echo "::error::Expected one packaged APK in $out, found ${#apks[@]}"
+            ls -la "$out"
+            exit 1
+          fi
+          apk="${apks[0]}"
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$apk" > "$RUNNER_TEMP/apksigner.txt"
+          cat "$RUNNER_TEMP/apksigner.txt"
+          apk_sha256=$(awk '/certificate SHA-256 digest: / { sub(/^.*digest: /, ""); print; exit }' "$RUNNER_TEMP/apksigner.txt" | tr -d '[:space:]:' | tr 'A-F' 'a-f')
+          if [[ "$apk_sha256" != "$pinned_sha256" ]]; then
+            echo "::error::Packaged APK signer certificate ($apk_sha256) does not match scripts/apk-release-cert.sha256 ($pinned_sha256)."
+            exit 1
+          fi
+          cp "$apk" "$out/peno-mobile-${VERSION}-android.apk"
+          ls -lh "$out/peno-mobile-${VERSION}-android.apk"
+      - name: Upload Android artifact
+        if: ${{ inputs.dry_run }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: peno-mobile-${{ needs.prepare.outputs.version }}-android
+          path: ${{ runner.temp }}/out/peno-mobile-${{ needs.prepare.outputs.version }}-android.apk
+      - name: Upload Android asset to draft
+        if: ${{ !inputs.dry_run }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release upload "$TAG" "$RUNNER_TEMP/out/peno-mobile-${VERSION}-android.apk" --clobber
+
+  publish:
+    needs: [prepare, android]
+    if: ${{ !cancelled() && !inputs.dry_run && needs.prepare.result == 'success' && (inputs.publish_only || needs.android.result == 'success') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Read NSH version
+        id: nsh-version
+        run: echo "version=$(tr -d '[:space:]' < .nsh_version)" >> "$GITHUB_OUTPUT"
+      - name: Set up NSH
+        uses: native-shell/setup-nsh@1c198b17b9d7af36855917cf8c1934652c70e54c # v1.0.0
+        with:
+          version: ${{ steps.nsh-version.outputs.version }}
+      - name: Ensure apksigner is available
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          if ! compgen -G "$sdk/build-tools/*/apksigner" >/dev/null; then
+            sdkmanager="$sdk/cmdline-tools/latest/bin/sdkmanager"
+            if [[ ! -x "$sdkmanager" ]]; then
+              sdkmanager="$(find "$sdk/cmdline-tools" "$sdk/tools" -maxdepth 4 -type f -name sdkmanager 2>/dev/null | head -n 1 || true)"
+            fi
+            if [[ ! -x "$sdkmanager" ]]; then
+              echo "::error::Android sdkmanager not found in $sdk; cannot install apksigner"
+              exit 1
+            fi
+            yes | "$sdkmanager" --licenses >/dev/null || true
+            "$sdkmanager" "build-tools;36.0.0" >/dev/null
+          fi
+          compgen -G "$sdk/build-tools/*/apksigner" >/dev/null || {
+            echo "::error::apksigner is still unavailable under $sdk; cannot verify the APK certificate"
+            exit 1
+          }
+          echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
+      - name: Publish Android release
+        env:
+          NSH_UPDATE_KEY: ${{ secrets.NSH_UPDATE_KEY }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$NSH_UPDATE_KEY" ]]; then
+            echo "::error::Set the NSH_UPDATE_KEY repository secret to keys/update.secret (matching apps/mobile/nsh.json updater.publicKey)."
+            exit 1
+          fi
+          key="$RUNNER_TEMP/update.secret"
+          printf '%s' "$NSH_UPDATE_KEY" | tr -d '\r\n' > "$key"
+          chmod 600 "$key"
+          trap 'rm -f "$key"' EXIT
+          scripts/publish-android-release "$TAG" --key "$key"

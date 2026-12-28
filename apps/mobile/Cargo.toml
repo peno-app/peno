@@ -14,7 +14,7 @@ peno-chat-presentation = { path = "../peno-chat-presentation" }
 peno-provider-icons = { path = "../peno-provider-icons" }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 nsh-base = "0.11"
-nsh-core = { version = "0.11", features = ["svg"] }
+nsh-core = { version = "0.11", features = ["svg", "updater"] }
 base64 = "0.22"
 sha2 = "0.11"
 peno-link = { path = "../peno-link" }

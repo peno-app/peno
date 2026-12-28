@@ -1069,13 +1069,17 @@ See the [integration tests](../tests/README.md) for local verification and the
 - `apps/desktop/nsh.json` carries `updater.github = "peno-app/peno"` and the Ed25519 public key;
   `nsh package` bakes them into `Contents/Resources/nsh/assets/nsh-updater.json` together with the
   version and build number.
-- The `Release` workflow (`.github/workflows/release.yml`) builds the ad-hoc signed macOS app on a
-  `vX.Y.Z` tag alongside the Windows x64 archive, uploads `Peno-<version>-macos-aarch64.tar.gz`,
-  `Peno-<version>-macos-arm64.zip` and `Peno-<version>-windows-x86_64.zip` to a draft Release
-  together with the release-keystore-signed Android APK, then runs `scripts/publish-release` to
-  sign `latest.json` with `NSH_UPDATE_KEY` (`latest.json.sig`), write `SHA256SUMS`, publish the
-  Release and verify the assets. The pinned Android signer fingerprint lives in
-  `scripts/apk-release-cert.sha256`.
+- The desktop `Release` workflow (`.github/workflows/release.yml`) builds the ad-hoc signed macOS
+  app and Windows x64 archive on a `vX.Y.Z` tag, uploads `Peno-<version>-macos-aarch64.tar.gz`,
+  `Peno-<version>-macos-arm64.zip` and `Peno-<version>-windows-x86_64.zip` to a draft Release,
+  then runs `scripts/publish-release` to sign the desktop `latest.json` with `NSH_UPDATE_KEY`
+  (`latest.json.sig`), write `SHA256SUMS`, publish the Release and verify the assets.
+- Android releases independently in `.github/workflows/android-release.yml` from an
+  `android-vX.Y.Z` tag, with its own version line, draft/publish jobs and mobile update manifest.
+  It builds the release-keystore-signed APK, publishes `peno-mobile-<version>-android.apk` with
+  its own `latest.json` / `latest.json.sig` / `SHA256SUMS`, and refreshes the rolling
+  `android-latest` prerelease that serves the signed mobile manifest. The pinned Android signer
+  fingerprint lives in `scripts/apk-release-cert.sha256`.
 - `apps/desktop/src/update.rs` discovers the packaged config, checks the latest GitHub Release
   manifest, verifies its Ed25519 signature against the public key and compares versions. Packaged
   builds check quietly on launch and on demand from Settings → About. Installing
@@ -1084,8 +1088,12 @@ See the [integration tests](../tests/README.md) for local verification and the
 - Dev builds and tests have no packaged updater config, so the Updates card reports that checks are
   available only in packaged builds. Updates are refused while sessions are running, and the app
   must live in a writable directory.
-- Self-updates target macOS arm64 and Windows x64; the Android APK is distributed from the same
-  Release without in-app updates.
+- Desktop self-updates target macOS arm64 and Windows x64. Packaged Android APKs use NSH's Android
+  updater: `apps/mobile/nsh.json` points `updater.url` at the signed mobile manifest on the
+  `android-latest` feed, checks quietly on launch, and exposes Check for updates in Devices →
+  About. Installing verifies the APK against the signed manifest, prompts for the Android
+  "install unknown apps" permission when needed and hands the staged APK to the system package
+  installer. iOS updates stay with the App Store.
 
 ## NSH usage boundaries
 

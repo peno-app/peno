@@ -32,6 +32,7 @@ struct Device {
 
 use crate::ui::{self, ActionStyle, action_button, icon_control, row_control};
 const ICON_BELL: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>"#;
+const ICON_UPDATE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/><path d="M12 8v8m-3-3 3 3 3-3"/></svg>"#;
 
 impl Device {
     fn label(&self) -> String {
@@ -1017,7 +1018,88 @@ fn devices_list_content(chat: Chat) -> impl IntoElement {
                 )),
         )
         .child(speech_language_row(chat))
+        .child(settings_group(i18n::about_title(), about_rows()))
         .child(chat.error_view())
+}
+
+fn mobile_version() -> String {
+    let manifest = serde_json::from_str::<serde_json::Value>(include_str!("../../nsh.json"))
+        .unwrap_or_default();
+    let info = app_info();
+    let version = info
+        .as_ref()
+        .and_then(|info| info.version.clone())
+        .or_else(|| manifest["version"].as_str().map(str::to_owned))
+        .unwrap_or_default();
+    let build = info
+        .and_then(|info| info.build)
+        .or_else(|| manifest["build"].as_u64());
+    i18n::version_label(&version, build)
+}
+
+fn about_rows() -> impl IntoElement {
+    let version = mobile_version();
+    let divider = || view().h(px(1.)).ms(px(52.)).me_4().bg(BORDER);
+    view()
+        .w_full()
+        .child(
+            view()
+                .test_id("about-version")
+                .min_h(px(60.))
+                .px_4()
+                .py_3()
+                .flex_row()
+                .items_center()
+                .gap_4()
+                .child(icon(ICON_UPDATE, 20., INK))
+                .child(
+                    view()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            text(i18n::about_title)
+                                .text_base()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(INK),
+                        )
+                        .child(text(version).text_sm().text_color(MUTED)),
+                ),
+        )
+        .child(when(cfg!(target_os = "android"), move || {
+            view()
+                .w_full()
+                .child(divider())
+                .child(
+                    row_control("update-check")
+                        .w_full()
+                        .min_h(px(60.))
+                        .px_4()
+                        .py_3()
+                        .gap_4()
+                        .on_press(move || {
+                            spawn(nsh_core::runtime::prompt_for_update(
+                                nsh_core::runtime::UpdatePromptOptions::default(),
+                            ));
+                        })
+                        .child(icon(ICON_UPDATE, 20., BLUE))
+                        .child(
+                            view()
+                                .flex_1()
+                                .min_w_0()
+                                .child(
+                                    text(i18n::check_updates)
+                                        .text_base()
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(BLUE),
+                                )
+                                .child(
+                                    text(i18n::check_updates_hint)
+                                        .text_sm()
+                                        .text_color(MUTED),
+                                ),
+                        ),
+                )
+        }))
 }
 
 fn lang_test_id(lang: peno_chat_presentation::speech::SpeechLanguage) -> &'static str {

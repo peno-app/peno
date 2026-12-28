@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Sign the update manifest, publish a Peno draft release and verify the result.
-# Requires a vX.Y.Z draft release with the macOS arm64 archives, the Windows
-# x64 archive and the Android APK already uploaded.
+# Sign the desktop update manifest, publish a Peno draft release and verify the result.
+# Requires a vX.Y.Z draft release with the macOS arm64 archives and the Windows
+# x64 archive already uploaded. Android releases are independent; see
+# scripts/publish-android-release.
 # Usage: scripts/publish-release <tag> --key <update-secret-file>
-#        [--apk-cert-sha256 <sha256>]
 set -euo pipefail
 
 fail() {
@@ -12,23 +12,17 @@ fail() {
 }
 
 usage() {
-    echo "usage: scripts/publish-release <tag> --key <update-secret-file> [--apk-cert-sha256 <sha256>]" >&2
+    echo "usage: scripts/publish-release <tag> --key <update-secret-file>" >&2
     exit 2
 }
 
 tag=
 key=
-expected_cert=
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --key)
             [[ $# -ge 2 ]] || usage
             key=$2
-            shift 2
-            ;;
-        --apk-cert-sha256)
-            [[ $# -ge 2 ]] || usage
-            expected_cert=$2
             shift 2
             ;;
         -h|--help)
@@ -55,11 +49,6 @@ print(int(m.group(1)) * 1000000 + int(m.group(2)) * 1000 + int(m.group(3)))
 PY
 )
 
-if [[ -n "$expected_cert" ]]; then
-    expected_cert=$(printf '%s' "$expected_cert" | tr -d '[:space:]:' | tr 'A-F' 'a-f')
-    [[ "$expected_cert" =~ ^[0-9a-f]{64}$ ]] || fail "--apk-cert-sha256 must be a 64-digit hex SHA-256 fingerprint"
-fi
-
 for tool in gh nsh node python3; do
     command -v "$tool" >/dev/null 2>&1 || fail "required command not found: $tool"
 done
@@ -68,7 +57,6 @@ root=$(unset CDPATH; cd -- "$(dirname -- "$0")/.." && pwd)
 [[ -f "$key" && -s "$key" ]] || fail "update signing key file not found or empty: $key"
 key=$(unset CDPATH; cd -- "$(dirname -- "$key")" && pwd)/$(basename -- "$key")
 
-apk="peno-mobile-${version}-android.apk"
 archive="Peno-${version}-macos-aarch64.tar.gz"
 zip="Peno-${version}-macos-arm64.zip"
 win_archive="Peno-${version}-windows-x86_64.zip"
@@ -79,10 +67,9 @@ state=$(gh release view "$tag" --json isDraft,isPrerelease --jq '"\(.isDraft) \(
 
 assets=$(gh release view "$tag" --json assets --jq '.assets[].name') \
     || fail "cannot read draft release assets"
-for required in "$archive" "$zip" "$win_archive" "$apk"; do
+for required in "$archive" "$zip" "$win_archive"; do
     if ! grep -qxF "$required" <<< "$assets"; then
         case "$required" in
-            "$apk") fail "draft release $tag is missing $required; let the Android job finish and upload it first" ;;
             "$win_archive") fail "draft release $tag is missing $required; let the Windows job finish and upload it first" ;;
             *) fail "draft release $tag is missing $required; upload the macOS assets first (scripts/release-macos-local $tag --upload-only)" ;;
         esac
@@ -117,7 +104,6 @@ gh release download "$tag" \
     --pattern "$archive" \
     --pattern "$zip" \
     --pattern "$win_archive" \
-    --pattern "$apk" \
     --dir "$dist"
 
 notes="$work/notes.md"
@@ -160,14 +146,13 @@ for platform, path in platforms.items():
     assert asset["sha256"] == hashlib.sha256(data).hexdigest(), asset
 PY
 
-python3 - "$dist" "$version" "$apk" <<'PY'
+python3 - "$dist" "$version" <<'PY'
 import hashlib, pathlib, sys
-dist, version, apk = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+dist, version = pathlib.Path(sys.argv[1]), sys.argv[2]
 names = [
     f"Peno-{version}-macos-aarch64.tar.gz",
     f"Peno-{version}-macos-arm64.zip",
     f"Peno-{version}-windows-x86_64.zip",
-    apk,
     "latest.json",
     "latest.json.sig",
 ]
@@ -186,15 +171,10 @@ for expected in \
     "$archive" \
     "$zip" \
     "$win_archive" \
-    "$apk" \
     latest.json latest.json.sig SHA256SUMS; do
     grep -qxF "$expected" <<< "$assets" || fail "missing release asset: $expected"
 done
 
 gh release edit "$tag" --draft=false --latest
 
-if [[ -n "$expected_cert" ]]; then
-    "$root/scripts/verify-release" "$tag" --apk-cert-sha256 "$expected_cert"
-else
-    "$root/scripts/verify-release" "$tag"
-fi
+"$root/scripts/verify-release" "$tag"

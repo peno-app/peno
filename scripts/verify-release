@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Verify published macOS arm64, Windows x64 and Android release assets for a vX.Y.Z tag.
-# The APK signer certificate is compared against scripts/apk-release-cert.sha256
-# unless --apk-cert-sha256 overrides it.
-# Usage: scripts/verify-release <tag> [--apk-cert-sha256 <sha256>]
+# Verify published macOS arm64 and Windows x64 desktop release assets for a
+# vX.Y.Z tag. Android release assets are verified by
+# scripts/verify-android-release.
+# Usage: scripts/verify-release <tag>
 set -euo pipefail
 
 fail() {
@@ -11,19 +11,13 @@ fail() {
 }
 
 usage() {
-    echo "usage: scripts/verify-release <tag> [--apk-cert-sha256 <sha256>]" >&2
+    echo "usage: scripts/verify-release <tag>" >&2
     exit 2
 }
 
 tag=
-expected_cert=
 while [[ $# -gt 0 ]]; do
     case "$1" in
-        --apk-cert-sha256)
-            [[ $# -ge 2 ]] || usage
-            expected_cert=$2
-            shift 2
-            ;;
         -h|--help)
             usage
             ;;
@@ -43,13 +37,6 @@ done
 version=${tag#v}
 
 root=$(unset CDPATH; cd -- "$(dirname -- "$0")/.." && pwd)
-if [[ -z "$expected_cert" ]]; then
-    cert_file="$root/scripts/apk-release-cert.sha256"
-    [[ -f "$cert_file" ]] || fail "missing pinned APK certificate fingerprint: $cert_file"
-    expected_cert=$(tr -d '[:space:]:' < "$cert_file")
-fi
-expected_cert=$(printf '%s' "$expected_cert" | tr -d '[:space:]:' | tr 'A-F' 'a-f')
-[[ "$expected_cert" =~ ^[0-9a-f]{64}$ ]] || fail "--apk-cert-sha256 must be a 64-digit hex SHA-256 fingerprint"
 
 for tool in gh python3 node; do
     command -v "$tool" >/dev/null 2>&1 || fail "required command not found: $tool"
@@ -68,25 +55,22 @@ mkdir -p "$dist"
 archive="Peno-${version}-macos-aarch64.tar.gz"
 zip="Peno-${version}-macos-arm64.zip"
 win_archive="Peno-${version}-windows-x86_64.zip"
-apk="peno-mobile-${version}-android.apk"
 gh release download "$tag" \
     --pattern "$archive" \
     --pattern "$zip" \
     --pattern "$win_archive" \
-    --pattern "$apk" \
     --pattern latest.json \
     --pattern latest.json.sig \
     --pattern SHA256SUMS \
     --dir "$dist" || fail "cannot download release assets for $tag"
 
-python3 - "$dist" "$version" "$apk" <<'PY'
+python3 - "$dist" "$version" <<'PY'
 import hashlib, pathlib, sys
-dist, version, apk = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+dist, version = pathlib.Path(sys.argv[1]), sys.argv[2]
 expected = [
     f"Peno-{version}-macos-aarch64.tar.gz",
     f"Peno-{version}-macos-arm64.zip",
     f"Peno-{version}-windows-x86_64.zip",
-    apk,
     "latest.json",
     "latest.json.sig",
 ]
@@ -191,38 +175,5 @@ with zipfile.ZipFile(archive) as zf:
     assert cfg["publicKey"] == public_key, cfg
 print("windows-artifacts-ok")
 PY
-
-apksigner_path="${APKSIGNER:-}"
-if [[ -n "$apksigner_path" ]]; then
-    [[ -x "$apksigner_path" ]] || fail "APKSIGNER is not executable: $apksigner_path"
-elif command -v apksigner >/dev/null 2>&1; then
-    apksigner_path=$(command -v apksigner)
-else
-    for sdk in "${ANDROID_HOME:-}" "${ANDROID_SDK_ROOT:-}" "${HOME:+$HOME/Library/Android/sdk}"; do
-        [[ -n "$sdk" ]] || continue
-        for candidate in "$sdk"/build-tools/*/apksigner; do
-            if [[ -x "$candidate" ]]; then
-                apksigner_path=$candidate
-            fi
-        done
-        [[ -n "$apksigner_path" ]] && break
-    done
-fi
-
-if [[ -n "$apksigner_path" ]]; then
-    output=$("$apksigner_path" verify --print-certs "$dist/$apk" 2>&1) || {
-        printf '%s\n' "$output" >&2
-        fail "APK signature verification failed"
-    }
-    dn=$(awk '/certificate DN: / { sub(/^.*certificate DN: /, ""); print; exit }' <<< "$output")
-    digest=$(awk '/certificate SHA-256 digest: / { sub(/^.*certificate SHA-256 digest: /, ""); print; exit }' <<< "$output")
-    [[ -n "$dn" && -n "$digest" ]] || fail "could not read APK signer certificate"
-    [[ "$dn" != *"Android Debug"* ]] || fail "APK is signed with the Android debug key ($dn)"
-    actual=$(printf '%s' "$digest" | tr -d '[:space:]:' | tr 'A-F' 'a-f')
-    [[ "$actual" == "$expected_cert" ]] || fail "APK certificate SHA-256 mismatch (expected $expected_cert, got $actual)"
-    echo "apk-certificate-ok ($dn, SHA-256 $digest)"
-else
-    echo "warning: apksigner not found; skipping APK certificate verification (set ANDROID_HOME or add build-tools to PATH)"
-fi
 
 echo "release verification passed for $tag"
