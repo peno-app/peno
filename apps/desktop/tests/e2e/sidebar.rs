@@ -4,7 +4,7 @@ use super::support::*;
 use nsh_app_peno::App;
 use nsh_core::prelude::*;
 use nsh_engine::EngineConfig;
-use nsh_testing::{DragOptions, Headless};
+use nsh_testing::DragOptions;
 
 #[test]
 fn sidebar_width_can_be_dragged_clamped_and_persists() {

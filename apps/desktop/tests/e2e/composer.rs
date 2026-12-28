@@ -6,7 +6,6 @@ use super::support::*;
 use nsh_app_peno::App;
 use nsh_core::prelude::*;
 use nsh_engine::EngineConfig;
-use nsh_testing::Headless;
 
 #[test]
 fn composer_shows_git_branch_and_context_usage() {

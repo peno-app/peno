@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use nsh_core::prelude::*;
 use nsh_engine::EngineConfig;
-use nsh_testing::{DialogAnswer, Headless};
+use nsh_testing::DialogAnswer;
 
 use nsh_app_peno::App;
 

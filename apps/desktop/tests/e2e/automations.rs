@@ -6,7 +6,6 @@ use std::time::Duration;
 
 use nsh_core::prelude::*;
 use nsh_engine::EngineConfig;
-use nsh_testing::Headless;
 
 use nsh_app_peno::App;
 

@@ -3,7 +3,7 @@
 use nsh_app_peno::App;
 use nsh_core::prelude::*;
 use nsh_engine::EngineConfig;
-use nsh_testing::{DialogAnswer, Headless};
+use nsh_testing::DialogAnswer;
 
 use super::super::support::*;
 use super::acp_log;

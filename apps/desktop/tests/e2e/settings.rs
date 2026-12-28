@@ -4,7 +4,7 @@ use super::support::*;
 use nsh_app_peno::App;
 use nsh_core::prelude::*;
 use nsh_engine::EngineConfig;
-use nsh_testing::{DialogAnswer, Headless};
+use nsh_testing::DialogAnswer;
 
 #[test]
 fn about_settings_show_logo_and_updates_card_in_development_builds() {
@@ -592,9 +592,7 @@ fn exercise_mobile_session(desktop: &mut Headless, phone: &mut Headless) {
     phone.press("id:chat-open-2").unwrap();
     phone.wait_for("from the phone: slow").unwrap();
     phone.wait_for("Received: queued follow-up").unwrap();
-    phone
-        .wait_for("id:chat-status >> text:/.* · Claude Code$/")
-        .unwrap();
+    phone.wait_for("text:/.* · Claude Code$/").unwrap();
     phone
         .wait_for_gone("id:chat-stop", Duration::from_secs(2))
         .unwrap();

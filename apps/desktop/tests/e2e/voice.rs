@@ -4,7 +4,6 @@ use super::support::*;
 use nsh_app_peno::App;
 use nsh_core::prelude::*;
 use nsh_engine::EngineConfig;
-use nsh_testing::Headless;
 use std::path::PathBuf;
 
 fn start_voice_app(tag: &str) -> (Headless, PathBuf, PathBuf) {

@@ -8,7 +8,6 @@ use nsh_app_peno::App;
 use nsh_core::platform::Os;
 use nsh_core::prelude::*;
 use nsh_engine::EngineConfig;
-use nsh_testing::Headless;
 
 fn start_drop_app(tag: &str, persist: bool) -> (Headless, PathBuf, PathBuf) {
     start_drop_app_with_clock(tag, persist, false)

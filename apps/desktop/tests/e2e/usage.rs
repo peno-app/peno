@@ -7,7 +7,6 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use nsh_core::prelude::*;
-use nsh_testing::Headless;
 use serde_json::{Value, json};
 
 use super::support::*;

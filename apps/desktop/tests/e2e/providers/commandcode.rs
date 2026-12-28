@@ -5,7 +5,7 @@ use super::acp_log;
 use nsh_app_peno::App;
 use nsh_core::prelude::*;
 use nsh_engine::EngineConfig;
-use nsh_testing::{DialogAnswer, Headless};
+use nsh_testing::DialogAnswer;
 use std::path::PathBuf;
 
 const COMMAND_CODE_SESSION_ID: &str = "77777777-1111-4222-8333-444444444444";

@@ -4,7 +4,7 @@ use super::super::support::*;
 use nsh_app_peno::App;
 use nsh_core::prelude::*;
 use nsh_engine::EngineConfig;
-use nsh_testing::{DialogAnswer, Headless};
+use nsh_testing::DialogAnswer;
 use std::path::PathBuf;
 
 static CODEX_THREAD_ID: &str = "33333333-4444-4555-8666-777777777777";
