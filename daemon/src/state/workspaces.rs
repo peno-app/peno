@@ -173,6 +173,12 @@ impl Store {
                         meta.bot_home = session.bot_home;
                     });
                 }
+                if let Some(preview) = session.preview {
+                    entry
+                        .model
+                        .meta
+                        .update(|meta| meta.last_message_preview = Some(preview));
+                }
                 entry
             })
             .collect();

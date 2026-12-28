@@ -104,6 +104,19 @@ impl Store {
             });
             recorded.meta.update(|m| m.session_id = Some(stored_id));
         }
+        if let Some(preview) = model.items.with_untracked(|items| {
+            items
+                .iter()
+                .rev()
+                .find_map(|slot| slot.data.with_untracked(crate::state::item_preview))
+        }) && model
+            .meta
+            .with_untracked(|meta| meta.last_message_preview.as_deref() != Some(preview.as_str()))
+        {
+            model
+                .meta
+                .update(|meta| meta.last_message_preview = Some(preview));
+        }
         // Persist when the session id changes / a new session finishes a turn.
         self.save_state();
         if !finished.is_error {

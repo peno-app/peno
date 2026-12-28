@@ -257,3 +257,27 @@ fn clips_long_text_to_remaining_frame_budget() {
     assert!(truncated);
     assert!(remaining < MESSAGE_OVERHEAD);
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn phone_session_list_uses_cached_preview_without_reading_history() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let dir = tempfile::tempdir().unwrap();
+            crate::compat::set_data_dir(None);
+            let store = crate::state::Store::new();
+            assert!(store.add_workspace(dir.path().to_path_buf()));
+            let workspace = store.workspaces_signal().get_untracked()[0];
+            let model = workspace
+                .sessions
+                .with_untracked(|sessions| sessions[0].model);
+            model
+                .meta
+                .update(|meta| meta.last_message_preview = Some("Cached preview".into()));
+            let view = view::sessions(store, workspace);
+            let peno_link::app::View::Sessions { sessions, .. } = view else {
+                panic!("expected sessions view");
+            };
+            assert_eq!(sessions[0].last_message.as_deref(), Some("Cached preview"));
+        })
+        .await;
+}

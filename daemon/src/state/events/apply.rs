@@ -76,10 +76,12 @@ fn apply_changes(
                     matches!(&item, Item::User { .. } | Item::Assistant { .. })
                         .then(now_unix_millis)
                 });
+                let data = ItemData::from_item(item);
+                let preview = crate::state::item_preview(&data);
                 let slot = owner.run(|| ItemSlot {
                     key,
                     id,
-                    data: signal(ItemData::from_item(item)),
+                    data: signal(data),
                     open: signal(open),
                     fold: signal(None),
                     started_at: Some(started_at),
@@ -87,6 +89,9 @@ fn apply_changes(
                     created_at_ms,
                 });
                 model.items.update(|list| list.push(slot));
+                if let Some(preview) = preview {
+                    set_preview(model, preview);
+                }
             }
             Change::AppendText { id, text } => {
                 if let Some(slot) = slot_for(model, id) {
@@ -122,6 +127,9 @@ fn apply_changes(
                         _ => {}
                     });
                     mark_finished(slot);
+                    if let Some(preview) = slot.data.with_untracked(crate::state::item_preview) {
+                        set_preview(model, preview);
+                    }
                 }
             }
             Change::StopStreaming { id } => {
@@ -200,6 +208,18 @@ fn apply_changes(
 }
 
 /// Record when a live step reached its terminal state (kept across copies via signal).
+fn set_preview(model: SessionModel, preview: String) {
+    if model
+        .meta
+        .with_untracked(|meta| meta.last_message_preview.as_deref() == Some(preview.as_str()))
+    {
+        return;
+    }
+    model
+        .meta
+        .update(|meta| meta.last_message_preview = Some(preview));
+}
+
 fn mark_finished(slot: ItemSlot) {
     if slot
         .finished_at

@@ -204,6 +204,7 @@ impl Store {
                 automation_id: None,
                 bot_id: None,
                 bot_home: false,
+                last_message_preview: None,
             }),
             items: signal(Vec::new()),
             permission: signal(None),
@@ -605,6 +606,23 @@ impl Store {
                 });
             }
         }
+        let preview = model.items.with_untracked(|items| {
+            items
+                .iter()
+                .rev()
+                .find_map(|slot| slot.data.with_untracked(crate::state::item_preview))
+        });
+        let mut preview_changed = false;
+        if let Some(preview) = preview
+            && model.meta.with_untracked(|meta| {
+                meta.last_message_preview.as_deref() != Some(preview.as_str())
+            })
+        {
+            model
+                .meta
+                .update(|meta| meta.last_message_preview = Some(preview));
+            preview_changed = true;
+        }
         let resolved_window = self.resolve_context_window(model, usage.context_window);
         let mut context_changed = false;
         model.meta.update(|m| {
@@ -636,7 +654,7 @@ impl Store {
                 context_changed = true;
             }
         });
-        if context_changed {
+        if context_changed || preview_changed {
             self.save_state();
         }
     }

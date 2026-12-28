@@ -118,15 +118,7 @@ pub(super) fn summary(store: Store, model: SessionModel, truncated: &mut bool) -
 }
 
 fn message_preview(data: &ItemData) -> Option<String> {
-    let text = match data {
-        ItemData::User { text, attachments } if text.trim().is_empty() => {
-            // Use only the display name, never the local preview path or image data.
-            attachments.first()?.name.rsplit(['/', '\\']).next()?
-        }
-        ItemData::User { text, .. } | ItemData::Assistant { text, .. } => text,
-        _ => return None,
-    };
-    peno_chat_presentation::message_preview(text)
+    crate::state::item_preview(data)
 }
 
 fn last_message(store: Store, id: u64) -> Option<String> {
@@ -139,6 +131,12 @@ fn last_message(store: Store, id: u64) -> Option<String> {
     });
     if live.is_some() {
         return live;
+    }
+    if let Some(preview) = model
+        .meta
+        .with_untracked(|meta| meta.last_message_preview.clone())
+    {
+        return Some(preview);
     }
 
     // Restored timelines are lazy. Read only a few at a time off the engine thread,
