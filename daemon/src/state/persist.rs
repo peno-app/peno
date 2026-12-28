@@ -84,7 +84,7 @@ pub struct PersistedAgentLaunch {
 }
 
 /// Cached model catalog format revision; bump when cached fields need re-probing.
-pub(super) const MODEL_CATALOG_SCHEMA_VERSION: u32 = 1;
+pub(super) const MODEL_CATALOG_SCHEMA_VERSION: u32 = 2;
 
 /// Cached model catalog for one provider; refreshed in the background when
 /// stale, reused instantly on the next app start.
@@ -102,6 +102,10 @@ pub struct PersistedModelCatalog {
     pub effort_selected: Option<String>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub effort_allow_default: bool,
+    /// Per-model effort choices collected by lazy model probes, keyed by
+    /// `ModelInfo::key`; `None` entries mean the probe failed and may retry.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub model_efforts: HashMap<String, Option<Vec<EffortOption>>>,
     #[serde(default)]
     pub fetched_at: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -686,6 +690,7 @@ impl Store {
                                 effort_config_id: catalog.effort_config_id.clone(),
                                 effort_selected: catalog.effort_selected.clone(),
                                 effort_allow_default: catalog.effort_allow_default,
+                                model_efforts: catalog.model_efforts.clone(),
                                 fetched_at: catalog.fetched_at.unwrap_or(0),
                                 input_stamp: catalog.input_stamp.clone(),
                                 cli_version: catalog.cli_version.clone(),
@@ -837,6 +842,13 @@ mod tests {
                     effort_config_id: Some("thinking_level".into()),
                     effort_selected: Some("medium".into()),
                     effort_allow_default: false,
+                    model_efforts: HashMap::from([(
+                        "antigravity:gemini-4-neon".into(),
+                        Some(vec![EffortOption {
+                            id: "high".into(),
+                            label: "High".into(),
+                        }]),
+                    )]),
                     fetched_at: 1_700_000_000_000,
                     input_stamp: Some("stamp".into()),
                     cli_version: Some("agy 1.4.3".into()),

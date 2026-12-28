@@ -261,7 +261,9 @@ fn codebuddy_model_effort_options_parse_from_metadata() {
     let mut adapter = AcpAdapter::new(AcpFlavor::CodeBuddy, false)
         .with_permission_modes(crate::agent::codebuddy::permission_mode_from_agent);
     // initialize first so the adapter is ready for session updates.
-    adapter.parse_line(r#"{"jsonrpc":"2.0","id":"init","result":{"protocolVersion":1,"agentCapabilities":{}}}"#);
+    adapter.parse_line(
+        r#"{"jsonrpc":"2.0","id":"init","result":{"protocolVersion":1,"agentCapabilities":{}}}"#,
+    );
     let events = adapter.parse_line(
         r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"config_option_update","configOptions":[{"type":"select","id":"model","category":"model","currentValue":"cb-two","options":[{"value":"cb-one","name":"CB One","_meta":{"supportsReasoning":true,"effortOptions":[{"value":"high","name":"High"}]}},{"value":"cb-two","name":"CB Two","_meta":{"supportsReasoning":true,"effortOptions":[{"value":"low","name":"Low"},{"value":"medium","name":"Medium"},{"value":"high","name":"High"}]}}]}]}}}"#,
     );

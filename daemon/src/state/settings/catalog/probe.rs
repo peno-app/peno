@@ -127,6 +127,18 @@ impl Store {
             return;
         }
         let key = model.key();
+        if !model.reasoning_efforts.is_empty() {
+            let options = model.reasoning_efforts.clone();
+            self.agent_models_signal().update(|catalogs| {
+                catalogs
+                    .entry(kind)
+                    .or_default()
+                    .model_efforts
+                    .insert(key, Some(options));
+            });
+            self.save_state();
+            return;
+        }
         let catalogs = self.agent_models_signal();
         let already_known = catalogs.with_untracked(|catalogs| {
             let Some(catalog) = catalogs.get(&kind) else {
