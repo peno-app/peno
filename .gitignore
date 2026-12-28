@@ -16,3 +16,13 @@ __pycache__/
 docs/ui-mockups/
 /tmp/
 docs/ui-mockups_v2/
+
+# iOS signing and App Store Connect local credentials
+.asc/
+.peno-signing/
+private_keys/
+AuthKey_*.p8
+*.p12
+*.mobileprovision
+*.provisionprofile
+/apps/mobile/store/

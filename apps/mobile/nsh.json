@@ -2,7 +2,7 @@
   "name": "Peno",
   "id": "app.peno.mobile",
   "version": "0.1.0",
-  "build": 1,
+  "build": 2,
   "rust": ".",
   "root": "App",
   "icon": "icon.png",
@@ -20,7 +20,8 @@
         "_peno._tcp"
       ],
       "NSMicrophoneUsageDescription": "Peno uses the microphone to transcribe your voice into message drafts.",
-      "NSSpeechRecognitionUsageDescription": "Peno turns your speech into text in the message input."
+      "NSSpeechRecognitionUsageDescription": "Peno turns your speech into text in the message input.",
+      "ITSAppUsesNonExemptEncryption": false
     },
     "infoPlistStrings": {
       "zh-Hans": {
@@ -39,6 +40,12 @@
         "push",
         "speech"
       ]
+    }
+  },
+  "store": {
+    "ios": {
+      "appId": "6852986116",
+      "usesNonExemptEncryption": false
     }
   }
 }

@@ -1,0 +1,194 @@
+#!/usr/bin/env bash
+# Verify a signed iOS IPA built for TestFlight / the App Store.
+# Checks the signature, arm64 slice, Info.plist metadata, entitlements and
+# embedded App Store provisioning profile against apps/mobile/nsh.json.
+#
+# Usage: scripts/verify-ios-release <ipa> [--version <v>] [--build <n>]
+#        [--app-id <bundle-id>] [--entry <dir>]
+set -euo pipefail
+
+fail() {
+    echo "error: $*" >&2
+    exit 1
+}
+
+usage() {
+    echo "usage: scripts/verify-ios-release <ipa> [--version <v>] [--build <n>] [--app-id <bundle-id>] [--entry <dir>]" >&2
+    exit 2
+}
+
+ipa=
+version=
+build=
+app_id=
+entry=
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --version)
+            [[ $# -ge 2 ]] || usage
+            version=$2
+            shift 2
+            ;;
+        --build)
+            [[ $# -ge 2 ]] || usage
+            build=$2
+            shift 2
+            ;;
+        --app-id)
+            [[ $# -ge 2 ]] || usage
+            app_id=$2
+            shift 2
+            ;;
+        --entry)
+            [[ $# -ge 2 ]] || usage
+            entry=$2
+            shift 2
+            ;;
+        -h|--help)
+            usage
+            ;;
+        -*)
+            fail "unknown option: $1"
+            ;;
+        *)
+            [[ -z "$ipa" ]] || fail "unexpected argument: $1"
+            ipa=$1
+            shift
+            ;;
+    esac
+done
+
+[[ -n "$ipa" ]] || usage
+[[ -f "$ipa" ]] || fail "IPA not found: $ipa"
+[[ "$(uname -s)" == "Darwin" ]] || fail "iOS IPA verification needs macOS tools (codesign, security, lipo)"
+
+for tool in unzip codesign security lipo plutil python3; do
+    command -v "$tool" >/dev/null 2>&1 || fail "required command not found: $tool"
+done
+
+root=$(unset CDPATH; cd -- "$(dirname -- "$0")/.." && pwd)
+if [[ -z "$entry" ]]; then
+    entry="$root/apps/mobile"
+fi
+manifest="$entry/nsh.json"
+[[ -f "$manifest" ]] || fail "nsh.json not found: $manifest"
+
+work=$(mktemp -d "${TMPDIR:-/tmp}/peno-verify-ios.XXXXXX")
+trap 'rm -rf "$work"' EXIT
+
+unzip -q "$ipa" -d "$work"
+shopt -s nullglob
+apps=("$work"/Payload/*.app)
+shopt -u nullglob
+[[ ${#apps[@]} -eq 1 ]] || fail "IPA must contain exactly one Payload/*.app (found ${#apps[@]})"
+app=${apps[0]}
+
+codesign --verify --strict --verbose=2 "$app" >/dev/null 2>&1 \
+    || fail "codesign verification failed: $app"
+codesign --verify --deep --strict "$app" >/dev/null 2>&1 \
+    || fail "deep codesign verification failed: $app"
+
+info="$app/Info.plist"
+[[ -f "$info" ]] || fail "missing Info.plist in $app"
+exe_name=$(plutil -extract CFBundleExecutable raw "$info" 2>/dev/null) \
+    || fail "Info.plist has no CFBundleExecutable"
+exe="$app/$exe_name"
+[[ -f "$exe" && -x "$exe" ]] || fail "missing executable: $exe"
+archs=$(lipo -archs "$exe" 2>/dev/null) || fail "cannot read executable architectures"
+for arch in $archs; do
+    if [[ "$arch" == "arm64" ]]; then
+        found_arm64=1
+    fi
+done
+[[ "${found_arm64:-0}" -eq 1 ]] || fail "IPA executable is missing the arm64 slice (got: $archs)"
+
+[[ -f "$app/embedded.mobileprovision" ]] || fail "missing embedded.mobileprovision"
+security cms -D -i "$app/embedded.mobileprovision" > "$work/profile.plist" 2>/dev/null \
+    || fail "cannot decode embedded.mobileprovision"
+codesign -d --entitlements :- "$app" > "$work/entitlements.plist" 2>/dev/null \
+    || fail "cannot read app entitlements"
+[[ -s "$work/entitlements.plist" ]] || fail "app has no code-signing entitlements"
+
+python3 - "$info" "$work/entitlements.plist" "$work/profile.plist" "$manifest" \
+    "$version" "$build" "$app_id" <<'PY'
+import fnmatch
+import json
+import plistlib
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+info_path, entitlements_path, profile_path, manifest_path, version, build, app_id = sys.argv[1:]
+manifest = json.loads(Path(manifest_path).read_text())
+info = plistlib.loads(Path(info_path).read_bytes())
+entitlements = plistlib.loads(Path(entitlements_path).read_bytes())
+profile = plistlib.loads(Path(profile_path).read_bytes())
+
+bundle_id = app_id or manifest["id"]
+expected_name = manifest["name"]
+expected_version = version or manifest["version"]
+expected_build = build or str(manifest["build"])
+
+assert info.get("CFBundleIdentifier") == bundle_id, (
+    f"bundle identifier mismatch: {info.get('CFBundleIdentifier')!r} != {bundle_id!r}"
+)
+assert info.get("CFBundleShortVersionString") == expected_version, (
+    f"version mismatch: {info.get('CFBundleShortVersionString')!r} != {expected_version!r}"
+)
+assert str(info.get("CFBundleVersion")) == str(expected_build), (
+    f"build mismatch: {info.get('CFBundleVersion')!r} != {expected_build!r}"
+)
+if info.get("CFBundleDisplayName") != expected_name:
+    print(
+        f"warning: CFBundleDisplayName is {info.get('CFBundleDisplayName')!r}, "
+        f"expected {expected_name!r}",
+        file=sys.stderr,
+    )
+
+assert entitlements.get("get-task-allow", False) is False, (
+    "IPA is a development build (get-task-allow=true); use an App Store profile"
+)
+assert profile.get("get-task-allow", False) is False, (
+    "embedded provisioning profile allows debugging; use an App Store profile"
+)
+
+profile_entitlements = profile.get("Entitlements") or {}
+profile_app_id = profile_entitlements.get("application-identifier", "")
+app_entitlement_id = entitlements.get("application-identifier", "")
+assert profile_app_id, "embedded profile has no application-identifier"
+pattern = profile_app_id.split(".", 1)[1] if "." in profile_app_id else ""
+assert pattern and fnmatch.fnmatchcase(bundle_id, pattern), (
+    f"profile application identifier {profile_app_id!r} does not cover {bundle_id!r}"
+)
+assert app_entitlement_id, "signed app has no application-identifier entitlement"
+profile_team = profile_app_id.split(".", 1)[0]
+assert app_entitlement_id.startswith(profile_team + "."), (
+    f"app application identifier {app_entitlement_id!r} does not belong to team {profile_team!r}"
+)
+assert (
+    fnmatch.fnmatchcase(app_entitlement_id, profile_app_id)
+    or app_entitlement_id.endswith("." + bundle_id)
+), f"app application identifier {app_entitlement_id!r} does not match {bundle_id!r}"
+
+expiration = profile.get("ExpirationDate")
+assert isinstance(expiration, datetime), "embedded profile has no ExpirationDate"
+if expiration.tzinfo is None:
+    expiration = expiration.replace(tzinfo=timezone.utc)
+assert expiration > datetime.now(timezone.utc), f"embedded profile expired at {expiration.isoformat()}"
+
+if "ITSAppUsesNonExemptEncryption" not in info:
+    print(
+        "warning: Info.plist has no ITSAppUsesNonExemptEncryption; "
+        "answer export compliance in App Store Connect or add it to ios.infoPlist",
+        file=sys.stderr,
+    )
+
+print(
+    "ios-ipa-ok",
+    f"{bundle_id} {expected_version} ({expected_build})",
+    f"profile={profile.get('Name', '?')}",
+    f"expires={expiration.date().isoformat()}",
+)
+PY
+
+echo "iOS IPA verification passed: $ipa"

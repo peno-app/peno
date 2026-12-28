@@ -1,0 +1,117 @@
+#!/usr/bin/env bash
+# Build and package a signed iOS IPA for TestFlight / the App Store.
+# Signing material lives outside the repository; pass it through the environment.
+#
+# Usage: scripts/package-ios-release <version> <build> <out>
+# Required environment:
+#   PENO_IOS_SIGN      Apple Distribution identity, e.g. "Apple Distribution: Example Inc (TEAMID)"
+#   PENO_IOS_PROFILE   App Store provisioning profile path (.mobileprovision)
+# Optional environment:
+#   PENO_IOS_KEYCHAIN  Keychain containing the identity (must already be unlocked)
+set -euo pipefail
+
+fail() {
+    echo "error: $*" >&2
+    exit 1
+}
+
+if [[ $# -ne 3 ]]; then
+    echo "usage: scripts/package-ios-release <version> <build> <out>" >&2
+    exit 2
+fi
+
+version=$1
+build=$2
+out_arg=$3
+
+[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "version must be X.Y.Z (got: $version)"
+[[ "$build" =~ ^[0-9]+$ ]] || fail "build must be a non-negative integer (got: $build)"
+[[ "$(uname -s)" == "Darwin" ]] || fail "this script packages iOS releases on macOS only"
+
+sign=${PENO_IOS_SIGN:-}
+profile=${PENO_IOS_PROFILE:-}
+keychain=${PENO_IOS_KEYCHAIN:-}
+[[ -n "$sign" ]] || fail "set PENO_IOS_SIGN to an Apple Distribution identity"
+[[ "$sign" == Apple\ Distribution:* ]] || fail "PENO_IOS_SIGN must be an Apple Distribution identity (got: $sign)"
+[[ -n "$profile" ]] || fail "set PENO_IOS_PROFILE to an App Store .mobileprovision file"
+[[ -f "$profile" ]] || fail "provisioning profile not found: $profile"
+profile=$(unset CDPATH; cd -- "$(dirname -- "$profile")" && pwd)/$(basename -- "$profile")
+
+for tool in nsh python3 codesign security unzip; do
+    command -v "$tool" >/dev/null 2>&1 || fail "required command not found: $tool"
+done
+
+root=$(unset CDPATH; cd -- "$(dirname -- "$0")/.." && pwd)
+app_dir="$root/apps/mobile"
+manifest="$app_dir/nsh.json"
+[[ -f "$manifest" ]] || fail "nsh.json not found: $manifest"
+
+meta=$(python3 - "$profile" "$manifest" "$sign" <<'PY'
+import fnmatch
+import json
+import plistlib
+import subprocess
+import sys
+from pathlib import Path
+
+profile_path, manifest_path, identity = sys.argv[1:]
+manifest = json.loads(Path(manifest_path).read_text())
+decoded = subprocess.run(
+    ["security", "cms", "-D", "-i", profile_path],
+    check=True,
+    capture_output=True,
+).stdout
+profile = plistlib.loads(decoded)
+ent = profile.get("Entitlements") or {}
+app_id = ent.get("application-identifier", "")
+assert app_id, "provisioning profile has no application-identifier"
+team = app_id.split(".", 1)[0]
+pattern = app_id.split(".", 1)[1] if "." in app_id else ""
+bundle_id = manifest["id"]
+assert pattern and fnmatch.fnmatchcase(bundle_id, pattern), (
+    f"profile {app_id!r} does not cover bundle id {bundle_id!r}"
+)
+assert not profile.get("get-task-allow", False), (
+    "profile is a development profile; use an App Store distribution profile"
+)
+if team not in identity:
+    print(
+        f"warning: signing identity {identity!r} does not mention profile team {team!r}",
+        file=sys.stderr,
+    )
+print(f"{bundle_id}\t{manifest['name']}\t{team}")
+PY
+) || fail "invalid provisioning profile or manifest"
+IFS=$'\t' read -r bundle_id app_name team_id <<<"$meta"
+
+identities=$(security find-identity -v -p codesigning 2>/dev/null) \
+    || fail "cannot list code-signing identities"
+if ! grep -Fq "\"$sign\"" <<<"$identities"; then
+    if [[ -n "$keychain" ]]; then
+        fail "signing identity not found in the active keychain search list (is $keychain unlocked and added?): $sign"
+    fi
+    fail "signing identity not found: $sign"
+fi
+
+mkdir -p "$out_arg"
+out=$(unset CDPATH; cd -- "$out_arg" && pwd)
+ipa="$out/${app_name}.ipa"
+if [[ -e "$ipa" ]]; then
+    rm -f "$ipa"
+fi
+
+echo "Packaging ${app_name} ${version} (${build}) for iOS..."
+(
+    cd "$app_dir"
+    nsh package --target ios \
+        --sign "$sign" \
+        --profile "$profile" \
+        --app-version "$version" \
+        --build "$build" \
+        -o "$out"
+)
+
+[[ -f "$ipa" ]] || fail "nsh package did not create $ipa"
+"$root/scripts/verify-ios-release" "$ipa" \
+    --version "$version" --build "$build" --app-id "$bundle_id"
+ls -lh "$ipa"

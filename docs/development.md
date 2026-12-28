@@ -94,6 +94,9 @@ Both local scripts are project tooling; `scripts/package-macos-release` is the s
 packaging step and `scripts/publish-release` is the shared manifest-signing and publishing step,
 used by both CI and the local fallback. Never print or commit secret values.
 
+For iOS TestFlight and App Store releases, signing setup, screenshots, and App Store Connect
+metadata, see [ios-release.md](ios-release.md).
+
 ## Run on the iOS simulator
 
 From the repository root on macOS, run:
