@@ -16,7 +16,7 @@ fn local_time(timestamp_ms: u64) -> Option<DateTime<Local>> {
     Some(utc.with_timezone(&Local))
 }
 
-/// Relative wording used while a message footer is shown, modeled on Cindy:
+/// Relative wording used while a message footer is shown:
 /// just now / minutes / hours / days, then a calendar date after a week.
 pub(super) fn format_relative_message_time(created_at_ms: u64, now_ms: u64) -> String {
     let delta = now_ms as i64 - created_at_ms as i64;
@@ -107,7 +107,7 @@ mod tests {
     const BASE_MS: u64 = 1_700_000_000_000;
 
     #[test]
-    fn relative_labels_follow_cindy_thresholds() {
+    fn relative_labels_follow_thresholds() {
         assert_eq!(
             format_relative_message_time(BASE_MS, BASE_MS + 30_000),
             "just now"

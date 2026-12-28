@@ -1,6 +1,6 @@
 //! Local agent CLI detection.
 //!
-//! Mirrors Orca's preflight detection: every known provider maps to a command
+//! Preflight detection: every known provider maps to a command
 //! (`claude`, `pi`, `codex`), test/deployment overrides come from
 //! `NSH_*_BIN`, and a provider counts as installed when its executable is
 //! found and runnable. Besides the process `PATH`, common user install
@@ -210,8 +210,8 @@ pub fn search_paths_with(base: &[PathBuf]) -> Vec<PathBuf> {
     }
 
     // GUI apps on macOS/Linux often launch with a minimal PATH; check the
-    // common user/tool install locations explicitly (as Orca's shell PATH
-    // hydration makes visible).
+    // common user/tool install locations explicitly, matching what an
+    // interactive shell's PATH would make visible.
     if let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) {
         let home = PathBuf::from(home);
         for relative in [

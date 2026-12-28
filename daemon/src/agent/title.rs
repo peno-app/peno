@@ -1,8 +1,7 @@
 //! Deterministic session title generation.
 //!
 //! Titles are derived locally from the first user message with no model call.
-//! The rules are adapted from the heuristic title generators in Orca and Cindy:
-//! strip markup/links and request boilerplate, take the first sentence, keep
+//! Rules: strip markup/links and request boilerplate, take the first sentence, keep
 //! words only, capitalize, and truncate to a small character budget.
 
 /// Session title character budget (Unicode scalar values).

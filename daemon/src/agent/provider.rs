@@ -137,7 +137,7 @@ fn tokenize_command(input: &str) -> Option<Vec<String>> {
 
 /// Parse `KEY=VALUE` entries. Multi-line input uses one entry per line with
 /// blank lines and `#` comments ignored; single-line input accepts
-/// whitespace-separated entries with quoted values, matching Orca.
+/// whitespace-separated entries with quoted values.
 pub fn parse_env_lines(input: &str) -> Vec<(String, String)> {
     if !input.contains('\n') {
         let trimmed = input.trim();

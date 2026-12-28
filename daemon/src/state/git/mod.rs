@@ -1,8 +1,8 @@
 //! Git state for a workspace: cheap `HEAD` reads plus branch listing and
 //! in-place switching through the local `git` CLI.
 //!
-//! The `HEAD` reader mirrors Crush and Orca: walk up from the workspace to
-//! the nearest `.git` directory (or `gitdir:` pointer used by worktrees and
+//! The `HEAD` reader walks up from the workspace to the nearest `.git`
+//! directory (or `gitdir:` pointer used by worktrees and
 //! submodules) and read its small `HEAD` file. It is cheap enough to refresh
 //! on workspace switches, window focus and turn completion rather than every
 //! frame. Branch operations live in `branch.rs`; process execution in `exec.rs`.
@@ -221,8 +221,8 @@ mod tests {
     #[test]
     fn parses_github_remote_owners() {
         assert_eq!(
-            github_owner_from_url("https://github.com/makecindy/cindy.git").as_deref(),
-            Some("makecindy")
+            github_owner_from_url("https://github.com/peno-app/peno.git").as_deref(),
+            Some("peno-app")
         );
         assert_eq!(
             github_owner_from_url("git@github.com:acme/widgets.git").as_deref(),

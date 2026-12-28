@@ -181,7 +181,7 @@ fn slot_is_role(slot: ItemSlot, role: fn(&ItemData) -> bool) -> bool {
     slot.data.with_untracked(role)
 }
 
-/// One reply action holder per turn, matching Orca/Cindy: only the last
+/// One reply action holder per turn: only the last
 /// assistant prose before the next user message offers Copy. Commentary
 /// between tool steps stays clean.
 fn mark_final_answers(rows: &mut [TimelineRow], trailing_settled: bool) {
