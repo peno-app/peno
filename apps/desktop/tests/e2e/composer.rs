@@ -411,8 +411,8 @@ fn token_speed_is_shown_for_completed_turns() {
             .effective_opacity as f64
     };
     assert!(
-        stats_opacity(&app) >= 0.99,
-        "completed replies expose their usage without hovering"
+        stats_opacity(&app) < 0.01,
+        "completed replies keep their usage hidden until hovering"
     );
     app.hover("id:message-2").unwrap();
     app.wait_until(

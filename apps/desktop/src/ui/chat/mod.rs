@@ -712,40 +712,41 @@ fn assistant_view(
                             .child(when(
                                 move || has_time,
                                 move || message_time_view(slot, store, hovered),
+                            ))
+                            .child(when(
+                                move || !stats.get().is_empty(),
+                                move || {
+                                    let stats_test_id = format!("message-stats-{}", slot.key);
+                                    let tooltip_id =
+                                        format!("message-stats-tooltip-{}", slot.key);
+                                    view()
+                                        .test_id(&stats_test_id)
+                                        .flex_row()
+                                        .items_center()
+                                        .gap(px(4.0))
+                                        .min_w(px(0.0))
+                                        .tooltip(
+                                            tooltip()
+                                                .placement(Placement::Top)
+                                                .offset(Points(6.0))
+                                                .child(footer_tooltip_bubble(
+                                                    Some(&tooltip_id),
+                                                    move || stats_exact.get(),
+                                                )),
+                                        )
+                                        .flex_shrink(1.0)
+                                        .child(
+                                            text(move || stats.get())
+                                                .min_w(px(0.0))
+                                                .truncate()
+                                                .text_size(px(12.0))
+                                                .text_color(move || {
+                                                    theme().muted_foreground
+                                                }),
+                                        )
+                                },
                             )),
                     )
-                    .child(view().flex_1())
-                    .child(when(
-                        move || !stats.get().is_empty(),
-                        move || {
-                            let stats_test_id = format!("message-stats-{}", slot.key);
-                            let tooltip_id = format!("message-stats-tooltip-{}", slot.key);
-                            view()
-                                .test_id(&stats_test_id)
-                                .flex_row()
-                                .items_center()
-                                .gap(px(4.0))
-                                .ml(px(2.0))
-                                .min_w(px(0.0))
-                                .tooltip(
-                                    tooltip()
-                                        .placement(Placement::Top)
-                                        .offset(Points(6.0))
-                                        .child(footer_tooltip_bubble(
-                                            Some(&tooltip_id),
-                                            move || stats_exact.get(),
-                                        )),
-                                )
-                                .flex_shrink(1.0)
-                                .child(
-                                    text(move || stats.get())
-                                        .min_w(px(0.0))
-                                        .truncate()
-                                        .text_size(px(12.0))
-                                        .text_color(move || theme().muted_foreground),
-                                )
-                        },
-                    ))
             },
         ))
 }
