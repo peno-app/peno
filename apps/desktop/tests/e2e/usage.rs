@@ -550,6 +550,20 @@ fn usage_page_shows_multiple_provider_cards() {
         bounds(&app, "id:usage-card-dsh"),
     ]);
     assert!(narrow.size.width.0 < 640.0);
+    let first_row = bounds(&app, "id:usage-window-codex-five_hour");
+    let second_row = bounds(&app, "id:usage-window-codex-weekly");
+    assert!(
+        first_row.size.height.0 <= 80.0,
+        "narrow usage rows stay compact: {first_row:?}"
+    );
+    assert!(
+        (second_row.origin.y.0 - (first_row.origin.y.0 + first_row.size.height.0)).abs() <= 1.0,
+        "narrow usage rows stack directly: {first_row:?} {second_row:?}"
+    );
+    assert!(
+        app.screen().texts().contains(&"12%"),
+        "narrow usage rows keep showing their usage values"
+    );
     let refresh = bounds(&app, "id:usage-card-refresh-codex");
     assert!(
         refresh.origin.x.0 + refresh.size.width.0 <= narrow.origin.x.0 + narrow.size.width.0 + 1.0

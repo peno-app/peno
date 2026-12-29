@@ -639,62 +639,90 @@ fn provider_group(
             move || quota.with(|q| q.windows.clone()),
             |window| window.id.clone(),
             move |window, index| {
-                let first = move || !narrow.get() && index.get() == 0;
                 let id = window.with_untracked(|w| w.id.clone());
-                table_row()
+                view()
                     .test_id(&format!("usage-window-{}-{id}", provider.as_str()))
                     .w_full()
-                    .min_h(px(45.0))
-                    .items_center()
-                    .py_1()
-                    .style_when(narrow, |s| s.flex_wrap())
-                    .child(when(
-                        move || !narrow.get(),
-                        move || {
-                            table_cell()
-                                .w(relative(PROVIDER_SHARE))
-                                .child(when(first, identity))
-                        },
-                    ))
                     .child(
-                        table_cell()
-                            .w(relative(LIMIT_SHARE))
-                            .pr_3()
-                            .style_when(narrow, |s| s.w_full().pb_1())
-                            .child(text(move || window.with(window_label)).text_sm()),
+                        when(
+                            move || narrow.get(),
+                            move || {
+                                view()
+                                    .w_full()
+                                    .py_2()
+                                    .gap_1()
+                                    .child(
+                                        view()
+                                            .w_full()
+                                            .flex_row()
+                                            .items_center()
+                                            .gap_2()
+                                            .child(
+                                                text(move || window.with(window_label))
+                                                    .text_sm()
+                                                    .font_weight(FontWeight::MEDIUM),
+                                            )
+                                            .child(view().flex_1())
+                                            .child(
+                                                text(move || {
+                                                    let _ = store.clock_signal().get();
+                                                    let reset = window.with(|w| w.resets_at_ms);
+                                                    reset_label(now_unix_ms(), reset, true)
+                                                })
+                                                .text_sm()
+                                                .tabular_nums()
+                                                .text_right()
+                                                .text_color(move || theme().muted_foreground),
+                                            ),
+                                    )
+                                    .child(window_usage(provider, window))
+                            },
+                        )
+                        .otherwise(move || {
+                            let first = move || index.get() == 0;
+                            table_row()
+                                .w_full()
+                                .min_h(px(45.0))
+                                .items_center()
+                                .py_1()
+                                .child(
+                                    table_cell()
+                                        .w(relative(PROVIDER_SHARE))
+                                        .child(when(first, identity)),
+                                )
+                                .child(
+                                    table_cell()
+                                        .w(relative(LIMIT_SHARE))
+                                        .pr_3()
+                                        .child(text(move || window.with(window_label)).text_sm()),
+                                )
+                                .child(
+                                    table_cell()
+                                        .flex_1()
+                                        .min_w(px(0.0))
+                                        .child(window_usage(provider, window)),
+                                )
+                                .child(
+                                    table_cell().w(relative(RESET_SHARE)).pl_2().child(
+                                        text(move || {
+                                            let _ = store.clock_signal().get();
+                                            let reset = window.with(|w| w.resets_at_ms);
+                                            reset_label(now_unix_ms(), reset, false)
+                                        })
+                                        .text_sm()
+                                        .tabular_nums()
+                                        .text_right()
+                                        .text_color(move || theme().muted_foreground),
+                                    ),
+                                )
+                                .child(
+                                    table_cell()
+                                        .w(px(ACTION_WIDTH))
+                                        .items_end()
+                                        .child(when(first, refresh)),
+                                )
+                        }),
                     )
-                    .child(
-                        table_cell()
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .child(window_usage(provider, window)),
-                    )
-                    .child(
-                        table_cell()
-                            .w(relative(RESET_SHARE))
-                            .pl_2()
-                            .style_when(narrow, |s| s.w(relative(0.40)))
-                            .child(
-                                text(move || {
-                                    let _ = store.clock_signal().get();
-                                    let reset = window.with(|w| w.resets_at_ms);
-                                    reset_label(now_unix_ms(), reset, narrow.get())
-                                })
-                                .text_sm()
-                                .tabular_nums()
-                                .text_right()
-                                .text_color(move || theme().muted_foreground),
-                            ),
-                    )
-                    .child(when(
-                        move || !narrow.get(),
-                        move || {
-                            table_cell()
-                                .w(px(ACTION_WIDTH))
-                                .items_end()
-                                .child(when(first, refresh))
-                        },
-                    ))
             },
         ))
         .child(when(
