@@ -220,11 +220,7 @@ pub async fn host_pair_relay_shared(
     let (noise, peer_id, peer_key) = match outcome {
         Some(result) => result?,
         None => {
-            let _ = relay
-                .send_frame(Request::Unpair {
-                    pairing_id: offer.pairing_id.clone(),
-                })
-                .await;
+            relay.unpair(&offer.pairing_id).await;
             return Err(Failure::Cancelled);
         }
     };
