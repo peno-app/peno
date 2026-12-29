@@ -356,7 +356,7 @@ impl Phone {
     /// Receive either a view update or an out-of-band host event such as a latency pong.
     pub async fn recv_event(&mut self) -> Result<app::HostOut, Failure> {
         if let Some(update) = self.pending.pop_front() {
-            return Ok(app::HostOut::Update(update));
+            return Ok(app::HostOut::Update(Box::new(update)));
         }
         serde_json::from_slice(&self.receive_bytes().await?).map_err(|_| Failure::Protocol)
     }
@@ -881,12 +881,12 @@ mod tests {
         );
         assert_eq!(
             channel.recv_event().await.unwrap(),
-            app::HostOut::Update(app::Update {
+            app::HostOut::Update(Box::new(app::Update {
                 reply: 0,
                 view: app::View::Error {
                     reason: app::Problem::Busy,
                 },
-            })
+            }))
         );
         server.abort();
     }

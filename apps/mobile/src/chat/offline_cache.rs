@@ -355,7 +355,7 @@ fn directory_bytes(snapshot: &DirectorySnapshot, limit: usize) -> Option<Vec<u8>
                 .map(|session| (session.updated_at_ms.unwrap_or(0), workspace.id, session.id))
         })
         .collect();
-    sessions.sort_by(|left, right| right.0.cmp(&left.0));
+    sessions.sort_by_key(|left| std::cmp::Reverse(left.0));
     let keep: HashSet<(u64, u64)> = sessions
         .into_iter()
         .take(DIRECTORY_PREVIEW_SESSIONS)

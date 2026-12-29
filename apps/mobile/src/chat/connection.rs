@@ -826,7 +826,7 @@ impl Chat {
                 }
                 result = link.recv_event() => {
                     let update = match result {
-                        Ok(probe::app::HostOut::Update(update)) => update,
+                        Ok(probe::app::HostOut::Update(update)) => *update,
                         Ok(probe::app::HostOut::Event(probe::app::HostEvent::Pong { id })) => {
                             if let Some(median) = probe.on_pong(id, tokio::time::Instant::now()) {
                                 self.latency.set(Some(median));

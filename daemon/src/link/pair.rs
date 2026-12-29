@@ -186,13 +186,10 @@ pub(super) async fn pair_task(
                 direct_ready = Some((link, credentials));
                 if let Some(result) = relay_result.take() {
                     let (direct_link, mut direct_credentials) = direct_ready.take().expect("direct_ready set");
-                    match result {
-                        Ok((relay_link, relay_credentials)) => {
-                            direct_credentials.url = relay_credentials.url;
-                            direct_credentials.token = relay_credentials.token;
-                            drop(relay_link);
-                        }
-                        Err(_) => {}
+                    if let Ok((relay_link, relay_credentials)) = result {
+                        direct_credentials.url = relay_credentials.url;
+                        direct_credentials.token = relay_credentials.token;
+                        drop(relay_link);
                     }
                     direct.remove_pending(&offer.pairing_id);
                     clear_confirm(&confirm, true);
@@ -256,7 +253,6 @@ pub(super) async fn pair_task(
                         clear_confirm(&confirm, true);
                         if relay_handle.is_some() && relay_active {
                             let mut link = *link;
-                            let credentials = credentials;
                             let sender = direct_done_tx.clone();
                             tokio::spawn(async move {
                                 let relay_bound = timeout(SECONDARY_RELAY_SIGNAL_WAIT, async {

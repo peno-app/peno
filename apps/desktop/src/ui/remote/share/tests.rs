@@ -128,7 +128,6 @@ fn aggregate_status_counts_devices_by_verdict() {
     );
 }
 
-
 #[test]
 fn latency_only_shows_while_connected_and_fresh() {
     use peno_chat_presentation::latency::LatencyQuality;

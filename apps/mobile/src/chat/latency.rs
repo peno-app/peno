@@ -122,7 +122,7 @@ fn median(samples: &VecDeque<u32>) -> u32 {
     let mut sorted: Vec<u32> = samples.iter().copied().collect();
     sorted.sort_unstable();
     let mid = sorted.len() / 2;
-    if sorted.len() % 2 == 0 {
+    if sorted.len().is_multiple_of(2) {
         ((sorted[mid - 1] as u64 + sorted[mid] as u64) / 2) as u32
     } else {
         sorted[mid]

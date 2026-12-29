@@ -345,7 +345,6 @@ fn direct_only_credentials_use_direct_endpoint_and_skip_relay_tokens() {
     assert_eq!(devices.entries.len(), 1);
 }
 
-
 #[test]
 fn connected_desktop_shows_latency_and_hides_it_when_unpaired_or_offline() -> Result<(), String> {
     #[component]
@@ -357,8 +356,7 @@ fn connected_desktop_shows_latency_and_hides_it_when_unpaired_or_offline() -> Re
             d.add(credentials("t2", "peer-2"));
         });
         chat.phase.set(Phase::Online);
-        chat.transport
-            .set(Some(probe::link::Transport::Direct));
+        chat.transport.set(Some(probe::link::Transport::Direct));
         chat.latency.set(Some(12));
         view()
             .flex_1()

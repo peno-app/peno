@@ -14,10 +14,7 @@ impl Chat {
     }
 
     pub(in crate::chat) fn restore_offline_directory(self) {
-        let token = self
-            .cache_directory_token
-            .get()
-            .wrapping_add(1);
+        let token = self.cache_directory_token.get().wrapping_add(1);
         self.cache_directory_token.replace(token);
         self.directory_from_cache.set(false);
         let Some(scope) = self.current_cache_scope() else {
@@ -27,10 +24,7 @@ impl Chat {
     }
 
     pub(in crate::chat) fn invalidate_directory_cache_load(self) {
-        let token = self
-            .cache_directory_token
-            .get()
-            .wrapping_add(1);
+        let token = self.cache_directory_token.get().wrapping_add(1);
         self.cache_directory_token.replace(token);
     }
 
@@ -183,9 +177,7 @@ impl Chat {
             self.cache_pending_session.replace(None);
             return;
         };
-        if self.cache_pending_directory.replace(false)
-            && !self.directory_from_cache.get()
-        {
+        if self.cache_pending_directory.replace(false) && !self.directory_from_cache.get() {
             let snapshot = offline_cache::DirectorySnapshot {
                 schema: 1,
                 desktop: scope.clone(),
@@ -337,7 +329,12 @@ mod tests {
             .w_full()
             .h_full()
             .test_id("cache-write-fixture")
-            .child(button().test_id("seed-cache").child(text("Seed")).on_press(seed))
+            .child(
+                button()
+                    .test_id("seed-cache")
+                    .child(text("Seed"))
+                    .on_press(seed),
+            )
             .child(
                 button()
                     .test_id("forget-cache")
@@ -375,10 +372,9 @@ mod tests {
             );
             app.wait(Duration::from_millis(20)).unwrap();
         }
-        let directory: serde_json::Value = serde_json::from_slice(
-            &std::fs::read(desktop.join("directory.json")).unwrap(),
-        )
-        .unwrap();
+        let directory: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(desktop.join("directory.json")).unwrap())
+                .unwrap();
         assert_eq!(directory["schema"], 1);
         assert_eq!(directory["workspaces"][0]["name"], "Studio");
         let session_file = std::fs::read_dir(desktop.join("sessions"))

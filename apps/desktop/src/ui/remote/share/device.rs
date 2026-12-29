@@ -132,10 +132,7 @@ pub(super) fn device_latency_quality(
     Some(latency_quality(device_latency(device, now_ms)?))
 }
 
-pub(super) fn device_latency_color(
-    device: &DeviceInfo,
-    now_ms: i64,
-) -> Option<AdaptiveColor> {
+pub(super) fn device_latency_color(device: &DeviceInfo, now_ms: i64) -> Option<AdaptiveColor> {
     use peno_chat_presentation::latency::LatencyQuality;
     Some(match device_latency_quality(device, now_ms)? {
         LatencyQuality::Good => crate::ui::theme::success_color(),

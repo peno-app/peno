@@ -190,13 +190,9 @@ pub enum PhoneFrame {
         data: String,
     },
     /// Latency probe sent out of band while the link is online.
-    Ping {
-        id: u64,
-    },
+    Ping { id: u64 },
     /// Phone-measured application RTT, mirrored to the desktop device list.
-    LatencyReport {
-        rtt_ms: u32,
-    },
+    LatencyReport { rtt_ms: u32 },
     /// Sent once after direct pairing when the invitation also carried a relay: whether the
     /// phone completed the secondary relay enrollment and kept relay credentials.
     PairingStatus { relay_bound: bool },
@@ -207,9 +203,7 @@ pub enum PhoneFrame {
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum HostEvent {
     /// Echo of a phone latency probe.
-    Pong {
-        id: u64,
-    },
+    Pong { id: u64 },
 }
 
 /// Any application frame sent from the host to the phone.
@@ -217,7 +211,7 @@ pub enum HostEvent {
 #[serde(untagged)]
 pub enum HostOut {
     Event(HostEvent),
-    Update(Update),
+    Update(Box<Update>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

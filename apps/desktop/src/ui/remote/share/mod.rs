@@ -381,11 +381,15 @@ impl Share {
                                         },
                                         move || {
                                             text(move || {
-                                                device.with(|device| {
-                                                    device_latency_text(device, self.now_ms.get())
-                                                })
-                                                .map(|latency| format!(" · {latency}"))
-                                                .unwrap_or_default()
+                                                device
+                                                    .with(|device| {
+                                                        device_latency_text(
+                                                            device,
+                                                            self.now_ms.get(),
+                                                        )
+                                                    })
+                                                    .map(|latency| format!(" · {latency}"))
+                                                    .unwrap_or_default()
                                             })
                                             .text_size(px(13.0))
                                             .font_weight(FontWeight::MEDIUM)

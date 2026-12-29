@@ -122,7 +122,8 @@ export type PhoneFrame =
   | { type: "attachment_start"; meta: AttachmentMeta; total: number }
   | { type: "attachment_chunk"; id: number; index: number; total: number; data: string }
   | { type: "ping"; id: number }
-  | { type: "latency_report"; rtt_ms: number };
+  | { type: "latency_report"; rtt_ms: number }
+  | { type: "pairing_status"; relay_bound: boolean };
 
 // Host-to-phone frames that are not view updates.
 export type HostEvent = { type: "pong"; id: number };

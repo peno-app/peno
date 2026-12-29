@@ -14,10 +14,8 @@ fn app_v2_round_trips() {
                 serde_json::from_str::<peno_protocol::app::HostFrame>(line).is_err(),
                 "pong is host-to-phone only: {line}"
             );
-            serde_json::to_value(
-                serde_json::from_str::<peno_protocol::app::HostOut>(line).unwrap(),
-            )
-            .unwrap()
+            serde_json::to_value(serde_json::from_str::<peno_protocol::app::HostOut>(line).unwrap())
+                .unwrap()
         } else if expected.get("type").is_some() {
             assert!(
                 serde_json::from_str::<peno_protocol::app::HostOut>(line).is_err(),
@@ -379,7 +377,6 @@ fn updates_reject_unexpected_fields_and_bad_views() {
     }
 }
 
-
 #[test]
 fn latency_frames_round_trip_strictly() {
     use peno_protocol::app::{HostEvent, HostFrame, HostOut, PhoneFrame};
@@ -399,13 +396,14 @@ fn latency_frames_round_trip_strictly() {
         serde_json::json!({"type": "pong", "id": 1})
     );
     assert_eq!(
-        serde_json::from_str::<HostOut>(r#"{"reply":0,"view":{"type":"error","reason":"busy"}}"#).unwrap(),
-        HostOut::Update(Update {
+        serde_json::from_str::<HostOut>(r#"{"reply":0,"view":{"type":"error","reason":"busy"}}"#)
+            .unwrap(),
+        HostOut::Update(Box::new(Update {
             reply: 0,
             view: peno_protocol::app::View::Error {
                 reason: peno_protocol::app::Problem::Busy,
             },
-        })
+        }))
     );
     for invalid in [
         r#"{"type":"ping"}"#,

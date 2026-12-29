@@ -731,9 +731,7 @@ impl Chat {
                     ),
             )
             .header_right(when(
-                move || {
-                    self.capabilities.with(|c| c.manage) && self.phase.get() == Phase::Online
-                },
+                move || self.capabilities.with(|c| c.manage) && self.phase.get() == Phase::Online,
                 move || self.more_menu(),
             ))
             .on_dismiss(move || self.leave_conversation())

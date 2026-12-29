@@ -1,5 +1,5 @@
-use std::time::Duration;
 use sha2::{Digest, Sha256};
+use std::time::Duration;
 
 use nsh_app_peno_mobile::App;
 use nsh_engine::{CacheLocation, CacheOptions, EngineConfig};
@@ -647,7 +647,6 @@ fn offline_pairing_prioritizes_scan_and_reveals_guide_on_demand() {
         nsh_core::element::px(56.)
     );
 }
-
 
 fn cache_scope_id(raw: &str) -> String {
     let mut digest = Sha256::new();

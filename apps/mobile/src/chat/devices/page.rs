@@ -92,7 +92,13 @@ impl Chat {
         let select = row_control(&format!("desktop-{id}"))
             .accessibility_label(move || {
                 Some(if active() {
-                    format!("{} · {} · {}", label(), i18n::current_desktop(), full_detail()).into()
+                    format!(
+                        "{} · {} · {}",
+                        label(),
+                        i18n::current_desktop(),
+                        full_detail()
+                    )
+                    .into()
                 } else {
                     format!("{} · {}", label(), full_detail()).into()
                 })
@@ -149,13 +155,9 @@ impl Chat {
                                     view()
                                         .flex_row()
                                         .items_center()
-                                        .child(
-                                            text(" · ")
-                                                .text_sm()
-                                                .text_color(move || {
-                                                    if online() { GREEN } else { MUTED }
-                                                }),
-                                        )
+                                        .child(text(" · ").text_sm().text_color(move || {
+                                            if online() { GREEN } else { MUTED }
+                                        }))
                                         .child(
                                             text(move || {
                                                 latency()
@@ -673,7 +675,6 @@ fn lang_test_id(lang: peno_chat_presentation::speech::SpeechLanguage) -> &'stati
         Korean => "voice-lang-option-ko-KR",
     }
 }
-
 
 fn latency_color(ms: u32) -> AdaptiveColor {
     use peno_chat_presentation::latency::{LatencyQuality, latency_quality};
