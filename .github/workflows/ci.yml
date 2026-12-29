@@ -26,12 +26,13 @@ jobs:
       contents: read
     outputs:
       meta: ${{ steps.check.outputs.meta }}
+      code: ${{ steps.check.outputs.code }}
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Check for .github changes
+      - name: Check for .github and code changes
         id: check
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -46,16 +47,31 @@ jobs:
           esac
           if [[ -z "$base" || "$base" == "0000000000000000000000000000000000000000" ]] || ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
             echo "meta=true" >> "$GITHUB_OUTPUT"
+            echo "code=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+          changed="$(git diff --name-only "$base" HEAD)"
           if [[ -n "$(git diff --name-only "$base" HEAD -- .github/)" ]]; then
             echo "meta=true" >> "$GITHUB_OUTPUT"
           else
             echo "meta=false" >> "$GITHUB_OUTPUT"
           fi
+          # Documentation-only changes skip the heavy code lanes; anything
+          # else (including .github, scripts, lockfiles) runs them.
+          code=false
+          while IFS= read -r file; do
+            [[ -z "$file" ]] && continue
+            case "$file" in
+              *.md|docs/*|.agents/*|.claude/*|.qoder/*) ;;
+              *) code=true; break ;;
+            esac
+          done <<< "$changed"
+          echo "code=$code" >> "$GITHUB_OUTPUT"
 
   rust:
     name: Rust (${{ matrix.crate }})
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -85,6 +101,8 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: ${{ matrix.crate }} -> target
+          # main warms the cache; pull requests only restore it.
+          save-if: ${{ github.ref == 'refs/heads/main' && matrix.crate != 'apps/mobile' }}
       - name: Test
         run: cargo test --manifest-path ${{ matrix.crate }}/Cargo.toml ${{ matrix.cargo_args }}
       - name: Clippy
@@ -114,6 +132,8 @@ jobs:
 
   windows:
     name: Windows platform contracts
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: windows-latest
     timeout-minutes: 45
     permissions:
@@ -130,6 +150,8 @@ jobs:
           workspaces: |
             daemon -> target
             apps/desktop -> target
+          shared-key: windows
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Test native process jobs, sleep requests, detection and private files
         working-directory: daemon
         run: >-
@@ -143,6 +165,8 @@ jobs:
     name: Desktop type check (Linux)
     # nsh check type-checks TSX and Rust; it runs separately from the test job
     # so the slower test suite stays on the critical path alone.
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -176,6 +200,8 @@ jobs:
 
   desktop-windows-check:
     name: Desktop check (Windows)
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: windows-latest
     timeout-minutes: 45
     permissions:
@@ -213,6 +239,8 @@ jobs:
     name: Desktop tests (Linux)
     # nsh-platform-linux builds against GTK 4; cargo nextest runs the Rust
     # suites in parallel.
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -234,6 +262,7 @@ jobs:
         with:
           workspaces: apps/desktop -> target
           shared-key: desktop
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install cargo-nextest
         run: |
           set -euo pipefail
@@ -276,6 +305,8 @@ jobs:
 
   mobile-check:
     name: Mobile type check (Linux)
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -295,6 +326,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: apps/mobile -> target
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Read NSH version
         id: nsh-version
         run: echo "version=$(tr -d '[:space:]' < .nsh_version)" >> "$GITHUB_OUTPUT"
@@ -308,6 +340,8 @@ jobs:
 
   rustfmt:
     name: Rust formatting
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -335,6 +369,8 @@ jobs:
 
   relay:
     name: Relay (Go)
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -364,6 +400,8 @@ jobs:
 
   protocol-ts:
     name: Protocol (TypeScript)
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -414,7 +452,7 @@ jobs:
 
   check:
     name: CI gate
-    needs: [changes, rust, windows, desktop-check, mobile-check, desktop, rustfmt, relay, protocol-ts, ci-meta]
+    needs: [changes, rust, windows, desktop-check, desktop-windows-check, mobile-check, desktop, rustfmt, relay, protocol-ts, ci-meta]
     if: always() && !cancelled()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -426,6 +464,7 @@ jobs:
           RUST: ${{ needs.rust.result }}
           WINDOWS: ${{ needs.windows.result }}
           DESKTOP_CHECK: ${{ needs.desktop-check.result }}
+          DESKTOP_WINDOWS_CHECK: ${{ needs.desktop-windows-check.result }}
           MOBILE_CHECK: ${{ needs.mobile-check.result }}
           DESKTOP: ${{ needs.desktop.result }}
           RUSTFMT: ${{ needs.rustfmt.result }}
@@ -443,6 +482,7 @@ jobs:
             echo "| \`rust\` | \`$RUST\` |"
             echo "| \`windows\` | \`$WINDOWS\` |"
             echo "| \`desktop-check\` | \`$DESKTOP_CHECK\` |"
+            echo "| \`desktop-windows-check\` | \`$DESKTOP_WINDOWS_CHECK\` |"
             echo "| \`mobile-check\` | \`$MOBILE_CHECK\` |"
             echo "| \`desktop\` | \`$DESKTOP\` |"
             echo "| \`rustfmt\` | \`$RUSTFMT\` |"
@@ -450,11 +490,31 @@ jobs:
             echo "| \`protocol-ts\` | \`$PROTOCOL_TS\` |"
             echo "| \`ci-meta\` | \`$META\` |"
           } >> "$GITHUB_STEP_SUMMARY"
-          if [[ "$CHANGES" != "success" || "$RUST" != "success" || "$WINDOWS" != "success" || "$DESKTOP_CHECK" != "success" || "$MOBILE_CHECK" != "success" || "$DESKTOP" != "success" || "$RUSTFMT" != "success" || "$RELAY" != "success" || "$PROTOCOL_TS" != "success" ]]; then
-            echo "::error::One or more CI jobs did not pass."
+          if [[ "$CHANGES" != "success" ]]; then
+            echo "::error::Change detection did not pass ($CHANGES)."
             exit 1
           fi
+          failed=0
+          check() {
+            local name="$1" result="$2"
+            if [[ "$result" != "success" && "$result" != "skipped" ]]; then
+              echo "::error::CI job $name did not pass ($result)."
+              failed=1
+            fi
+          }
+          check rust "$RUST"
+          check windows "$WINDOWS"
+          check desktop-check "$DESKTOP_CHECK"
+          check desktop-windows-check "$DESKTOP_WINDOWS_CHECK"
+          check mobile-check "$MOBILE_CHECK"
+          check desktop "$DESKTOP"
+          check rustfmt "$RUSTFMT"
+          check relay "$RELAY"
+          check protocol-ts "$PROTOCOL_TS"
           if [[ "$META" != "success" && "$META" != "skipped" ]]; then
             echo "::error::CI meta checks did not pass ($META)."
+            failed=1
+          fi
+          if [[ "$failed" -ne 0 ]]; then
             exit 1
           fi
