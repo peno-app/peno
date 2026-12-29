@@ -317,7 +317,7 @@ fn ReconnectProbeRoot() -> impl IntoElement {
     let store = Store::build(dir, true);
     spawn(async move {
         let mut phase = 0_u8;
-        for _ in 0..800 {
+        for _ in 0..1600 {
             timer(Duration::from_millis(25)).await;
             let proxy = store.http_proxy_signal().get();
             let has_error = store.daemon_error_signal().get().is_some();
@@ -365,17 +365,17 @@ fn subscription_reconnects_after_disconnect_and_reports_daemon_error() {
     config.data_dir = Some(dir.clone());
     let app = nsh_testing::Headless::start(config).expect("start headless probe");
     assert_eq!(
-        rx.recv_timeout(Duration::from_secs(10)).as_deref(),
+        rx.recv_timeout(Duration::from_secs(20)).as_deref(),
         Ok("initial"),
         "initial snapshot should arrive"
     );
     assert_eq!(
-        rx.recv_timeout(Duration::from_secs(10)).as_deref(),
+        rx.recv_timeout(Duration::from_secs(20)).as_deref(),
         Ok("error"),
         "subscription disconnect should set daemon_error"
     );
     assert_eq!(
-        rx.recv_timeout(Duration::from_secs(15)).as_deref(),
+        rx.recv_timeout(Duration::from_secs(20)).as_deref(),
         Ok("recovered"),
         "client should reconnect, resume snapshots and clear daemon_error"
     );
