@@ -195,10 +195,21 @@ impl Chat {
                         } else {
                             page.sessions.len()
                         };
+                        let icon = match &page.icon {
+                            Some(probe::app::WorkspaceIcon::Builtin { id }) => {
+                                Some(folders::WorkspaceIconView::Builtin(id.clone()))
+                            }
+                            Some(probe::app::WorkspaceIcon::Image { hash }) => self
+                                .workspace_icon_cache
+                                .with(|cache| cache.get(hash).cloned())
+                                .map(folders::WorkspaceIconView::Image),
+                            None => None,
+                        };
                         (!searching || !rows.is_empty()).then(|| Matches {
                             group: folders::Group {
                                 id: page.id,
                                 name: page.name.clone(),
+                                icon,
                                 count,
                                 truncated: page.truncated,
                             },
@@ -343,6 +354,11 @@ impl Chat {
                                 self.toggle_workspace(id);
                             }
                         };
+                        let settings = if searching {
+                            view().into_element()
+                        } else {
+                            self.workspace_settings_button(id).into_element()
+                        };
                         view()
                             .w_full()
                             .when(searching, |v| v.test_id(&format!("search-group-{id}")))
@@ -352,6 +368,7 @@ impl Chat {
                                 selected,
                                 expanded,
                                 toggle,
+                                settings,
                                 when(expanded, move || session_list(id)),
                             ))
                     },
@@ -421,6 +438,7 @@ impl Chat {
                 move || self.capabilities.with(|c| c.quotas),
                 move || self.usage_detail_sheet(),
             ))
+            .child(self.workspace_settings_sheet())
             .child(when(
                 move || !self.error.with(String::is_empty),
                 move || view().px_5().pb_safe_area().child(self.error_view()),

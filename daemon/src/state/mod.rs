@@ -59,6 +59,7 @@ pub use types::*;
 
 pub(crate) use helpers::tool_action_text;
 use helpers::truncate_chars;
+pub(crate) use workspaces::fetch_github_avatar;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};

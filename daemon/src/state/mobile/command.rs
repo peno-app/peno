@@ -34,6 +34,150 @@ impl SharedWorkspace {
             self.incoming.borrow_mut().clear();
             return self.directory(store);
         }
+        match &command {
+            Command::RenameWorkspace {
+                workspace: id,
+                name,
+            } => {
+                let Some(target) = store
+                    .workspace_by_id(*id)
+                    .filter(|workspace| workspace.bot_owner.is_none())
+                else {
+                    return MISSING;
+                };
+                store.rename_workspace(target.id, name.clone());
+                return self.directory(store);
+            }
+            Command::SetWorkspaceIcon {
+                workspace: id,
+                icon,
+            } => {
+                let Some(target) = store
+                    .workspace_by_id(*id)
+                    .filter(|workspace| workspace.bot_owner.is_none())
+                else {
+                    return MISSING;
+                };
+                match icon.as_deref() {
+                    Some(icon) if crate::state::BUILTIN_WORKSPACE_ICONS.contains(&icon) => {
+                        store.set_workspace_icon_builtin(target.id, icon);
+                    }
+                    Some(_) => {
+                        return View::Error {
+                            reason: Problem::Unavailable,
+                        };
+                    }
+                    None => store.clear_workspace_icon(target.id),
+                }
+                return self.directory(store);
+            }
+            Command::SetWorkspaceIconImage {
+                workspace: id,
+                attachment,
+            } => {
+                let Some(target) = store
+                    .workspace_by_id(*id)
+                    .filter(|workspace| workspace.bot_owner.is_none())
+                else {
+                    self.clear_incoming_attachments();
+                    return MISSING;
+                };
+                let mut attached = match self.take_attachments(std::slice::from_ref(attachment)) {
+                    Ok(items)
+                        if items.len() == 1
+                            && items[0].kind == crate::agent::events::AttachmentKind::Image =>
+                    {
+                        items
+                    }
+                    _ => {
+                        return View::Error {
+                            reason: Problem::InvalidPrompt,
+                        };
+                    }
+                };
+                let file = attached.remove(0);
+                let ext = match file.mime.as_str() {
+                    "image/png" => "png",
+                    "image/jpeg" => "jpg",
+                    "image/webp" => "webp",
+                    "image/gif" => "gif",
+                    _ => {
+                        return View::Error {
+                            reason: Problem::InvalidPrompt,
+                        };
+                    }
+                };
+                let Some(bytes) = file.data else {
+                    return View::Error {
+                        reason: Problem::InvalidPrompt,
+                    };
+                };
+                if store
+                    .set_workspace_icon_from_bytes(target.id, &bytes, ext)
+                    .is_err()
+                {
+                    return View::Error {
+                        reason: Problem::Unavailable,
+                    };
+                }
+                return self.directory(store);
+            }
+            Command::RefreshWorkspaceIcon { workspace: id } => {
+                let Some(target) = store
+                    .workspace_by_id(*id)
+                    .filter(|workspace| workspace.bot_owner.is_none())
+                else {
+                    return MISSING;
+                };
+                if store.workspace_github_owner(target.id).is_none() {
+                    return View::Error {
+                        reason: Problem::Unavailable,
+                    };
+                }
+                crate::compat::spawn(async move {
+                    let _ = store.refresh_workspace_icon_from_github(target.id).await;
+                });
+                return self.directory(store);
+            }
+            Command::LoadWorkspaceIcon {
+                workspace: id,
+                hash,
+            } => {
+                let Some(target) = store
+                    .workspace_by_id(*id)
+                    .filter(|workspace| workspace.bot_owner.is_none())
+                else {
+                    return MISSING;
+                };
+                let Some(bytes) = store.workspace_icon_thumbnail(target.id, hash) else {
+                    return View::Error {
+                        reason: Problem::Unavailable,
+                    };
+                };
+                use base64::Engine;
+                let data = base64::engine::general_purpose::STANDARD.encode(bytes);
+                return View::WorkspaceIcon {
+                    workspace: target.id,
+                    hash: hash.clone(),
+                    mime: "image/png".into(),
+                    data,
+                };
+            }
+            Command::RemoveWorkspace { workspace: id } => {
+                let Some(target) = store
+                    .workspace_by_id(*id)
+                    .filter(|workspace| workspace.bot_owner.is_none())
+                else {
+                    return MISSING;
+                };
+                if self.id == target.id {
+                    self.open = None;
+                }
+                store.remove_workspace(target.id);
+                return self.directory(store);
+            }
+            _ => {}
+        }
         if let Command::SelectWorkspace { workspace: id } = &command {
             if self.open.is_some()
                 || !self
@@ -64,6 +208,12 @@ impl SharedWorkspace {
         match command {
             Command::Workspaces {}
             | Command::SelectWorkspace { .. }
+            | Command::RenameWorkspace { .. }
+            | Command::SetWorkspaceIcon { .. }
+            | Command::SetWorkspaceIconImage { .. }
+            | Command::RefreshWorkspaceIcon { .. }
+            | Command::LoadWorkspaceIcon { .. }
+            | Command::RemoveWorkspace { .. }
             | Command::Quotas {}
             | Command::RefreshQuotas { .. } => {
                 unreachable!("workspace commands are handled before session commands")

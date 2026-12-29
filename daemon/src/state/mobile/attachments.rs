@@ -35,7 +35,6 @@ impl SharedWorkspace {
         use base64::Engine;
         if let peno_link::app::PhoneFrame::AttachmentStart { meta, total } = frame {
             if !meta.valid()
-                || self.open.is_none()
                 || total as usize
                     != (meta.size as usize).div_ceil(peno_link::app::ATTACHMENT_CHUNK_BYTES)
             {

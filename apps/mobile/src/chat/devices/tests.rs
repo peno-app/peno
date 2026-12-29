@@ -32,6 +32,7 @@ fn FolderPicker() -> impl IntoElement {
                     .map(|(index, name)| probe::app::Workspace {
                         id: index as u64 + 1,
                         name,
+                        icon: None,
                         sessions: vec![],
                         truncated: false,
                     })
@@ -158,7 +159,7 @@ fn folders_recycle_by_id_at_large_type() -> Result<(), String> {
 }
 
 #[test]
-fn legacy_saved_devices_without_alias_still_deserialize() {
+fn legacy_saved_devices_with_workspace_still_deserialize() {
     let legacy = serde_json::json!({
         "entries": [{
             "id": 7,
@@ -170,7 +171,7 @@ fn legacy_saved_devices_without_alias_still_deserialize() {
     });
     let devices: Devices = serde_json::from_value(legacy).unwrap();
     assert_eq!(devices.entries[0].alias, "");
-    assert_eq!(devices.entries[0].label(), "Studio");
+    assert_eq!(devices.entries[0].credentials.peer_id, "peer-7");
 }
 
 #[test]
@@ -184,8 +185,6 @@ fn desktop_alias_can_be_set_cleared_and_shown_on_home_title() -> Result<(), Stri
         chat.devices.update(|d| {
             d.add(credentials("t1", "peer-1"));
             d.add(credentials("t2", "peer-2"));
-            d.entries[0].workspace = "Test".into();
-            d.entries[1].workspace = "Work".into();
         });
         chat.phase.set(Phase::Online);
         view()
@@ -224,7 +223,7 @@ fn desktop_alias_can_be_set_cleared_and_shown_on_home_title() -> Result<(), Stri
         >()))
         .map_err(|e| e.to_string())?;
     app.answer_dialogs_myself();
-    app.wait_for("text:Work")?;
+    app.wait_for("text:Desktop 2")?;
 
     app.press("id:chat-devices")?;
     app.wait_for("id:desktop-add")?;
@@ -239,11 +238,11 @@ fn desktop_alias_can_be_set_cleared_and_shown_on_home_title() -> Result<(), Stri
 
     // The desktop switcher now carries the alias below the Sessions heading.
     app.wait_for("text:办公室 Mac")?;
-    assert!(!app.screen().matches("text:Work")?);
+    assert!(!app.screen().matches("text:Desktop 2")?);
     app.press("id:chat-online-status")?;
     app.wait_for("id:desktop-add")?;
 
-    // Clearing the alias restores the workspace name on the Home title.
+    // Clearing the alias restores the default desktop name on the Home title.
     app.press("id:desktop-alias-2")?;
     wait_dialog(&mut app)?;
     app.answer_dialog(DialogAnswer::TypeAndPress {
@@ -251,7 +250,7 @@ fn desktop_alias_can_be_set_cleared_and_shown_on_home_title() -> Result<(), Stri
         button: "Save".into(),
     })?;
     app.press("id:back-home-test")?;
-    app.wait_for("text:Work")?;
+    app.wait_for("text:Desktop 2")?;
     assert!(!app.shows("办公室 Mac"));
     Ok(())
 }
@@ -265,7 +264,6 @@ fn devices_page_fits_large_type_in_dark_chinese_without_clipping() -> Result<(),
         chat.devices.update(|d| {
             d.add(credentials("t1", "peer-1"));
             d.add(credentials("t2", "peer-2"));
-            d.entries[0].workspace = "工作室的长项目目录名称".into();
             d.entries[0].alias = "放在客厅角落里连接显示器的主力工作站电脑".into();
         });
         view()

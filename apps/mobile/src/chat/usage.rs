@@ -565,6 +565,7 @@ mod tests {
         chat.workspaces.set(vec![Workspace {
             id: 1,
             name: "Demo".into(),
+            icon: None,
             sessions: vec![Session {
                 id: 9,
                 title: "Session One".into(),

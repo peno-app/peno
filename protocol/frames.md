@@ -290,7 +290,20 @@ the desktop and the workspace currently selected on the link. Pairing does not b
 `active` is the first open workspace until the phone selects another, or 0 when none is open. On
 first load the phone expands only the active workspace; disclosure state is local to the phone,
 and later snapshots preserve local disclosure choices. The `workspaces` request subscribes to the
-full directory, including empty groups. Each entry has `id`, `name`, `sessions` and `truncated`.
+full directory, including empty groups. Each entry has `id`, `name`, optional `icon`, `sessions`
+and `truncated`. `icon` is either `{"kind":"builtin","id":"folder|terminal|rocket|star|bolt|book|cube|heart"}`
+or `{"kind":"image","hash":"<sha256>"}` for a content-addressed 64×64 PNG thumbnail.
+`rename_workspace { workspace, name }` sets the display name; a null or blank name restores the
+folder name, and names are trimmed to 80 characters. `set_workspace_icon { workspace, icon }
+selects a built-in icon; null restores the default folder icon. `set_workspace_icon_image
+{ workspace, attachment }` consumes a phone-uploaded image attachment and sets it as the workspace
+icon. `refresh_workspace_icon { workspace }` asks the daemon to fetch the repository owner avatar
+from the workspace's GitHub `origin`; the daemon caches the image and pushes the updated workspace
+view when ready. `load_workspace_icon { workspace, hash }` returns
+`workspace_icon { workspace, hash, mime, data }` containing the base64 64×64 PNG for that hash;
+this only reads the daemon's local thumbnail cache and never contacts GitHub. `remove_workspace
+{ workspace }` removes a non-bot workspace from the list without deleting its folder or session
+histories. Workspace changes return the refreshed `workspaces` view.
 Include every non-archived, non-bot session, pinned first and then newest first. There is no
 per-group row cap. The first frame carries `agent` and `agents` (every selectable agent, even
 without a session). If necessary, split a snapshot across consecutive reliable frames of at most

@@ -19,22 +19,6 @@ impl Chat {
         }
     }
 
-    pub(in crate::chat) fn name_desktop(self, name: &str) {
-        let changed = self.devices.with_untracked(|d| {
-            d.entries
-                .iter()
-                .any(|e| Some(e.id) == d.active && e.workspace != name)
-        });
-        if changed {
-            self.devices.update(|d| {
-                if let Some(entry) = d.entries.iter_mut().find(|e| Some(e.id) == d.active) {
-                    entry.workspace = name.to_owned();
-                }
-            });
-            self.persist_devices();
-        }
-    }
-
     pub(in crate::chat) fn rename_desktop_alias(self, id: u64) {
         let Some((previous, name)) = self.devices.with_untracked(|d| {
             d.entries

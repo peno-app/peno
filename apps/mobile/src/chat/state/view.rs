@@ -6,6 +6,11 @@ impl Chat {
         self.workspace_target.replace(None);
         self.pending_open.replace(None);
         self.pending_usage.set(Vec::new());
+        self.workspace_settings.set(None);
+        self.workspace_icon_queue.replace(Vec::new());
+        self.workspace_icon_attempted.replace(HashSet::new());
+        self.workspace_icon_upload.replace(None);
+        self.workspace_icon_pick.replace(None);
         self.workspaces.set(Vec::new());
         self.active_workspace.set(0);
         self.workspace.set(String::new());
@@ -189,6 +194,12 @@ impl Chat {
             self.workspace_expanded
                 .update(|expanded| expanded.retain(|id| ids.contains(id)));
         }
+        if self
+            .workspace_settings
+            .with_untracked(|id| id.is_some_and(|id| !ids.contains(&id)))
+        {
+            self.workspace_settings.set(None);
+        }
         let previous_active = self.active_workspace.get_untracked();
         self.workspaces.with_untracked(|previous| {
             let previous: HashMap<_, _> = previous.iter().map(|w| (w.id, w)).collect();
@@ -209,9 +220,7 @@ impl Chat {
             self.query.set(None);
         }
         let name = selected.map(|w| w.name.clone()).unwrap_or_default();
-        if selected.is_some() {
-            self.name_desktop(&name);
-        }
+        self.collect_missing_workspace_icons(&workspaces);
         self.active_workspace.set(active);
         self.workspace.set(name);
         self.agent.set(agent);
@@ -341,7 +350,6 @@ impl Chat {
                     });
                 }
                 self.active_workspace.set(active);
-                self.name_desktop(&workspace);
                 self.workspace.set(workspace);
                 self.agent.set(agent);
                 self.agents.set(agents);
@@ -496,6 +504,14 @@ impl Chat {
                     self.has_more.set(has_more);
                     self.truncated.set(self.truncated.get() || truncated);
                 }
+            }
+            View::WorkspaceIcon {
+                workspace,
+                hash,
+                mime,
+                data,
+            } => {
+                self.apply_workspace_icon(workspace, hash, mime, data);
             }
             View::Error { reason } => {
                 self.opening_new.replace(false);

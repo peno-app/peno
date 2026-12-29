@@ -692,6 +692,12 @@ impl WorkspaceIcon {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkspaceThumb {
+    pub hash: String,
+    pub path: String,
+}
+
 #[derive(Clone, Copy)]
 pub struct WorkspaceModel {
     pub id: WorkspaceId,
@@ -704,6 +710,8 @@ pub struct WorkspaceModel {
     pub git: Signal<Option<GitCheckout>>,
     /// Workspace icon (built-in, uploaded image, or discovered repository avatar).
     pub icon: Signal<WorkspaceIcon>,
+    /// Content-addressed 64x64 PNG thumbnail for image icons.
+    pub icon_thumb: Signal<Option<WorkspaceThumb>>,
     /// Custom display name; `None` shows the folder name.
     pub name: Signal<Option<SharedString>>,
     /// Whether the workspace's session list is collapsed.
@@ -717,6 +725,7 @@ impl WorkspaceModel {
         self.active.dispose();
         self.git.dispose();
         self.icon.dispose();
+        self.icon_thumb.dispose();
         self.name.dispose();
         self.collapsed.dispose();
     }

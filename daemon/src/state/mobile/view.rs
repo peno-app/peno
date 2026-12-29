@@ -9,11 +9,13 @@ use super::{CAPABILITIES, HistoryPreview, MISSING, SharedWorkspace};
 use crate::agent::events::ModelInfo;
 use peno_link::app::{
     AgentOption, EffortOption, MAX_FRAME_BYTES, ModelOption, Session, SessionControls, SlashGroup,
-    SlashOption, Update, View, Workspace,
+    SlashOption, Update, View, Workspace, WorkspaceIcon as MobileWorkspaceIcon,
 };
 
 use crate::compat::{blocking, spawn};
-use crate::state::{ItemData, ProviderKind, SessionModel, Store, WorkspaceModel, skills};
+use crate::state::{
+    ItemData, ProviderKind, SessionModel, Store, WorkspaceIcon, WorkspaceModel, skills,
+};
 
 /// Keep the catalog out of streaming snapshots. Charge escaped JSON bytes per
 /// option, leaving room for the array, envelope and maximum-width numeric IDs.
@@ -317,12 +319,21 @@ impl SharedWorkspace {
                     for row in &mut sessions {
                         row.last_message = last_message(store, row.id);
                     }
+                    let icon = match workspace.icon.get_untracked() {
+                        WorkspaceIcon::BuiltIn(id) => Some(MobileWorkspaceIcon::Builtin { id }),
+                        WorkspaceIcon::Image(_) => workspace
+                            .icon_thumb
+                            .get_untracked()
+                            .map(|thumb| MobileWorkspaceIcon::Image { hash: thumb.hash }),
+                        WorkspaceIcon::None => None,
+                    };
                     Workspace {
                         id: workspace.id,
                         name: workspace_name(workspace)
                             .chars()
                             .take(MAX_LABEL_CHARS)
                             .collect(),
+                        icon,
                         sessions,
                         truncated: false,
                     }
