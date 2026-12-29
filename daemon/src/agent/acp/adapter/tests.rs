@@ -34,6 +34,37 @@ fn tool_call_content_extracts_inline_images() {
 }
 
 #[test]
+fn tool_result_extracts_embedded_image_url_payloads() {
+    let mut adapter = AcpAdapter::new(AcpFlavor::CodeBuddy, false);
+    let embedded = serde_json::to_string(&serde_json::json!([
+        {"type":"image_url","image_url":{"url":"data:image/png;base64,AAAA"}}
+    ]))
+    .unwrap();
+    let update = serde_json::json!({
+        "jsonrpc":"2.0",
+        "method":"session/update",
+        "params":{"update":{
+            "sessionUpdate":"tool_call_update",
+            "toolCallId":"c1",
+            "status":"completed",
+            "content":[{"type":"content","content":{"type":"text","text":embedded}}]
+        }}
+    });
+    let events = parse_all(&mut adapter, &[&update.to_string()]);
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            AgentEvent::ToolResult { tool_use_id, content, images, .. }
+                if tool_use_id == "c1"
+                    && content.is_empty()
+                    && images.len() == 1
+                    && images[0].data == "AAAA"
+        )),
+        "{events:#?}"
+    );
+}
+
+#[test]
 fn thought_and_text_blocks_finalize_at_a_tool_boundary() {
     let mut adapter = AcpAdapter::new(AcpFlavor::CommandCode, false);
     let thought = |message_id: &str, text: &str| {

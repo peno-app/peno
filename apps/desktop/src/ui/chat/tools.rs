@@ -40,6 +40,11 @@ pub(super) fn tool_kind_icon(name: &str) -> &'static str {
     }
 }
 
+/// Bound tool detail blocks so an unexpectedly huge payload (for example an
+/// inline data URI a provider forgot to extract) cannot stretch the timeline.
+const TOOL_OUTPUT_MAX_HEIGHT: f32 = 280.0;
+const TOOL_INPUT_MAX_HEIGHT: f32 = 200.0;
+
 fn tool_has_input(input: &serde_json::Value) -> bool {
     match input {
         serde_json::Value::Null => false,
@@ -95,19 +100,26 @@ pub(super) fn tool_expanded_content(slot: ItemSlot, store: Store) -> impl IntoEl
                                         .flex_col()
                                         .gap(px(6.0))
                                         .child(
-                                            text(move || {
-                                                data.with(|item| match item {
-                                                    ItemData::Tool(tool) => {
-                                                        tool.result.clone().unwrap_or_default()
-                                                    }
-                                                    _ => String::new(),
-                                                })
-                                            })
-                                            .font_family("monospace")
-                                            .text_size(px(13.0))
-                                            .line_height(px(22.0))
-                                            .text_color(ui_theme::code_foreground)
-                                            .select_text(),
+                                            scroll()
+                                                .w_full()
+                                                .max_h(px(TOOL_OUTPUT_MAX_HEIGHT))
+                                                .child(
+                                                    text(move || {
+                                                        data.with(|item| match item {
+                                                            ItemData::Tool(tool) => tool
+                                                                .result
+                                                                .clone()
+                                                                .unwrap_or_default(),
+                                                            _ => String::new(),
+                                                        })
+                                                    })
+                                                    .w_full()
+                                                    .font_family("monospace")
+                                                    .text_size(px(13.0))
+                                                    .line_height(px(22.0))
+                                                    .text_color(ui_theme::code_foreground)
+                                                    .select_text(),
+                                                ),
                                         )
                                         .child(view().w_full().flex_row().justify_end().child(
                                             copy_action(
@@ -133,17 +145,24 @@ pub(super) fn tool_expanded_content(slot: ItemSlot, store: Store) -> impl IntoEl
                                     })
                                 },
                                 move || {
-                                    text(move || {
-                                        data.with(|item| match item {
-                                            ItemData::Tool(tool) => tool_input_detail(&tool.input),
-                                            _ => String::new(),
+                                    scroll().w_full().max_h(px(TOOL_INPUT_MAX_HEIGHT)).child(
+                                        text(move || {
+                                            data.with(|item| match item {
+                                                ItemData::Tool(tool) => {
+                                                    tool_input_detail(&tool.input)
+                                                }
+                                                _ => String::new(),
+                                            })
                                         })
-                                    })
-                                    .font_family("monospace")
-                                    .text_size(px(13.0))
-                                    .line_height(px(20.0))
-                                    .text_color(move || ui_theme::code_foreground().opacity(0.85))
-                                    .select_text()
+                                        .w_full()
+                                        .font_family("monospace")
+                                        .text_size(px(13.0))
+                                        .line_height(px(20.0))
+                                        .text_color(move || {
+                                            ui_theme::code_foreground().opacity(0.85)
+                                        })
+                                        .select_text(),
+                                    )
                                 },
                             ))
                     },

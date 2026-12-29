@@ -59,10 +59,11 @@ impl AcpAdapter {
                     input,
                 });
                 if status == "completed" || status == "failed" {
+                    let (content, images) = tool_result_parts(&normalized);
                     events.push(AgentEvent::ToolResult {
                         tool_use_id: tool_use_id.to_owned(),
-                        content: content_text(&normalized),
-                        images: content_images(&normalized),
+                        content,
+                        images,
                         is_error: status == "failed",
                     });
                 }
@@ -84,10 +85,11 @@ impl AcpAdapter {
                     let normalized = self.normalized_update(update);
                     self.block_epoch = self.block_epoch.wrapping_add(1);
                     let mut events = self.finish_open_blocks();
+                    let (content, images) = tool_result_parts(&normalized);
                     events.push(AgentEvent::ToolResult {
                         tool_use_id: tool_use_id.to_owned(),
-                        content: content_text(&normalized),
-                        images: content_images(&normalized),
+                        content,
+                        images,
                         is_error: status == "failed",
                     });
                     events
