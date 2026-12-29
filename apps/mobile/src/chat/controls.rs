@@ -768,6 +768,7 @@ mod tests {
         #[component]
         fn MoreMenu() -> impl IntoElement {
             let chat = Chat::new(signal(vec![Route::Home, Route::Conversation(7)]));
+            chat.phase.set(Phase::Online);
             chat.capabilities.update(|c| c.manage = true);
             nav_stack().flex_1().child(chat.conversation_page())
         }

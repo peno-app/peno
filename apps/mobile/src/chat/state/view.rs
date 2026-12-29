@@ -20,6 +20,7 @@ impl Chat {
 
     pub(in crate::chat) fn reset_view(self) {
         self.close_approval_notice();
+        self.reset_offline_cache_state();
         crate::push::finish_wake(nsh_extra::push::BackgroundResult::NoData);
         self.clear_usage_timeout();
         self.reset_index();
@@ -129,6 +130,7 @@ impl Chat {
         // keep its draft saved and reset transient composer fields for the new one.
         let previous_id = self.current.get_untracked().map(|s| s.id);
         if previous_id != Some(session.id) {
+            self.flush_offline_cache_writes();
             self.draft.set(
                 self.drafts
                     .with(|drafts| drafts.get(&session.id).cloned().unwrap_or_default()),
@@ -166,6 +168,7 @@ impl Chat {
         self.pending_open
             .replace(Some((target_workspace, session_id)));
         self.flush_navigation();
+        self.restore_session_cache(session_id);
     }
 
     pub(in crate::chat) fn conversation_route_id(self) -> Option<u64> {
@@ -275,6 +278,7 @@ impl Chat {
             self.picking.set(false);
             self.voice.stop_for_navigation();
             self.messages.set(Vec::new());
+            self.messages_from_cache.set(false);
             self.expanded.set(Default::default());
             self.has_more.set(false);
             self.set_conversation_route(None);
@@ -304,7 +308,10 @@ impl Chat {
                 capabilities,
                 more: _,
             } => {
+                self.invalidate_directory_cache_load();
+                self.directory_from_cache.set(false);
                 self.apply_workspaces(active, workspaces, agent, agents, capabilities);
+                self.schedule_directory_cache_save();
                 if let Some((target_ws, target_session)) = self.workspace_target.replace(None)
                     && self.conversation_route_id() == Some(target_session)
                     && self.current.with_untracked(|c| c.as_ref().map(|s| s.id))
@@ -322,6 +329,8 @@ impl Chat {
                 capabilities,
                 ..
             } => {
+                self.invalidate_directory_cache_load();
+                self.directory_from_cache.set(false);
                 let target = self.workspace_target.replace(None);
                 let active =
                     target.map_or_else(|| self.active_workspace.get_untracked(), |(id, _)| id);
@@ -354,6 +363,7 @@ impl Chat {
                 self.agent.set(agent);
                 self.agents.set(agents);
                 self.show_index(capabilities);
+                self.schedule_directory_cache_save();
                 if let Some((_, session_id)) = target {
                     // `SelectWorkspace` on the host already set `open = None` and
                     // switched `self.id`; queue `Open` through `flush_navigation`
@@ -385,6 +395,7 @@ impl Chat {
                 {
                     return;
                 }
+                self.invalidate_session_cache_load();
                 if capabilities.approvals
                     && let Some(Interaction::Approval { tool, summary, .. }) = &interaction
                 {
@@ -467,7 +478,9 @@ impl Chat {
                         !reduce_motion(),
                     );
                 }
+                let session_id = session.id;
                 self.current.set(Some(session));
+                self.schedule_session_cache_save(session_id);
             }
             View::Usage {
                 quotas,
@@ -498,11 +511,13 @@ impl Chat {
                 truncated,
             } => {
                 if self.current.get_untracked().map(|s| s.id) == Some(session) {
+                    self.invalidate_session_cache_load();
                     let merged =
                         merge_messages(messages, self.messages.with_untracked(|rows| rows.clone()));
                     self.messages.set(merged);
                     self.has_more.set(has_more);
                     self.truncated.set(self.truncated.get() || truncated);
+                    self.schedule_session_cache_save(session);
                 }
             }
             View::WorkspaceIcon {

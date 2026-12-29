@@ -1,7 +1,8 @@
 use std::time::Duration;
+use sha2::{Digest, Sha256};
 
 use nsh_app_peno_mobile::App;
-use nsh_engine::EngineConfig;
+use nsh_engine::{CacheLocation, CacheOptions, EngineConfig};
 use nsh_testing::Headless;
 
 const KEY: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
@@ -118,7 +119,7 @@ fn switching_and_unpairing_keep_other_desktops_and_drafts() {
     let device = |id: u64, workspace: &str| {
         serde_json::json!({
             "id": id,
-            "workspace": workspace,
+            "alias": workspace,
             "credentials": credentials("ws://127.0.0.1:1/v2/ws"),
         })
     };
@@ -645,4 +646,111 @@ fn offline_pairing_prioritizes_scan_and_reveals_guide_on_demand() {
             .height,
         nsh_core::element::px(56.)
     );
+}
+
+
+fn cache_scope_id(raw: &str) -> String {
+    let mut digest = Sha256::new();
+    digest.update(b"peno-offline-v1\0");
+    digest.update(raw.as_bytes());
+    digest
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+fn cache_session_key(scope: &str, session: u64) -> String {
+    let mut digest = Sha256::new();
+    digest.update(scope.as_bytes());
+    digest.update(b"\0");
+    digest.update(session.to_le_bytes());
+    digest
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+fn seed_offline_cache(cache_root: &std::path::Path) {
+    let scope = cache_scope_id("1:mobile_01:host_01");
+    let desktop = cache_root
+        .join("default")
+        .join("offline-v1")
+        .join("desktops")
+        .join(&scope);
+    std::fs::create_dir_all(desktop.join("sessions")).unwrap();
+    let directory = serde_json::json!({
+        "schema": 1,
+        "desktop": scope,
+        "saved_at_ms": 1,
+        "active_workspace": 7,
+        "workspace": "Studio",
+        "agent": "codex",
+        "agents": [{"id": "codex", "name": "Codex"}],
+        "workspaces": [{
+            "id": 7,
+            "name": "Studio",
+            "sessions": [{
+                "id": 42,
+                "title": "Cached session",
+                "agent": "codex",
+                "status": "idle",
+                "writable": true,
+                "pinned": false,
+                "updated_at_ms": 1234,
+                "last_message": "Saved preview"
+            }],
+            "truncated": false
+        }]
+    });
+    std::fs::write(
+        desktop.join("directory.json"),
+        serde_json::to_vec(&directory).unwrap(),
+    )
+    .unwrap();
+    let conversation = serde_json::json!({
+        "schema": 1,
+        "desktop": scope,
+        "session": 42,
+        "saved_at_ms": 1,
+        "has_more": true,
+        "truncated": false,
+        "messages": [
+            {"type": "user", "id": 1, "text": "Cached hello"},
+            {"type": "assistant", "id": 2, "text": "Cached reply", "streaming": false}
+        ]
+    });
+    std::fs::write(
+        desktop
+            .join("sessions")
+            .join(format!("{}.json", cache_session_key(&scope, 42))),
+        serde_json::to_vec(&conversation).unwrap(),
+    )
+    .unwrap();
+}
+
+#[test]
+fn cold_start_restores_cached_directory_and_messages_offline() {
+    let cache = tempfile::tempdir().unwrap();
+    seed_offline_cache(cache.path());
+    let stored = devices(vec![serde_json::json!({
+        "id": 1,
+        "credentials": credentials("ws://127.0.0.1:1/v2/ws"),
+    })]);
+    let storage = nsh_testing::MemoryStorage::new([("link_v2".to_owned(), stored)]);
+    let root = nsh_testing::windowed_root::<App>().url_schemes(["peno"]);
+    let mut config = EngineConfig::new(root);
+    config.storage = Some(storage);
+    config.cache = CacheOptions::at(CacheLocation::Dir(cache.path().to_path_buf()));
+    let mut app = Headless::start(config).unwrap();
+    app.wait_for("Cached session").unwrap();
+    app.wait_for("id:chat-offline-banner").unwrap();
+    assert!(!app.shows("Reconnecting to your desktop…"));
+
+    app.press("Cached session").unwrap();
+    app.wait_for("Cached hello").unwrap();
+    app.wait_for("Cached reply").unwrap();
+    app.wait_for("id:chat-offline-messages").unwrap();
+    app.wait_for("id:chat-input").unwrap();
 }

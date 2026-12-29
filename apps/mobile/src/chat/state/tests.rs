@@ -4,7 +4,7 @@ use nsh_testing::Headless;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 // Bump together with view_reset_fields! when adding resettable view state.
-const EXPECTED_VIEW_RESET_FIELD_COUNT: usize = 34;
+const EXPECTED_VIEW_RESET_FIELD_COUNT: usize = 36;
 
 static RESET_TEST_OUTCOME: std::sync::Mutex<Option<Result<(), String>>> =
     std::sync::Mutex::new(None);
@@ -94,6 +94,8 @@ fn populate_dirty_view_state(chat: Chat) {
         text: "dirty message".into(),
         thumbnails: Vec::new(),
     }]);
+    chat.directory_from_cache.set(true);
+    chat.messages_from_cache.set(true);
     chat.expanded.set(rows::Disclosures {
         steps: HashMap::from([(70, true)]),
         groups: HashMap::from([(70, true)]),
@@ -170,6 +172,8 @@ fn reset_view_restores_declared_view_defaults() {
             assert!(chat.refresh.get());
             assert!(chat.current.get_untracked().is_some());
             assert_eq!(chat.messages.get_untracked().len(), 1);
+            assert!(chat.directory_from_cache.get_untracked());
+            assert!(chat.messages_from_cache.get_untracked());
             assert!(chat.expanded.get_untracked() != rows::Disclosures::default());
             assert!(chat.interaction.get_untracked().is_some());
             assert_ne!(chat.capabilities.get_untracked(), Capabilities::default());
@@ -222,6 +226,8 @@ fn reset_view_restores_declared_view_defaults() {
         assert_eq!(chat.workspace_settings.get_untracked(), None);
         assert_eq!(chat.current.get_untracked(), None);
         assert!(chat.messages.get_untracked().is_empty());
+        assert!(!chat.directory_from_cache.get_untracked());
+        assert!(!chat.messages_from_cache.get_untracked());
         assert!(chat.expanded.get_untracked() == rows::Disclosures::default());
         assert_eq!(chat.interaction.get_untracked(), None);
         assert_eq!(chat.capabilities.get_untracked(), Capabilities::default());
@@ -272,6 +278,8 @@ fn reset_view_restores_declared_view_defaults() {
             "workspace_settings",
             "current",
             "messages",
+            "directory_from_cache",
+            "messages_from_cache",
             "expanded",
             "interaction",
             "capabilities",

@@ -207,6 +207,15 @@ impl Devices {
     pub(super) fn draft_key(&self) -> Option<String> {
         self.active.map(|id| format!("desktop_drafts_v2:{id}"))
     }
+
+    pub(super) fn cache_key(&self) -> Option<String> {
+        let id = self.active?;
+        let entry = self.entries.iter().find(|entry| entry.id == id)?;
+        Some(format!(
+            "{id}:{}:{}",
+            entry.credentials.device_id, entry.credentials.peer_id
+        ))
+    }
 }
 
 mod actions;

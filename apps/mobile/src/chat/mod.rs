@@ -33,6 +33,7 @@ mod devices;
 use devices::{Devices, Target};
 mod index;
 mod latency;
+mod offline_cache;
 mod pairing;
 mod preview;
 use preview::{AttachmentView, Previews};
@@ -228,6 +229,14 @@ pub(super) struct Chat {
     skills: Signal<skills::Catalog>,
     drafts: Stored<HashMap<u64, String>>,
     previews: Previews,
+    offline: offline_cache::OfflineCache,
+    directory_from_cache: Signal<bool>,
+    messages_from_cache: Signal<bool>,
+    cache_directory_token: Stored<u64>,
+    cache_session_token: Stored<u64>,
+    cache_pending_directory: Stored<bool>,
+    cache_pending_session: Stored<Option<u64>>,
+    cache_timer: Stored<Option<Spawned<()>>>,
     attachments: Signal<Vec<DraftAttachment>>,
     file_drafts: Stored<HashMap<u64, Vec<DraftAttachment>>>,
     upload: Signal<Option<usize>>,
@@ -309,6 +318,7 @@ impl Chat {
         let messages = signal(Vec::<Message>::new());
         let previews = Previews::new(current);
         previews.restore(devices.draft_key());
+        let offline = offline_cache::OfflineCache::new(self_slot);
         let chat = Self {
             owner: Owner::current(),
             routes,
@@ -385,6 +395,14 @@ impl Chat {
             usage_timeout_task: stored(None),
             parked_files: stored(HashMap::new()),
             previews,
+            offline,
+            directory_from_cache: signal(false),
+            messages_from_cache: signal(false),
+            cache_directory_token: stored(0),
+            cache_session_token: stored(0),
+            cache_pending_directory: stored(false),
+            cache_pending_session: stored(None),
+            cache_timer: stored(None),
             attachments: signal(Vec::new()),
             file_drafts: stored(HashMap::new()),
             upload: signal(None),
@@ -415,6 +433,7 @@ impl Chat {
             started: stored(false),
         };
         self_slot.replace(Some(chat));
+        chat.restore_offline_directory();
         chat
     }
 
@@ -495,10 +514,55 @@ impl Chat {
         )
     }
 
+    fn offline_directory_banner(self) -> impl IntoElement {
+        view()
+            .test_id("chat-offline-banner")
+            .w_full()
+            .flex_row()
+            .items_center()
+            .gap_2()
+            .px(px(18.))
+            .py_2()
+            .bg(SIDE)
+            .child(
+                text(|| {
+                    tr(
+                        "Showing saved sessions · Reconnecting…",
+                        "正在显示已保存的会话 · 正在重连…",
+                    )
+                })
+                .flex_1()
+                .min_w_0()
+                .text_sm()
+                .text_color(MUTED),
+            )
+            .child(when(
+                move || self.phase.get() == Phase::Reconnecting,
+                move || {
+                    button()
+                        .test_id("chat-cache-retry")
+                        .px(px(10.))
+                        .py(px(5.))
+                        .rounded_lg()
+                        .bg(BLUE_BUTTON)
+                        .active(|s| s.opacity(0.8))
+                        .on_press(move || self.retry_now())
+                        .child(
+                            text(|| tr("Retry", "重试"))
+                                .text_sm()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(BUTTON_TEXT),
+                        )
+                },
+            ))
+    }
+
     pub(super) fn home_page(self, _routes: Signal<Vec<Route>>) -> NavPage {
         let online = move || self.phase.get() == Phase::Online;
+        let show_directory =
+            move || online() || self.workspaces.with(|workspaces| !workspaces.is_empty());
         let title = move || {
-            if online() {
+            if show_directory() {
                 tr("Sessions", "会话")
             } else {
                 i18n::connect_desktop()
@@ -529,10 +593,14 @@ impl Chat {
                             .max_w(px(620.))
                             .pb_keyboard()
                             .child(
-                                when(online, move || {
+                                when(show_directory, move || {
                                     view()
                                         .flex_1()
                                         .w_full()
+                                        .child(when(
+                                            move || self.phase.get() != Phase::Online,
+                                            move || self.offline_directory_banner(),
+                                        ))
                                         .child(self.directory_toolbar(searching))
                                         .child(self.index(searching))
                                 })
@@ -662,9 +730,10 @@ impl Chat {
                             ),
                     ),
             )
-            .header_right_symbol("ellipsis")
             .header_right(when(
-                move || self.capabilities.with(|c| c.manage),
+                move || {
+                    self.capabilities.with(|c| c.manage) && self.phase.get() == Phase::Online
+                },
                 move || self.more_menu(),
             ))
             .on_dismiss(move || self.leave_conversation())

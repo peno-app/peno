@@ -316,7 +316,12 @@ impl Chat {
                 .child(rows::agent_mark(self, 54.))
                 .child(
                     text(move || {
-                        if self.writable() {
+                        if self.phase.get() != Phase::Online
+                            && self.current.with(Option::is_some)
+                            && self.messages.with(Vec::is_empty)
+                        {
+                            tr("No saved messages", "没有已保存的消息")
+                        } else if self.writable() {
                             tr("Start a session", "开始会话")
                         } else {
                             i18n::no_messages()
@@ -332,6 +337,16 @@ impl Chat {
                     move || self.writable(),
                     move || {
                         text(move || {
+                            if self.phase.get() != Phase::Online
+                                && self.current.with(Option::is_some)
+                                && self.messages.with(Vec::is_empty)
+                            {
+                                return tr(
+                                    "Open this session while connected to save its messages.",
+                                    "连接桌面端后打开此会话即可保存消息。",
+                                )
+                                .to_owned();
+                            }
                             let workspace = self.workspace.get();
                             if workspace.is_empty() {
                                 return tr(
@@ -354,7 +369,9 @@ impl Chat {
                     },
                 ))
                 .child(when(
-                    move || self.writable() && self.has_controls(),
+                    move || {
+                        self.phase.get() == Phase::Online && self.writable() && self.has_controls()
+                    },
                     move || {
                         chat_button("chat-empty-controls")
                             .flex_row()
@@ -738,7 +755,7 @@ impl Chat {
                 self.upload.get().is_some()
                     || self.waiting_files()
                     || self.picking.get()
-                    || self.phase.get() != Phase::Online
+                    || (self.phase.get() != Phase::Online && !self.messages_from_cache.get())
             },
             move || {
                 text(move || match self.upload.get() {
@@ -816,6 +833,28 @@ impl Chat {
                             .text_sm()
                             .text_color(MUTED),
                     )
+                },
+            ))
+            .child(when(
+                move || self.messages_from_cache.get() && self.phase.get() != Phase::Online,
+                || {
+                    view()
+                        .w_full()
+                        .bg(SIDE)
+                        .items_center()
+                        .px(px(16.))
+                        .py_2()
+                        .child(
+                            text(|| {
+                                tr(
+                                    "Showing saved messages · Reconnecting…",
+                                    "正在显示已保存的消息 · 正在重连…",
+                                )
+                            })
+                            .test_id("chat-offline-messages")
+                            .text_sm()
+                            .text_color(MUTED),
+                        )
                 },
             ))
             .child(self.timeline())

@@ -1016,6 +1016,39 @@ JPEG thumbnails in the encrypted conversation or history page. The phone prefers
 local image cache over these previews. The phone clears the draft on
 a successful command reply, not when the last chunk leaves the phone.
 
+### Offline cache
+
+The phone keeps a disposable offline view of the last directory and the conversations it has opened.
+It lives under the app's NSH cache directory in `offline-v1/`, scoped per paired desktop with hashed
+paths: `desktops/<scope>/directory.json`, `index.json`, and
+`desktops/<scope>/sessions/<hash>.json`. The cache is not stored in NSH `Storage` (which has a 5 MiB
+whole-app quota for credentials metadata, drafts and diagnostics) and is not in `data_dir()` so it
+does not enter backups; the OS may purge it at any time.
+
+The directory snapshot holds the complete `View::Workspaces` index and the selected workspace/agent
+(2 MiB limit, trimming older `last_message` previews if needed). A session snapshot holds only the
+loaded transcript window: `messages`, `has_more` and `truncated` (2 MiB and 200-message limit,
+keeping the newest contiguous suffix and setting `has_more` when trimmed; base64 thumbnails are
+cleared only when still oversized). Approvals, queued commands, controls, skills, uploads and unsent
+attachments are never cached. The global session cache is capped at 64 MiB and evicts the
+least-recently-used sessions to 90% of the cap; snapshots carry a schema version and corrupt or
+mismatched records are deleted and treated as misses.
+
+Reads and writes run on one background worker through `blocking`, never on the engine thread, with
+atomic temporary-file renames. Writes are debounced and coalesced (800 ms) and flushed when leaving a
+conversation, switching desktops and moving to the background; existing transcript snapshots are
+compared and dropped when stale. Each desktop scope and load request carries an epoch/token so late
+reads cannot overwrite live data. Unpairing a desktop increments the cache epoch, fences pending
+writes and removes that desktop's directory.
+
+At launch, while reconnecting, or after switching desktops, the phone restores the cached directory
+before the desktop answers; with a saved pairing and a cached directory, Home stays on the session
+list with a reconnect banner and Retry action instead of replacing it with the pairing screen. Opening
+a session shows its cached messages read-only with a reconnect banner and disables sending and load
+more until a live `View::Conversation` replaces or merges into the cached window. Fresh directory
+and conversation views invalidate pending cache reads and schedule writes of the latest snapshot; a
+cache miss while offline keeps the normal reconnect/pairing behavior.
+
 ### Notifications and diagnostics
 
 Pending approvals can raise a local notification with a badge. Tapping it opens the session

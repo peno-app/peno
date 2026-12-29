@@ -87,6 +87,7 @@ impl Chat {
     }
 
     pub(in crate::chat) fn forget_active(self) {
+        self.forget_offline_cache();
         self.close_add();
         self.close_approval_notice();
         if let Some(key) = self.devices.with_untracked(Devices::draft_key) {
@@ -122,6 +123,7 @@ impl Chat {
         let Some(target) = self.switching.replace(None) else {
             return false;
         };
+        self.flush_offline_cache_writes();
         self.park_active_drafts();
         self.reset_view();
         self.routes.set(vec![Route::Home]);
@@ -142,6 +144,7 @@ impl Chat {
                     .replace(self.devices.with_untracked(Devices::current));
                 self.restore_drafts_only();
                 self.resume();
+                self.restore_offline_directory();
             }
             Target::Paired(pair) => {
                 let (link, credentials) = *pair;

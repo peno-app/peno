@@ -298,7 +298,10 @@ impl Chat {
     }
 
     pub(in crate::chat) fn load_older(self) {
-        if !self.has_more.get_untracked() || self.pending.get_untracked() {
+        if self.phase.get_untracked() != Phase::Online
+            || !self.has_more.get_untracked()
+            || self.pending.get_untracked()
+        {
             return;
         }
         let Some(session) = self.current.get_untracked() else {
@@ -353,6 +356,8 @@ impl Chat {
     }
 
     pub(in crate::chat) fn leave_conversation(self) {
+        self.flush_offline_cache_writes();
+        self.invalidate_session_cache_load();
         self.voice.stop_for_navigation();
         self.pending_pick.replace(None);
         self.picking.set(false);

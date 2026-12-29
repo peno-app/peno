@@ -89,6 +89,8 @@ view_reset_fields! {
     signal workspace_settings => None,
     signal current => None,
     signal messages => Vec::new(),
+    signal directory_from_cache => false,
+    signal messages_from_cache => false,
     signal expanded => Default::default(),
     signal interaction => None,
     signal capabilities => Capabilities::default(),
@@ -115,6 +117,7 @@ view_reset_fields! {
     signal upload => None,
 }
 
+mod cache;
 mod commands;
 mod view;
 

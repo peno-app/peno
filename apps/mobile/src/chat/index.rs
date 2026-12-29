@@ -58,6 +58,7 @@ impl Chat {
     }
 
     fn new_session_action(self, location: ui::NewSession) -> impl IntoElement {
+        let disabled = computed(move || self.phase.get() != Phase::Online);
         ui::new_session_button(
             location,
             ui::AgentMenu {
@@ -65,6 +66,7 @@ impl Chat {
                 default: self.agent,
                 workspace: self.workspace,
                 pending: self.pending,
+                disabled,
             },
             move |id| self.create_session(id),
         )
@@ -145,6 +147,9 @@ impl Chat {
 
     fn online_status_card(self) -> impl IntoElement {
         let connection = move || {
+            if self.phase.get() != Phase::Online {
+                return tr("Offline", "离线").to_owned();
+            }
             let route = match self.transport.get() {
                 Some(probe::link::Transport::Direct) => {
                     Some(tr("Connected  ·  Local network", "已连接  ·  局域网直连").to_owned())

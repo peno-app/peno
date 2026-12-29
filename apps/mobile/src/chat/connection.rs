@@ -110,6 +110,7 @@ impl Chat {
         effect(move || match lifecycle() {
             Lifecycle::Background => {
                 background.replace(true);
+                self.flush_offline_cache_writes();
             }
             Lifecycle::Active if background.replace(false) => {
                 self.check_permission(false);

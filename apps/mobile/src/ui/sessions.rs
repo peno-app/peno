@@ -403,6 +403,7 @@ pub(crate) struct AgentMenu {
     pub default: Signal<Option<String>>,
     pub workspace: Signal<String>,
     pub pending: Signal<bool>,
+    pub disabled: Memo<bool>,
 }
 
 // The header and the empty action share exactly the same agent commands.
@@ -416,6 +417,7 @@ pub(crate) fn new_session_button(
         default,
         workspace,
         pending,
+        disabled,
     } = options;
     let trigger = move || {
         match location {
@@ -452,7 +454,7 @@ pub(crate) fn new_session_button(
                     }))
                 }),
         }
-        .disabled(move || pending.get() || agents.with(Vec::is_empty))
+        .disabled(move || pending.get() || disabled.get() || agents.with(Vec::is_empty))
     };
     when(
         move || agents.with(Vec::len) > 1,
