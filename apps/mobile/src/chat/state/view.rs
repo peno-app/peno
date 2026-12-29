@@ -209,9 +209,6 @@ impl Chat {
             self.query.set(None);
         }
         let name = selected.map(|w| w.name.clone()).unwrap_or_default();
-        if selected.is_some() {
-            self.name_desktop(&name);
-        }
         self.active_workspace.set(active);
         self.workspace.set(name);
         self.agent.set(agent);
@@ -341,7 +338,6 @@ impl Chat {
                     });
                 }
                 self.active_workspace.set(active);
-                self.name_desktop(&workspace);
                 self.workspace.set(workspace);
                 self.agent.set(agent);
                 self.agents.set(agents);

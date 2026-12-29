@@ -24,7 +24,6 @@ pub(super) struct Devices {
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub(super) struct Device {
     id: u64,
-    workspace: String,
     #[serde(default)]
     alias: String,
     credentials: Credentials,
@@ -36,12 +35,11 @@ const ICON_UPDATE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 
 
 impl Device {
     fn label(&self) -> String {
-        if !self.alias.trim().is_empty() {
-            self.alias.trim().to_owned()
-        } else if !self.workspace.is_empty() {
-            self.workspace.clone()
-        } else {
+        let alias = self.alias.trim();
+        if alias.is_empty() {
             i18n::default_desktop_name(self.id)
+        } else {
+            alias.to_owned()
         }
     }
 }
@@ -178,14 +176,12 @@ impl Devices {
         }) {
             self.active = Some(existing.id);
             existing.credentials = credentials;
-            existing.workspace.clear();
             return;
         }
         self.serial += 1;
         self.active = Some(self.serial);
         self.entries.push(Device {
             id: self.serial,
-            workspace: String::new(),
             alias: String::new(),
             credentials,
         });
