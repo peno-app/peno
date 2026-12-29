@@ -4,7 +4,6 @@ async fn send_desktop(writer: &mut OwnedWriteHalf, message: DesktopMessage) -> s
     send_line(writer, &message).await
 }
 
-
 impl Share {
     pub(crate) fn new(store: Store) -> Self {
         let dir = store.daemon_dir();
@@ -260,7 +259,12 @@ impl Share {
         });
     }
 
-    pub(in crate::ui) fn confirm_disconnect_device(self, link_id: u64, pairing_id: String, name: String) {
+    pub(in crate::ui) fn confirm_disconnect_device(
+        self,
+        link_id: u64,
+        pairing_id: String,
+        name: String,
+    ) {
         let title = tr("Unpair {name}?", "解除与{name}的配对？").replace("{name}", &name);
         spawn(async move {
             let answer = nsh_base::alert_dialog()
@@ -560,5 +564,4 @@ impl Share {
             });
         });
     }
-
 }

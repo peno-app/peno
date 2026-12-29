@@ -197,4 +197,3 @@ pub async fn unpair(credentials: &Credentials, role: Role) -> Result<(), Failure
     .await
     .map_err(|_| Failure::Timeout)?
 }
-

@@ -1,6 +1,10 @@
 use super::*;
 
-pub(super) fn session_table_tokens(conn: &Connection, table: &str, session_id: &str) -> Option<u64> {
+pub(super) fn session_table_tokens(
+    conn: &Connection,
+    table: &str,
+    session_id: &str,
+) -> Option<u64> {
     let columns = table_columns(conn, table)?;
     let token_columns = [
         "tokens_input",
@@ -39,7 +43,11 @@ pub(super) fn session_table_tokens(conn: &Connection, table: &str, session_id: &
     (sum > 0).then_some(sum)
 }
 
-pub(super) fn session_parts_for(conn: &Connection, session_id: &str, message_id: &str) -> Vec<Value> {
+pub(super) fn session_parts_for(
+    conn: &Connection,
+    session_id: &str,
+    message_id: &str,
+) -> Vec<Value> {
     if !table_exists(conn, "session_part") {
         return Vec::new();
     }
@@ -408,4 +416,3 @@ pub fn load_session_history(cwd: &Path, session_id: &str) -> Option<LoadedHistor
 pub fn load_session_usage(cwd: &Path, session_id: &str) -> Option<HistoryUsage> {
     Some(load_session_data(cwd, session_id)?.usage)
 }
-

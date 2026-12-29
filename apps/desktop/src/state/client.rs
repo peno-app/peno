@@ -39,11 +39,11 @@ use super::{DEFAULT_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH, MIN_SIDEBAR_WIDTH, Session
 
 pub(crate) mod install;
 
-mod store;
 mod convert;
-mod transport;
+mod store;
 #[cfg(test)]
 mod tests;
+mod transport;
 
 use convert::*;
 use transport::*;
@@ -168,7 +168,6 @@ pub fn clamp_sidebar_width(width: f32) -> f32 {
     }
 }
 
-
 fn reconcile_items(
     owner: Owner,
     model: SessionModel,
@@ -236,4 +235,3 @@ fn reconcile_items(
     }
     set_if_changed(model.items, slots);
 }
-

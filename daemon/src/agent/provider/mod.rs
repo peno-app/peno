@@ -638,7 +638,6 @@ pub fn provider(kind: ProviderKind) -> &'static dyn Provider {
     }
 }
 
-
 mod launch;
 #[cfg(test)]
 mod tests;

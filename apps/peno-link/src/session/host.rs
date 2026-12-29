@@ -302,4 +302,3 @@ pub async fn host_push_shared(relay: &SharedRelay, pairing_id: &str) -> Result<b
         .await
         .map_err(|_| Failure::Timeout)?
 }
-

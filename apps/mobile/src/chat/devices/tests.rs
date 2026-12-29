@@ -70,10 +70,11 @@ fn FolderPicker() -> impl IntoElement {
 
 #[test]
 fn folders_share_label_alignment_and_only_mark_the_confirmed_choice() -> Result<(), String> {
-    let mut app = nsh_testing::Headless::start(nsh_engine::EngineConfig::new(
-        nsh_testing::windowed_root::<FolderPicker>(),
-    ))
-    .unwrap();
+    let mut app =
+        nsh_testing::Headless::start(nsh_engine::EngineConfig::new(nsh_testing::windowed_root::<
+            FolderPicker,
+        >()))
+        .unwrap();
     app.wait_for("role:button[Test, 0 sessions]")?;
     let bounds = |s| app.screen().layout(s).unwrap().unwrap().bounds;
     let first = bounds("id:workspace-1 >> text:Test");
@@ -104,8 +105,7 @@ fn folders_share_label_alignment_and_only_mark_the_confirmed_choice() -> Result<
 
 #[test]
 fn folders_follow_visual_order_for_keyboard_activation() -> Result<(), String> {
-    let mut config =
-        nsh_engine::EngineConfig::new(nsh_testing::windowed_root::<FolderPicker>());
+    let mut config = nsh_engine::EngineConfig::new(nsh_testing::windowed_root::<FolderPicker>());
     // The headless driver tabs through buttons in the desktop idiom.
     config.environment.os = nsh_core::platform::Os::MacOs;
     config.environment.idiom = nsh_core::platform::Idiom::Desktop;
@@ -133,8 +133,7 @@ fn folders_follow_visual_order_for_keyboard_activation() -> Result<(), String> {
 
 #[test]
 fn folders_recycle_by_id_at_large_type() -> Result<(), String> {
-    let mut config =
-        nsh_engine::EngineConfig::new(nsh_testing::windowed_root::<FolderPicker>());
+    let mut config = nsh_engine::EngineConfig::new(nsh_testing::windowed_root::<FolderPicker>());
     config.environment.color_scheme = nsh_engine::ColorScheme::Dark;
     config.environment.locale = nsh_core::platform::Locale::parse("zh-CN").unwrap();
     config.environment.locale_settings.languages =
@@ -220,10 +219,11 @@ fn desktop_alias_can_be_set_cleared_and_shown_on_home_title() -> Result<(), Stri
         Err("desktop alias dialog did not appear".to_owned())
     };
 
-    let mut app = nsh_testing::Headless::start(nsh_engine::EngineConfig::new(
-        nsh_testing::windowed_root::<AliasHarness>(),
-    ))
-    .map_err(|e| e.to_string())?;
+    let mut app =
+        nsh_testing::Headless::start(nsh_engine::EngineConfig::new(nsh_testing::windowed_root::<
+            AliasHarness,
+        >()))
+        .map_err(|e| e.to_string())?;
     app.answer_dialogs_myself();
     app.wait_for("text:Work")?;
 
@@ -274,8 +274,7 @@ fn devices_page_fits_large_type_in_dark_chinese_without_clipping() -> Result<(),
             .child(nav_stack().flex_1().w_full().child(chat.devices_page()))
     }
 
-    let mut config =
-        nsh_engine::EngineConfig::new(nsh_testing::windowed_root::<BigTypeDevices>());
+    let mut config = nsh_engine::EngineConfig::new(nsh_testing::windowed_root::<BigTypeDevices>());
     config.environment.color_scheme = nsh_engine::ColorScheme::Dark;
     config.environment.locale = nsh_core::platform::Locale::parse("zh-CN").unwrap();
     config.environment.locale_settings.languages =

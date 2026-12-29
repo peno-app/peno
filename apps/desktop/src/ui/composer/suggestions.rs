@@ -216,7 +216,11 @@ pub(super) fn skill_suggestions(
         .collect()
 }
 
-pub(super) fn suggestion_items(store: Store, session: SessionModel, trigger: &Trigger) -> Vec<Suggestion> {
+pub(super) fn suggestion_items(
+    store: Store,
+    session: SessionModel,
+    trigger: &Trigger,
+) -> Vec<Suggestion> {
     match trigger.kind {
         TriggerKind::Mention => {
             let Some(workspace) = store.active_workspace() else {
@@ -332,4 +336,3 @@ pub(super) fn apply_add_suggestion(
     input_ref.set_selection(caret, caret);
     input_ref.focus();
 }
-

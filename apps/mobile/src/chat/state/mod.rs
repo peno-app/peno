@@ -114,7 +114,6 @@ view_reset_fields! {
     signal upload => None,
 }
 
-
 mod commands;
 mod view;
 

@@ -1,12 +1,7 @@
 use super::*;
 use peno_daemon::local::DeviceState;
 
-fn device(
-    link_id: u64,
-    name: Option<&str>,
-    alias: Option<&str>,
-    phase: DevicePhase,
-) -> DeviceInfo {
+fn device(link_id: u64, name: Option<&str>, alias: Option<&str>, phase: DevicePhase) -> DeviceInfo {
     DeviceInfo {
         link_id,
         pairing_id: format!("pair-{link_id}"),

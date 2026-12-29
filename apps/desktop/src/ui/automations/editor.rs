@@ -348,11 +348,7 @@ pub(crate) fn save_with_permission(confirm: bool, save: impl FnOnce() + 'static)
     });
 }
 
-pub(crate) fn target_fields(
-    store: Store,
-    target: Signal<Target>,
-    prefix: &'static str,
-) -> View {
+pub(crate) fn target_fields(store: Store, target: Signal<Target>, prefix: &'static str) -> View {
     let standalone = prefix == "bot";
     let selection = computed(move || target.with(|t| (t.kind(), t.model.clone())));
     effect(move || {
@@ -537,11 +533,7 @@ fn workspace_select(
     )
 }
 
-fn agent_select(
-    store: Store,
-    target: Signal<Target>,
-    prefix: &'static str,
-) -> impl IntoElement {
+fn agent_select(store: Store, target: Signal<Target>, prefix: &'static str) -> impl IntoElement {
     let open = signal(false);
     let kind = computed(move || target.with(Target::kind));
     let trigger = select_trigger(
@@ -594,11 +586,7 @@ fn model_title(model: &ModelInfo) -> String {
     }
 }
 
-fn model_select(
-    store: Store,
-    target: Signal<Target>,
-    prefix: &'static str,
-) -> impl IntoElement {
+fn model_select(store: Store, target: Signal<Target>, prefix: &'static str) -> impl IntoElement {
     let open = signal(false);
     let trigger = select_trigger(
         &format!("{prefix}-model"),

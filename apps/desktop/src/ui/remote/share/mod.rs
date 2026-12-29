@@ -561,6 +561,5 @@ impl Share {
     }
 }
 
-
 #[cfg(test)]
 mod tests;

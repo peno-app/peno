@@ -368,4 +368,3 @@ pub(super) fn format_local_ms(ms: u64) -> String {
         .map(|time| time.format("%Y-%m-%d %H:%M").to_string())
         .unwrap_or_default()
 }
-

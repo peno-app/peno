@@ -653,7 +653,6 @@ fn workspace_display_name(store: Store, path: &str) -> String {
         })
 }
 
-
 // The bot and automation dialogs edit the same launch defaults. Keep the shared
 // controls here so changing models, efforts and permissions has one behavior.
 pub(super) mod editor;

@@ -285,4 +285,3 @@ pub fn base64_encode(data: &[u8]) -> String {
     }
     out
 }
-

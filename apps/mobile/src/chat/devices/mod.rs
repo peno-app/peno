@@ -213,7 +213,6 @@ impl Devices {
     }
 }
 
-
 mod actions;
 mod page;
 

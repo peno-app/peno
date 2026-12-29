@@ -348,7 +348,12 @@ async fn run_shared_relay(
     }
 }
 
-pub(super) fn start_shared_relay(url: String, token: String, push: bool, socket: Socket) -> SharedRelay {
+pub(super) fn start_shared_relay(
+    url: String,
+    token: String,
+    push: bool,
+    socket: Socket,
+) -> SharedRelay {
     let (out, out_rx) = mpsc::channel(OUTBOUND_QUEUE_CAPACITY);
     let (revocations, _) = broadcast::channel(64);
     let inner = Arc::new(SharedRelayInner {
@@ -509,4 +514,3 @@ pub async fn ensure_relay_token(
         Err(error) => Err(error),
     }
 }
-

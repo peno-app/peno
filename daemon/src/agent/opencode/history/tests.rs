@@ -310,8 +310,7 @@ fn loads_legacy_json_storage() {
         list_sessions_from(None, Some(&storage), &cwd),
         vec!["ses_legacy".to_owned()]
     );
-    let loaded =
-        replay_from(load_session_data_from(None, Some(&storage), "ses_legacy").unwrap());
+    let loaded = replay_from(load_session_data_from(None, Some(&storage), "ses_legacy").unwrap());
     let items = loaded.items;
     assert!(
         matches!(&items[0], Item::User { text, .. } if text == "Hello legacy"),

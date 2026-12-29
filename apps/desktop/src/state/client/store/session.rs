@@ -498,5 +498,4 @@ impl Store {
             self.refresh_git_checkout(workspace);
         }
     }
-
 }

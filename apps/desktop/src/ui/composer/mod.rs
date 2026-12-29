@@ -4,12 +4,12 @@
 
 mod add_menu;
 mod attachments;
+mod prompts;
 mod queue;
 mod selectors;
 mod status;
-pub(crate) mod voice;
-mod prompts;
 mod suggestions;
+pub(crate) mod voice;
 
 use add_menu::add_menu;
 use attachments::{attachment_strip, trigger_menu};
@@ -143,12 +143,11 @@ pub fn composer(store: Store, session: SessionModel, read_only: Memo<bool>) -> i
         )
 }
 
-
 use prompts::{permission_bar, read_only_card};
 use suggestions::{
-    SUGGESTION_GROUP_HEIGHT, Suggestion, SuggestionGroup, apply_add_suggestion,
-    apply_selected_suggestion, command_suggestions, composer_catalog_snapshot,
-    skill_suggestions, suggestion_group_heading, suggestion_items, SKILL_RESULT_LIMIT,
+    SKILL_RESULT_LIMIT, SUGGESTION_GROUP_HEIGHT, Suggestion, SuggestionGroup, apply_add_suggestion,
+    apply_selected_suggestion, command_suggestions, composer_catalog_snapshot, skill_suggestions,
+    suggestion_group_heading, suggestion_items,
 };
 fn active_workspace_path(store: Store) -> PathBuf {
     store

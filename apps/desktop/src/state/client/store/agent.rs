@@ -520,5 +520,4 @@ impl Store {
     pub fn close_workspace_settings(&self) {
         self.workspace_settings_signal().set(None);
     }
-
 }

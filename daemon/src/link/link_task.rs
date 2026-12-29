@@ -34,7 +34,6 @@ struct RetryState {
     last_pushed: Option<String>,
 }
 
-
 // Write consecutive parts without interleaving another reply or a live snapshot.
 async fn bind_directory(engine: &EngineHandle, link_id: u64) -> Result<View, Failure> {
     engine
@@ -582,4 +581,3 @@ async fn wait_direct(
         }
     }
 }
-

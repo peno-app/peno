@@ -179,11 +179,7 @@ impl Provider for StubProvider {
         None
     }
 
-    fn interrupt_line(
-        &self,
-        _session_id: Option<&str>,
-        _turn_id: Option<&str>,
-    ) -> Option<String> {
+    fn interrupt_line(&self, _session_id: Option<&str>, _turn_id: Option<&str>) -> Option<String> {
         None
     }
 
@@ -224,8 +220,7 @@ fn launch_command_parses_quotes_and_rejects_shell_syntax() {
 #[cfg(windows)]
 #[test]
 fn launch_command_preserves_windows_paths() {
-    let parsed =
-        parse_launch_command(r#""C:\Program Files\agent.cmd" C:\data\profile"#).unwrap();
+    let parsed = parse_launch_command(r#""C:\Program Files\agent.cmd" C:\data\profile"#).unwrap();
     assert_eq!(parsed.program, r"C:\Program Files\agent.cmd");
     assert_eq!(parsed.prefix_args, [r"C:\data\profile"]);
 }

@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 mod model;
 mod writer;
 
-pub use model::*;
 pub(super) use model::MODEL_CATALOG_SCHEMA_VERSION;
+pub use model::*;
 pub(crate) use writer::{PersistWriter, SAVE_DEBOUNCE};
 
 /// Path to the state file inside the app data directory.
@@ -303,8 +303,8 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::{BTreeMap, HashMap};
     use crate::agent::events::EffortOption;
+    use std::collections::{BTreeMap, HashMap};
 
     #[test]
     fn background_writer_coalesces_bursts_and_surfaces_write_errors() {

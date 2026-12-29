@@ -24,7 +24,6 @@ struct SessionData {
     usage: HistoryUsage,
 }
 
-
 mod db;
 mod load;
 mod parts;
@@ -34,4 +33,3 @@ mod tests;
 pub use db::*;
 pub use load::*;
 use parts::*;
-

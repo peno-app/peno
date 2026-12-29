@@ -36,13 +36,15 @@ mod phone;
 pub use host::{host_pair_relay_shared, host_push_shared, host_resume_shared};
 pub use phone::{phone_pair, phone_resume, unpair};
 mod relay_pool;
-pub use direct::{DirectResponder, direct_server_handshake};
-use direct::{finish_direct_phone_pair, prepare_direct_pair_candidates, prepare_direct_resume_candidates};
 #[cfg(test)]
 use direct::direct_candidates;
+pub use direct::{DirectResponder, direct_server_handshake};
+use direct::{
+    finish_direct_phone_pair, prepare_direct_pair_candidates, prepare_direct_resume_candidates,
+};
 
-pub use relay_pool::{SharedRelay, connect_host_relay, ensure_relay_token};
 use relay_pool::*;
+pub use relay_pool::{SharedRelay, connect_host_relay, ensure_relay_token};
 
 pub const NOISE_PARAMS: &str = "Noise_KKpsk0_25519_ChaChaPoly_SHA256";
 pub const MAX_HANDSHAKE_BYTES: usize = 256;

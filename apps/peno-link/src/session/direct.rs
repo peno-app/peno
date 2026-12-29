@@ -383,4 +383,3 @@ pub(super) async fn prepare_direct_resume_candidates(
     }
     Err(last)
 }
-

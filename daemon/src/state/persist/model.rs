@@ -537,4 +537,3 @@ impl PersistedSession {
         self.id().is_empty()
     }
 }
-

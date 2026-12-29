@@ -105,7 +105,9 @@ pub(super) fn convert_checkout(checkout: peno_daemon::state::GitCheckout) -> Git
     }
 }
 
-pub(super) fn convert_serde<T: serde::Serialize, U: for<'de> serde::Deserialize<'de>>(value: T) -> U {
+pub(super) fn convert_serde<T: serde::Serialize, U: for<'de> serde::Deserialize<'de>>(
+    value: T,
+) -> U {
     serde_json::from_value(serde_json::to_value(value).expect("serialize daemon snapshot value"))
         .expect("deserialize client snapshot value")
 }
@@ -132,4 +134,3 @@ pub(super) fn convert_item_data(data: DaemonTimelineItemData, base: Instant) -> 
         DaemonTimelineItemData::TurnResult(summary) => ItemData::TurnResult(summary),
     }
 }
-

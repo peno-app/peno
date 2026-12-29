@@ -279,7 +279,11 @@ pub(super) fn merged_session_ids(rows: Vec<(String, i64)>) -> Vec<String> {
     entries.into_iter().map(|(id, _)| id).collect()
 }
 
-pub fn list_sessions_from(db_path: Option<&Path>, storage: Option<&Path>, cwd: &Path) -> Vec<String> {
+pub fn list_sessions_from(
+    db_path: Option<&Path>,
+    storage: Option<&Path>,
+    cwd: &Path,
+) -> Vec<String> {
     merged_session_ids(describe_directory_candidates(db_path, storage, cwd))
 }
 
@@ -289,4 +293,3 @@ pub fn list_sessions(cwd: &Path) -> Vec<String> {
     let storage = storage_dir();
     list_sessions_from(db.as_deref(), storage.as_deref(), cwd)
 }
-

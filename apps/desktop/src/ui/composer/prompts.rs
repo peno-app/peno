@@ -595,4 +595,3 @@ fn pending_tool(permission: &Signal<Option<PendingPermission>>) -> String {
             .unwrap_or_default()
     })
 }
-

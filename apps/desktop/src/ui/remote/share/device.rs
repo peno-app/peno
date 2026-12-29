@@ -194,4 +194,3 @@ pub(super) fn device_detail_line(device: &DeviceInfo, title: &str, now_ms: i64) 
     }
     parts.join(" · ")
 }
-
