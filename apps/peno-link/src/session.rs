@@ -1,7 +1,7 @@
 //! Link v2 sessions: pairing, resume, Noise channels and device revocation
 //! over the relay and direct LAN transports.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
 use std::marker::PhantomData;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};

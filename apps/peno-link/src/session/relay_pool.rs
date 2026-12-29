@@ -49,6 +49,7 @@ pub(super) struct SharedRelayInner {
     pub(super) out: mpsc::Sender<Request>,
     revocations: broadcast::Sender<String>,
     routes: StdMutex<HashMap<String, (u64, RouteSender)>>,
+    unpair_requests: StdMutex<HashSet<String>>,
     waiter: StdMutex<Option<Waiter>>,
     control: AsyncMutex<()>,
     alive: AtomicBool,
@@ -138,10 +139,31 @@ impl SharedRelay {
         if !self.is_alive() {
             return Err(Failure::Transport);
         }
-        timeout(SETUP, self.inner.out.send(frame))
+        let unpairing = match &frame {
+            Request::Unpair { pairing_id } => Some(pairing_id.clone()),
+            _ => None,
+        };
+        if let Some(pairing_id) = &unpairing {
+            self.inner
+                .unpair_requests
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .insert(pairing_id.clone());
+        }
+        let sent = timeout(SETUP, self.inner.out.send(frame))
             .await
             .map_err(|_| Failure::Timeout)?
-            .map_err(|_| Failure::Transport)
+            .map_err(|_| Failure::Transport);
+        if sent.is_err()
+            && let Some(pairing_id) = unpairing
+        {
+            self.inner
+                .unpair_requests
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .remove(&pairing_id);
+        }
+        sent
     }
 
     async fn request(
@@ -234,9 +256,6 @@ impl SharedRelay {
 }
 
 pub(super) fn dispatch_relay_response(inner: &SharedRelayInner, response: Response) {
-    if let Response::Unpaired { pairing_id } = &response {
-        let _ = inner.revocations.send(pairing_id.clone());
-    }
     {
         let mut waiter = inner
             .waiter
@@ -248,12 +267,32 @@ pub(super) fn dispatch_relay_response(inner: &SharedRelayInner, response: Respon
                 .matches(waiting.pairing_id.as_deref(), &response)
         }) {
             let waiting = waiter.take().expect("waiter checked above");
+            if let Response::Unpaired { pairing_id } = &response {
+                inner
+                    .unpair_requests
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner())
+                    .remove(pairing_id);
+            }
             let result = match response {
                 Response::Error { error, .. } => Err(failure_for_error(error)),
                 other => Ok(other),
             };
             let _ = waiting.reply.send(result);
             return;
+        }
+    }
+    if let Response::Unpaired { pairing_id } = &response {
+        // A response to our own unpair request is not a remote revocation.
+        // In particular, cancelling the relay offer after a direct pairing
+        // must not revoke the newly created direct link with the same id.
+        let acknowledged = inner
+            .unpair_requests
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .remove(pairing_id);
+        if !acknowledged {
+            let _ = inner.revocations.send(pairing_id.clone());
         }
     }
     let send = |pairing_id: &str, response: Result<Response, Failure>| {
@@ -345,6 +384,11 @@ async fn run_shared_relay(
             .lock()
             .unwrap_or_else(|error| error.into_inner())
             .clear();
+        inner
+            .unpair_requests
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .clear();
     }
 }
 
@@ -363,6 +407,7 @@ pub(super) fn start_shared_relay(
         out,
         revocations,
         routes: StdMutex::new(HashMap::new()),
+        unpair_requests: StdMutex::new(HashSet::new()),
         waiter: StdMutex::new(None),
         control: AsyncMutex::new(()),
         alive: AtomicBool::new(true),
