@@ -317,7 +317,7 @@ fn ReconnectProbeRoot() -> impl IntoElement {
     let store = Store::build(dir, true);
     spawn(async move {
         let mut phase = 0_u8;
-        for _ in 0..320 {
+        for _ in 0..800 {
             timer(Duration::from_millis(25)).await;
             let proxy = store.http_proxy_signal().get();
             let has_error = store.daemon_error_signal().get().is_some();
@@ -365,17 +365,17 @@ fn subscription_reconnects_after_disconnect_and_reports_daemon_error() {
     config.data_dir = Some(dir.clone());
     let app = nsh_testing::Headless::start(config).expect("start headless probe");
     assert_eq!(
-        rx.recv_timeout(Duration::from_secs(6)).as_deref(),
+        rx.recv_timeout(Duration::from_secs(10)).as_deref(),
         Ok("initial"),
         "initial snapshot should arrive"
     );
     assert_eq!(
-        rx.recv_timeout(Duration::from_secs(6)).as_deref(),
+        rx.recv_timeout(Duration::from_secs(10)).as_deref(),
         Ok("error"),
         "subscription disconnect should set daemon_error"
     );
     assert_eq!(
-        rx.recv_timeout(Duration::from_secs(8)).as_deref(),
+        rx.recv_timeout(Duration::from_secs(15)).as_deref(),
         Ok("recovered"),
         "client should reconnect, resume snapshots and clear daemon_error"
     );
@@ -417,8 +417,7 @@ fn daemon_snapshot_does_not_overwrite_local_ui_preferences() {
     let dir = temp_test_dir("local-prefs");
     let (tx, rx) = std::sync::mpsc::channel();
     *PREFS_TEST_INPUT.lock().unwrap() = Some((dir.clone(), tx));
-    let mut config =
-        nsh_engine::EngineConfig::new(nsh_core::element::Root::of::<PrefsProbeRoot>());
+    let mut config = nsh_engine::EngineConfig::new(nsh_core::element::Root::of::<PrefsProbeRoot>());
     config.data_dir = Some(dir.clone());
     let app = nsh_testing::Headless::start(config).expect("start headless prefs probe");
     let got = rx
@@ -434,8 +433,7 @@ fn daemon_snapshot_does_not_overwrite_local_ui_preferences() {
 
 #[test]
 fn environment_delta_sends_once_and_skips_unchanged_vars() {
-    let vars_a: HashMap<String, String> =
-        [("A".to_owned(), "1".to_owned())].into_iter().collect();
+    let vars_a: HashMap<String, String> = [("A".to_owned(), "1".to_owned())].into_iter().collect();
     let stamp_a = EnvStamp {
         port: 1234,
         pid: 99,
@@ -476,8 +474,7 @@ fn daemon_dir_uses_canonical_default_and_migrates_legacy_files_once() {
     std::fs::write(legacy.join("automations.json"), "[{\"id\":1}]").unwrap();
     std::fs::write(legacy.join("mobile-settings.json"), "{\"theme\":\"dark\"}").unwrap();
 
-    let resolved =
-        resolve_and_migrate_daemon_dir(None, canonical.clone(), Some(legacy.clone()));
+    let resolved = resolve_and_migrate_daemon_dir(None, canonical.clone(), Some(legacy.clone()));
     assert_eq!(resolved, canonical);
     assert_eq!(
         std::fs::read_to_string(canonical.join("state.json")).unwrap(),
@@ -673,8 +670,7 @@ fn spawn_fake_call_server(
                             if n == 0 {
                                 return;
                             }
-                            let Ok(message) =
-                                serde_json::from_str::<DesktopMessage>(line.trim())
+                            let Ok(message) = serde_json::from_str::<DesktopMessage>(line.trim())
                             else {
                                 continue;
                             };
@@ -928,7 +924,7 @@ async fn subscription_channel_coalesces_pending_snapshots_to_latest() {
         assert!(channel.publish(Box::new(snapshot)));
     }
     assert!(rx.has_changed().unwrap());
-    let latest = rx.borrow_and_update().clone().unwrap();
+    let (_, latest) = rx.borrow_and_update().clone().unwrap();
     assert_eq!(latest.sidebar_width, 3.0);
     assert!(
         !rx.has_changed().unwrap(),

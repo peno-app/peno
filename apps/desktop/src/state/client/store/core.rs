@@ -125,7 +125,7 @@ impl Store {
             active_stream: Mutex::new(None),
         });
         let (snapshots, mut snap_rx) = SnapshotChannel::new();
-        let (error_tx, mut error_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+        let (error_tx, mut error_rx) = tokio::sync::mpsc::unbounded_channel::<(u64, String)>();
         let thread_control = control.clone();
         if let Err(error) = std::thread::Builder::new()
             .name("peno-daemon-client".to_owned())
@@ -141,12 +141,16 @@ impl Store {
         let store = *self;
         self.owner.run(move || {
             drop(spawn(async move {
+                let mut latest_seq = 0_u64;
                 loop {
                     tokio::select! {
                         changed = snap_rx.changed() => {
                             if changed.is_err() { break; }
                             let snapshot = snap_rx.borrow_and_update().clone();
-                            if let Some(snapshot) = snapshot {
+                            if let Some((seq, snapshot)) = snapshot
+                                && seq > latest_seq
+                            {
+                                latest_seq = seq;
                                 store.inner.with(|inner| {
                                     inner
                                         .subscription_applies
@@ -159,8 +163,11 @@ impl Store {
                             }
                         }
                         error = error_rx.recv() => {
-                            let Some(message) = error else { break; };
-                            store.set_daemon_error(Some(message));
+                            let Some((seq, message)) = error else { break; };
+                            if seq > latest_seq {
+                                latest_seq = seq;
+                                store.set_daemon_error(Some(message));
+                            }
                         }
                     }
                 }
@@ -182,7 +189,10 @@ impl Store {
         self.inner.with(|inner| inner.ipc_worker.clone())
     }
 
-    pub(in crate::state::client) fn next_rpc_snapshot_guard(&self, skip_if_subscription_advanced: bool) -> RpcSnapshotGuard {
+    pub(in crate::state::client) fn next_rpc_snapshot_guard(
+        &self,
+        skip_if_subscription_advanced: bool,
+    ) -> RpcSnapshotGuard {
         self.inner.with(|inner| {
             let seq = inner.rpc_seq_next.get().wrapping_add(1);
             inner.rpc_seq_next.set(seq);
@@ -194,7 +204,11 @@ impl Store {
         })
     }
 
-    pub(in crate::state::client) fn apply_rpc_snapshot(&self, snapshot: DaemonStateSnapshot, guard: RpcSnapshotGuard) {
+    pub(in crate::state::client) fn apply_rpc_snapshot(
+        &self,
+        snapshot: DaemonStateSnapshot,
+        guard: RpcSnapshotGuard,
+    ) {
         let should_apply = self.inner.with(|inner| {
             let can_apply = guard.seq > inner.rpc_seq_applied.get()
                 && !(guard.skip_if_subscription_advanced
@@ -209,7 +223,11 @@ impl Store {
         }
     }
 
-    pub(in crate::state::client) fn apply_rpc_reply(&self, snapshot: Option<DaemonStateSnapshot>, guard: RpcSnapshotGuard) {
+    pub(in crate::state::client) fn apply_rpc_reply(
+        &self,
+        snapshot: Option<DaemonStateSnapshot>,
+        guard: RpcSnapshotGuard,
+    ) {
         match snapshot {
             Some(snapshot) => self.apply_rpc_snapshot(snapshot, guard),
             None => self.inner.with(|inner| {
@@ -235,7 +253,11 @@ impl Store {
         }
     }
 
-    pub(in crate::state::client) fn call_method_sync(&self, method: &str, args: Value) -> Result<Value, String> {
+    pub(in crate::state::client) fn call_method_sync(
+        &self,
+        method: &str,
+        args: Value,
+    ) -> Result<Value, String> {
         // A synchronous reply can be applied before a previously submitted
         // async command (such as an install rescan) resumes on the UI thread.
         let guard = self.next_rpc_snapshot_guard(false);
@@ -696,5 +718,4 @@ impl Store {
     pub fn clock_signal(&self) -> Signal<Instant> {
         self.inner.with(|inner| inner.clock)
     }
-
 }

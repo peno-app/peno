@@ -135,21 +135,35 @@ impl DraftSyncGate {
 
 /// Latest-wins snapshot slot for the daemon subscription. A slow UI keeps only
 /// the newest state tree instead of queueing every intermediate full snapshot.
+pub(super) type SequencedSnapshot = (u64, Arc<DaemonStateSnapshot>);
+pub(super) type SnapshotReceiver = tokio::sync::watch::Receiver<Option<SequencedSnapshot>>;
+
 pub(super) struct SnapshotChannel {
-    snapshots: tokio::sync::watch::Sender<Option<Arc<DaemonStateSnapshot>>>,
+    snapshots: tokio::sync::watch::Sender<Option<SequencedSnapshot>>,
+    next_seq: AtomicU64,
 }
 
 impl SnapshotChannel {
-    pub(super) fn new() -> (
-        Self,
-        tokio::sync::watch::Receiver<Option<Arc<DaemonStateSnapshot>>>,
-    ) {
+    pub(super) fn new() -> (Self, SnapshotReceiver) {
         let (snapshots, receiver) = tokio::sync::watch::channel(None);
-        (Self { snapshots }, receiver)
+        (
+            Self {
+                snapshots,
+                next_seq: AtomicU64::new(1),
+            },
+            receiver,
+        )
+    }
+
+    pub(super) fn next_seq(&self) -> u64 {
+        self.next_seq.fetch_add(1, Ordering::SeqCst)
     }
 
     pub(super) fn publish(&self, snapshot: Box<DaemonStateSnapshot>) -> bool {
-        self.snapshots.send(Some(Arc::from(snapshot))).is_ok()
+        let seq = self.next_seq();
+        self.snapshots
+            .send(Some((seq, Arc::from(snapshot))))
+            .is_ok()
     }
 
     pub(super) fn is_closed(&self) -> bool {
@@ -228,7 +242,7 @@ fn read_subscription_frames(
 pub(super) fn run_subscription_loop(
     dir: PathBuf,
     snapshots: SnapshotChannel,
-    errors: tokio::sync::mpsc::UnboundedSender<String>,
+    errors: tokio::sync::mpsc::UnboundedSender<(u64, String)>,
     control: Arc<SubscriptionControl>,
     wake_rx: std::sync::mpsc::Receiver<()>,
 ) {
@@ -256,7 +270,7 @@ pub(super) fn run_subscription_loop(
                 if control.stop.load(Ordering::Relaxed) || snapshots.is_closed() {
                     break;
                 }
-                if errors.send(reason).is_err() {
+                if errors.send((snapshots.next_seq(), reason)).is_err() {
                     break;
                 }
             }
@@ -264,7 +278,7 @@ pub(super) fn run_subscription_loop(
                 if control.stop.load(Ordering::Relaxed) {
                     break;
                 }
-                if errors.send(error).is_err() {
+                if errors.send((snapshots.next_seq(), error)).is_err() {
                     break;
                 }
             }
@@ -277,7 +291,10 @@ pub(super) fn run_subscription_loop(
     }
 }
 
-pub(super) fn write_frame(stream: &mut TcpStream, message: &impl serde::Serialize) -> std::io::Result<()> {
+pub(super) fn write_frame(
+    stream: &mut TcpStream,
+    message: &impl serde::Serialize,
+) -> std::io::Result<()> {
     let mut bytes = serde_json::to_vec(message)
         .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
     bytes.push(b'\n');
@@ -285,7 +302,9 @@ pub(super) fn write_frame(stream: &mut TcpStream, message: &impl serde::Serializ
     stream.flush()
 }
 
-pub(super) fn read_frame(reader: &mut BufReader<TcpStream>) -> std::io::Result<Option<ServerMessage>> {
+pub(super) fn read_frame(
+    reader: &mut BufReader<TcpStream>,
+) -> std::io::Result<Option<ServerMessage>> {
     let mut line = String::new();
     if reader.read_line(&mut line)? == 0 {
         return Ok(None);
@@ -639,4 +658,3 @@ fn run_ipc_work_item(
     }
     Err("daemon IPC connection failed".to_owned())
 }
-
