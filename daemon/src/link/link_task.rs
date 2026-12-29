@@ -320,6 +320,20 @@ pub(super) async fn link_task(
                             let frame = PhoneFrame::AttachmentChunk { id, index, total, data };
                             let _ = engine.mobile_frame(link_id, frame).await;
                         }
+                        peno_protocol::app::HostFrame::Phone(PhoneFrame::Ping { id }) => {
+                            if id == 0 {
+                                break LinkEnd::Failed(Failure::Protocol);
+                            }
+                            let pong = peno_protocol::app::HostEvent::Pong { id };
+                            if let Err(err) = link.send_event(&pong).await {
+                                break LinkEnd::Failed(err);
+                            }
+                        }
+                        peno_protocol::app::HostFrame::Phone(PhoneFrame::LatencyReport { rtt_ms }) => {
+                            if rtt_ms <= peno_protocol::app::MAX_LATENCY_MS {
+                                notify(LinkEvent::Latency { link_id, rtt_ms });
+                            }
+                        }
                         peno_protocol::app::HostFrame::Query(query) => {
                             if query.id <= last_phone_id {
                                 break LinkEnd::Failed(Failure::Protocol);

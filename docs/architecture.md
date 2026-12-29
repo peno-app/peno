@@ -958,6 +958,15 @@ On reconnect or return from the background, the phone requests `open` for the vi
 conversation or `workspaces` for the session index. If another request is pending, it defers the
 refresh or notification navigation until the reply arrives. It does not replay mutations.
 
+While connected and the host advertises `capabilities.latency`, the phone probes the encrypted
+link with out-of-band `ping`/`pong` frames about every five seconds and keeps the median of the
+last five samples; it reports the displayed value back with `latency_report`. The daemon answers
+pings in the link task without the session engine, stores the value on the paired-device runtime
+(cleared on disconnect or transport switch, never persisted), and publishes it with
+`DeviceInfo`. Both the phone's **My desktops** list and the desktop **Remote** paired-phone rows
+show `12 ms`-style values colored by shared thresholds in `peno-chat-presentation` (good at or
+below 80 ms, fair through 200 ms, poor above), hiding samples older than 15 seconds.
+
 ### Session ownership and synchronization
 
 The background `peno-daemon` process owns agent subprocesses, authoritative session state,

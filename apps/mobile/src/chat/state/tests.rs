@@ -113,6 +113,7 @@ fn populate_dirty_view_state(chat: Chat) {
         attachments: true,
         skills: true,
         quotas: true,
+        latency: true,
     });
     chat.has_more.set(true);
     chat.loading_older.set(true);

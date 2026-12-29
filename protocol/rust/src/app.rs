@@ -9,6 +9,8 @@ pub const MAX_FRAME_BYTES: usize = 60 * 1024;
 pub const MAX_ATTACHMENTS: usize = 8;
 pub const MAX_ATTACHMENT_BYTES: usize = 10 * 1024 * 1024;
 pub const ATTACHMENT_CHUNK_BYTES: usize = 24 * 1024;
+/// Largest latency sample the host records from a phone report.
+pub const MAX_LATENCY_MS: u32 = 60_000;
 
 fn is_zero(value: &usize) -> bool {
     *value == 0
@@ -187,6 +189,32 @@ pub enum PhoneFrame {
         total: u32,
         data: String,
     },
+    /// Latency probe sent out of band while the link is online.
+    Ping {
+        id: u64,
+    },
+    /// Phone-measured application RTT, mirrored to the desktop device list.
+    LatencyReport {
+        rtt_ms: u32,
+    },
+}
+
+/// Host-to-phone frames that are not view updates.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum HostEvent {
+    /// Echo of a phone latency probe.
+    Pong {
+        id: u64,
+    },
+}
+
+/// Any application frame sent from the host to the phone.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum HostOut {
+    Event(HostEvent),
+    Update(Update),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -367,6 +395,9 @@ pub struct Capabilities {
     pub skills: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub quotas: bool,
+    /// Host answers out-of-band `ping` frames with `pong`, so the phone may sample RTT.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub latency: bool,
 }
 
 /// A host-side prompt that the phone may resolve.

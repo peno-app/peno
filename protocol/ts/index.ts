@@ -120,7 +120,15 @@ export type PhoneFrame =
   | { type: "device_info"; name: string; model?: string; os?: string; os_version?: string }
   | { type: "unpair" }
   | { type: "attachment_start"; meta: AttachmentMeta; total: number }
-  | { type: "attachment_chunk"; id: number; index: number; total: number; data: string };
+  | { type: "attachment_chunk"; id: number; index: number; total: number; data: string }
+  | { type: "ping"; id: number }
+  | { type: "latency_report"; rtt_ms: number };
+
+// Host-to-phone frames that are not view updates.
+export type HostEvent = { type: "pong"; id: number };
+
+// Any application frame sent from the host to the phone.
+export type HostOut = HostEvent | Update;
 
 export type Query = { id: number; command: Command };
 
@@ -257,6 +265,7 @@ export type Capabilities = {
   attachments?: boolean;
   skills?: boolean;
   quotas?: boolean;
+  latency?: boolean;
 };
 
 export type WorkspaceIcon =

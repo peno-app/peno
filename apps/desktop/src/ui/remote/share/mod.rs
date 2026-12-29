@@ -360,6 +360,9 @@ impl Share {
                                     .test_id(&format!("share-device-status-{link_id}"))
                                     .flex_1()
                                     .min_w_0()
+                                    .flex_row()
+                                    .flex_wrap()
+                                    .items_center()
                                     .child(
                                         text(move || {
                                             device.with(|device| {
@@ -368,7 +371,36 @@ impl Share {
                                         })
                                         .text_size(px(13.0))
                                         .text_color(move || device.with(device_status_color)),
-                                    ),
+                                    )
+                                    .child(when(
+                                        move || {
+                                            device.with(|device| {
+                                                device_latency_text(device, self.now_ms.get())
+                                                    .is_some()
+                                            })
+                                        },
+                                        move || {
+                                            text(move || {
+                                                device.with(|device| {
+                                                    device_latency_text(device, self.now_ms.get())
+                                                })
+                                                .map(|latency| format!(" · {latency}"))
+                                                .unwrap_or_default()
+                                            })
+                                            .text_size(px(13.0))
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(move || {
+                                                device
+                                                    .with(|device| {
+                                                        device_latency_color(
+                                                            device,
+                                                            self.now_ms.get(),
+                                                        )
+                                                    })
+                                                    .unwrap_or_else(|| theme().muted_foreground)
+                                            })
+                                        },
+                                    )),
                             ),
                     )
                     .child(when(

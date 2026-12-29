@@ -110,6 +110,40 @@ pub(super) fn device_status_color(device: &DeviceInfo) -> AdaptiveColor {
     }
 }
 
+pub(super) fn device_latency(device: &DeviceInfo, now_ms: i64) -> Option<u32> {
+    use peno_chat_presentation::latency::LATENCY_STALE_MS;
+    if device_phase(device) != DevicePhase::Connected {
+        return None;
+    }
+    let latency = device.latency_ms?;
+    let at = device.latency_at_ms?;
+    (now_ms.saturating_sub(at) <= LATENCY_STALE_MS).then_some(latency)
+}
+
+pub(super) fn device_latency_text(device: &DeviceInfo, now_ms: i64) -> Option<String> {
+    device_latency(device, now_ms).map(|ms| format!("{ms} ms"))
+}
+
+pub(super) fn device_latency_quality(
+    device: &DeviceInfo,
+    now_ms: i64,
+) -> Option<peno_chat_presentation::latency::LatencyQuality> {
+    use peno_chat_presentation::latency::latency_quality;
+    Some(latency_quality(device_latency(device, now_ms)?))
+}
+
+pub(super) fn device_latency_color(
+    device: &DeviceInfo,
+    now_ms: i64,
+) -> Option<AdaptiveColor> {
+    use peno_chat_presentation::latency::LatencyQuality;
+    Some(match device_latency_quality(device, now_ms)? {
+        LatencyQuality::Good => crate::ui::theme::success_color(),
+        LatencyQuality::Fair => crate::ui::theme::warning_color(),
+        LatencyQuality::Poor => theme().destructive,
+    })
+}
+
 pub(super) fn aggregate_device_status(devices: &[DeviceInfo]) -> String {
     let connected = devices
         .iter()

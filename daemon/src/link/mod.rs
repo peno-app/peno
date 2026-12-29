@@ -306,6 +306,10 @@ enum LinkEvent {
         os: Option<String>,
         os_version: Option<String>,
     },
+    Latency {
+        link_id: u64,
+        rtt_ms: u32,
+    },
     Removed {
         link_id: u64,
         failure: Option<Failure>,
@@ -324,6 +328,8 @@ struct DeviceRuntime {
     last_connected_at_ms: Option<i64>,
     last_failure: Option<FailureKind>,
     transport: Option<String>,
+    latency_ms: Option<u32>,
+    latency_at_ms: Option<i64>,
 }
 
 fn save_links_checked(dir: &std::path::Path, links: &[LinkRecord]) -> std::io::Result<()> {
@@ -631,6 +637,8 @@ impl Runtime {
                     last_connected_at_ms,
                     last_failure,
                     transport: runtime.and_then(|item| item.transport.clone()),
+                    latency_ms: runtime.and_then(|item| item.latency_ms),
+                    latency_at_ms: runtime.and_then(|item| item.latency_at_ms),
                 }
             })
             .collect();
@@ -850,6 +858,8 @@ impl Runtime {
                 }
                 let runtime = self.device_states.entry(link_id).or_default();
                 runtime.state = state;
+                runtime.latency_ms = None;
+                runtime.latency_at_ms = None;
                 if let Some(transport) = transport {
                     runtime.transport = Some(transport);
                 }
@@ -882,6 +892,17 @@ impl Runtime {
                 };
                 runtime.reconnect_attempts = 0;
                 runtime.last_failure = None;
+                self.publish_devices();
+            }
+            LinkEvent::Latency { link_id, rtt_ms } => {
+                let Some(runtime) = self.device_states.get_mut(&link_id) else {
+                    return;
+                };
+                if runtime.state != DeviceState::Online {
+                    return;
+                }
+                runtime.latency_ms = Some(rtt_ms);
+                runtime.latency_at_ms = Some(now_ms());
                 self.publish_devices();
             }
             LinkEvent::DeviceIdentity {

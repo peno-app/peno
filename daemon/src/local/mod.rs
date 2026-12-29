@@ -163,6 +163,12 @@ pub struct DeviceInfo {
     pub last_failure: Option<FailureKind>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transport: Option<String>,
+    /// Latest phone-reported application RTT, cleared on disconnect or transport switch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latency_ms: Option<u32>,
+    /// Local receipt time of `latency_ms`, for freshness checks in clients.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latency_at_ms: Option<i64>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -695,6 +701,8 @@ mod tests {
         assert!(info.os.is_none());
         assert!(info.os_version.is_none());
         assert!(info.last_connected_at_ms.is_none());
+        assert!(info.latency_ms.is_none());
+        assert!(info.latency_at_ms.is_none());
     }
 
     #[tokio::test]

@@ -7,7 +7,22 @@ fn app_v2_round_trips() {
         let expected: Value = serde_json::from_str(line).unwrap();
         let query = serde_json::from_str::<Query>(line);
         let update = serde_json::from_str::<Update>(line);
-        let actual = if expected.get("type").is_some() {
+        let actual = if expected.get("type") == Some(&Value::from("pong")) {
+            assert!(query.is_err(), "{line}");
+            assert!(update.is_err(), "{line}");
+            assert!(
+                serde_json::from_str::<peno_protocol::app::HostFrame>(line).is_err(),
+                "pong is host-to-phone only: {line}"
+            );
+            serde_json::to_value(
+                serde_json::from_str::<peno_protocol::app::HostOut>(line).unwrap(),
+            )
+            .unwrap()
+        } else if expected.get("type").is_some() {
+            assert!(
+                serde_json::from_str::<peno_protocol::app::HostOut>(line).is_err(),
+                "phone frames are phone-to-host only: {line}"
+            );
             serde_json::to_value(
                 serde_json::from_str::<peno_protocol::app::HostFrame>(line).unwrap(),
             )
@@ -362,4 +377,68 @@ fn updates_reject_unexpected_fields_and_bad_views() {
     for line in cases {
         assert!(serde_json::from_str::<Update>(&line).is_err(), "{line}");
     }
+}
+
+
+#[test]
+fn latency_frames_round_trip_strictly() {
+    use peno_protocol::app::{HostEvent, HostFrame, HostOut, PhoneFrame};
+    let ping = PhoneFrame::Ping { id: 1 };
+    assert_eq!(
+        serde_json::to_value(&ping).unwrap(),
+        serde_json::json!({"type": "ping", "id": 1})
+    );
+    let report = PhoneFrame::LatencyReport { rtt_ms: 12 };
+    assert_eq!(
+        serde_json::to_value(&report).unwrap(),
+        serde_json::json!({"type": "latency_report", "rtt_ms": 12})
+    );
+    let pong = HostEvent::Pong { id: 1 };
+    assert_eq!(
+        serde_json::to_value(&pong).unwrap(),
+        serde_json::json!({"type": "pong", "id": 1})
+    );
+    assert_eq!(
+        serde_json::from_str::<HostOut>(r#"{"reply":0,"view":{"type":"error","reason":"busy"}}"#).unwrap(),
+        HostOut::Update(Update {
+            reply: 0,
+            view: peno_protocol::app::View::Error {
+                reason: peno_protocol::app::Problem::Busy,
+            },
+        })
+    );
+    for invalid in [
+        r#"{"type":"ping"}"#,
+        r#"{"type":"ping","id":1,"extra":true}"#,
+        r#"{"type":"latency_report","rtt_ms":-1}"#,
+        r#"{"type":"latency_report","rtt_ms":12.5}"#,
+        r#"{"type":"latency_report","rtt_ms":12,"extra":true}"#,
+        r#"{"type":"pong"}"#,
+        r#"{"type":"pong","id":1,"extra":true}"#,
+    ] {
+        assert!(
+            serde_json::from_str::<HostFrame>(invalid).is_err(),
+            "HostFrame accepted {invalid}"
+        );
+        assert!(
+            serde_json::from_str::<HostOut>(invalid).is_err(),
+            "HostOut accepted {invalid}"
+        );
+    }
+}
+
+#[test]
+fn capabilities_default_latency_to_false_for_older_hosts() {
+    let caps: peno_protocol::app::Capabilities = serde_json::from_str(
+        r#"{"stop":true,"approvals":true,"allow_always":true,"queue":true,"controls":true,"manage":true}"#,
+    )
+    .unwrap();
+    assert!(!caps.latency);
+    let encoded = serde_json::to_value(caps).unwrap();
+    assert!(encoded.get("latency").is_none());
+    let enabled = peno_protocol::app::Capabilities {
+        latency: true,
+        ..Default::default()
+    };
+    assert_eq!(serde_json::to_value(enabled).unwrap()["latency"], true);
 }

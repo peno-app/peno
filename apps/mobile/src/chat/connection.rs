@@ -482,6 +482,7 @@ impl Chat {
         self.forget_active();
         self.reconnect.set(None);
         self.transport.set(None);
+        self.latency.set(None);
         self.clear_diag();
         self.reset_view();
         self.pending.set(false);
@@ -504,6 +505,7 @@ impl Chat {
         self.forget_active();
         self.reconnect.set(None);
         self.transport.set(None);
+        self.latency.set(None);
         self.clear_diag();
         self.reset_view();
         self.pending.set(false);
@@ -542,6 +544,7 @@ impl Chat {
                             attempt += 1;
                             let retry_ms = retry.as_millis() as u64;
                             self.phase.set(Phase::Reconnecting);
+                            self.latency.set(None);
                             self.reconnect.set(Some(ReconnectState {
                                 attempt,
                                 last_error: Some(err),
@@ -579,6 +582,7 @@ impl Chat {
             self.relay_push.set(None);
             self.registered.set(false);
             self.transport.set(None);
+            self.latency.set(None);
             if self.complete_switch() {
                 return;
             }
@@ -602,6 +606,7 @@ impl Chat {
                     attempt += 1;
                     let retry_ms = retry.as_millis() as u64;
                     self.phase.set(Phase::Reconnecting);
+                    self.latency.set(None);
                     self.commands.replace(None);
                     self.pending.set(false);
                     self.reconnect.set(Some(ReconnectState {
@@ -692,6 +697,7 @@ impl Chat {
         link: &mut probe::Phone,
         stop: &mut oneshot::Receiver<()>,
     ) -> ServeEnd {
+        self.latency.set(None);
         let (tx, mut rx) = mpsc::channel(1);
         self.commands.replace(Some(tx));
         // A restarted daemon can reuse numeric workspace and session IDs.
@@ -731,7 +737,9 @@ impl Chat {
         }
         let mut requests = LinkRequests::default();
         let mut deadline = tokio::time::Instant::now() + REQUEST_TIMEOUT;
+        let mut probe = latency::Probe::new(tokio::time::Instant::now());
         loop {
+            let wake = probe.next_wake(tokio::time::Instant::now());
             tokio::select! {
                 biased;
                 _ = &mut *stop => {
@@ -789,9 +797,23 @@ impl Chat {
                     }
                     deadline = tokio::time::Instant::now() + REQUEST_TIMEOUT;
                 }
-                result = link.recv() => {
+                result = link.recv_event() => {
                     let update = match result {
-                        Ok(update) => update,
+                        Ok(probe::app::HostOut::Update(update)) => update,
+                        Ok(probe::app::HostOut::Event(probe::app::HostEvent::Pong { id })) => {
+                            if let Some(median) = probe.on_pong(id, tokio::time::Instant::now()) {
+                                self.latency.set(Some(median));
+                                if let Err(err) = link
+                                    .send_aux(&probe::app::PhoneFrame::LatencyReport { rtt_ms: median })
+                                    .await
+                                {
+                                    self.commands.replace(None);
+                                    self.pending.set(false);
+                                    return link_failure_end(err);
+                                }
+                            }
+                            continue;
+                        }
                         Err(err) => {
                             self.commands.replace(None);
                             self.pending.set(false);
@@ -842,6 +864,23 @@ impl Chat {
                                     self.flush_navigation();
                                 });
                             }
+                            if self.capabilities.with_untracked(|caps| caps.latency) {
+                                probe.enable(tokio::time::Instant::now());
+                            }
+                        }
+                    }
+                }
+                _ = tokio::time::sleep_until(wake) => {
+                    for action in probe.tick(tokio::time::Instant::now()) {
+                        match action {
+                            latency::ProbeAction::SendPing(id) => {
+                                if let Err(err) = link.send_aux(&probe::app::PhoneFrame::Ping { id }).await {
+                                    self.commands.replace(None);
+                                    self.pending.set(false);
+                                    return link_failure_end(err);
+                                }
+                            }
+                            latency::ProbeAction::Clear => self.latency.set(None),
                         }
                     }
                 }
@@ -879,6 +918,7 @@ mod tests {
             attachments: false,
             skills: false,
             quotas: false,
+            latency: false,
         }
     }
 

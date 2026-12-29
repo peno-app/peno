@@ -68,6 +68,7 @@ impl Chat {
         let active = move || self.devices.with(|d| d.active == Some(id));
         let online = move || active() && self.phase.get() == Phase::Online;
         let label = move || entry.with(Device::label);
+        let latency = move || if online() { self.latency.get() } else { None };
         let detail = move || {
             let route = if online() && self.transport.get() == Some(probe::link::Transport::Direct)
             {
@@ -84,12 +85,16 @@ impl Chat {
             };
             format!("{route} · {status}")
         };
+        let full_detail = move || match latency() {
+            Some(ms) => format!("{} · {ms} ms", detail()),
+            None => detail(),
+        };
         let select = row_control(&format!("desktop-{id}"))
             .accessibility_label(move || {
                 Some(if active() {
-                    format!("{} · {} · {}", label(), i18n::current_desktop(), detail()).into()
+                    format!("{} · {} · {}", label(), i18n::current_desktop(), full_detail()).into()
                 } else {
-                    format!("{} · {}", label(), detail()).into()
+                    format!("{} · {}", label(), full_detail()).into()
                 })
             })
             .flex_1()
@@ -129,9 +134,43 @@ impl Chat {
                             .number_of_lines(2),
                     )
                     .child(
-                        text(detail)
-                            .text_sm()
-                            .text_color(move || if online() { GREEN } else { MUTED }),
+                        view()
+                            .flex_row()
+                            .flex_wrap()
+                            .items_center()
+                            .child(
+                                text(detail)
+                                    .text_sm()
+                                    .text_color(move || if online() { GREEN } else { MUTED }),
+                            )
+                            .child(when(
+                                move || latency().is_some(),
+                                move || {
+                                    view()
+                                        .flex_row()
+                                        .items_center()
+                                        .child(
+                                            text(" · ")
+                                                .text_sm()
+                                                .text_color(move || {
+                                                    if online() { GREEN } else { MUTED }
+                                                }),
+                                        )
+                                        .child(
+                                            text(move || {
+                                                latency()
+                                                    .map(|ms| format!("{ms} ms"))
+                                                    .unwrap_or_default()
+                                            })
+                                            .test_id(&format!("desktop-latency-{id}"))
+                                            .text_sm()
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(move || {
+                                                latency().map(latency_color).unwrap_or(MUTED)
+                                            }),
+                                        )
+                                },
+                            )),
                     ),
             );
         view()
@@ -632,5 +671,15 @@ fn lang_test_id(lang: peno_chat_presentation::speech::SpeechLanguage) -> &'stati
         EnglishUs => "voice-lang-option-en-US",
         Japanese => "voice-lang-option-ja-JP",
         Korean => "voice-lang-option-ko-KR",
+    }
+}
+
+
+fn latency_color(ms: u32) -> AdaptiveColor {
+    use peno_chat_presentation::latency::{LatencyQuality, latency_quality};
+    match latency_quality(ms) {
+        LatencyQuality::Good => GREEN,
+        LatencyQuality::Fair => AMBER,
+        LatencyQuality::Poor => RED,
     }
 }

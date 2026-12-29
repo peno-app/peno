@@ -16,6 +16,8 @@ fn device(link_id: u64, name: Option<&str>, alias: Option<&str>, phase: DevicePh
         last_connected_at_ms: None,
         last_failure: None,
         transport: None,
+        latency_ms: None,
+        latency_at_ms: None,
     }
 }
 
@@ -124,4 +126,41 @@ fn aggregate_status_counts_devices_by_verdict() {
         aggregate_device_status(&devices),
         "1 connected · 1 reconnecting · 1 offline"
     );
+}
+
+
+#[test]
+fn latency_only_shows_while_connected_and_fresh() {
+    use peno_chat_presentation::latency::LatencyQuality;
+    let now = 1_700_000_000_000;
+    let mut device = device(1, Some("Work iPhone"), None, DevicePhase::Connected);
+    assert_eq!(device_latency_text(&device, now), None);
+    device.latency_ms = Some(10);
+    device.latency_at_ms = Some(now - 1_000);
+    assert_eq!(device_latency_text(&device, now).as_deref(), Some("10 ms"));
+    assert_eq!(
+        device_latency_quality(&device, now),
+        Some(LatencyQuality::Good)
+    );
+
+    device.latency_ms = Some(120);
+    assert_eq!(
+        device_latency_quality(&device, now),
+        Some(LatencyQuality::Fair)
+    );
+    device.latency_ms = Some(320);
+    assert_eq!(
+        device_latency_quality(&device, now),
+        Some(LatencyQuality::Poor)
+    );
+
+    device.latency_ms = Some(10);
+    device.latency_at_ms = Some(now - 16_000);
+    assert_eq!(device_latency_text(&device, now), None);
+    assert_eq!(device_latency_quality(&device, now), None);
+
+    device.latency_at_ms = Some(now);
+    device.state = DeviceState::Reconnecting;
+    device.phase = DevicePhase::Retrying;
+    assert_eq!(device_latency_text(&device, now), None);
 }

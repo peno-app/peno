@@ -167,6 +167,8 @@ pub async fn serve_until<S: Future<Output = ()>>(dir: PathBuf, shutdown: S) -> s
             last_connected_at_ms: None,
             last_failure: None,
             transport: None,
+            latency_ms: None,
+            latency_at_ms: None,
         })
         .collect();
     let (devices_tx, devices_rx) = watch::channel(initial_devices);

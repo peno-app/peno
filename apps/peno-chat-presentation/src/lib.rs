@@ -1,6 +1,7 @@
 //! Presentation rules shared by the two chat clients, independent of UI state and transport.
 mod i18n;
 pub mod labels;
+pub mod latency;
 pub mod rules;
 pub mod speech;
 

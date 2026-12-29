@@ -346,8 +346,8 @@ workspace, even when summaries for other workspaces are visible.
 Desktop sends `{reply, view}`. `reply` echoes the request ID or is zero for initial and changed
 snapshots. The mobile client scopes multiple saved desktop pairings and drafts locally.
 Workspace, session and conversation views carry `capabilities` (`stop`, `approvals`,
-`allow_always`, `queue`, `controls`, `manage`, `attachments`, `skills`); the phone disables
-actions whose flag is false. `sessions` carries the selectable `agents`, shows up to 96
+`allow_always`, `queue`, `controls`, `manage`, `attachments`, `skills`, `quotas`, `latency`); the
+phone disables actions whose flag is false and only samples latency when `latency` is true. `sessions` carries the selectable `agents`, shows up to 96
 non-archived rows (pinned first, then most recently active), and each row has `pinned`. A
 session's `agent` is the desktop display name. Its optional `agent_id` is the stable provider ID.
 Provider icons are client presentation assets and never travel in Link v2 application frames:
@@ -386,6 +386,24 @@ carries the selected action text (for example, a command or path), including whi
 breaks. Only the row header shortens this text. The action and output both count toward the frame
 budget. A step that does not fit after newer messages moves intact to the next history page
 instead of losing its beginning.
+
+### Link latency probing
+
+When `capabilities.latency` is true, the phone may send out-of-band reliable frames inside the
+Noise session while connected. Neither frame consumes a command ID or the single outstanding
+request slot. `{type: "ping", id}` carries a positive probe ID that increases per connection. The
+host answers immediately with `{type: "pong", id}` — a host-to-phone frame parallel to `Update`,
+never wrapped in a `View` — without dispatching through the session engine. The phone times the
+round trip with its own monotonic clock, so the measurement needs no clock synchronization
+between endpoints. It covers the active transport end to end (LAN direct or relay) plus link
+scheduling.
+
+The phone sends `{type: "latency_report", rtt_ms}` with the integer millisecond median it
+currently displays (last five valid samples). The host records it only when `rtt_ms <= 60000`,
+updates the paired device row, and clears the value on disconnect, reconnect or transport switch;
+it is not persisted. Larger values and blank reports leave the stored value unchanged. Clients
+hide values older than 15 seconds. A missing capability means unsupported; strict app-frame
+readers must be upgraded together before a host advertises `latency`.
 
 ### Slash suggestions
 

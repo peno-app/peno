@@ -32,6 +32,7 @@ mod conversation;
 mod devices;
 use devices::{Devices, Target};
 mod index;
+mod latency;
 mod pairing;
 mod preview;
 use preview::{AttachmentView, Previews};
@@ -262,6 +263,7 @@ pub(super) struct Chat {
     relay_push: Signal<Option<bool>>,
     registered: Signal<bool>,
     transport: Signal<Option<probe::link::Transport>>,
+    latency: Signal<Option<u32>>,
     refresh: Stored<bool>,
     quotas: Signal<Vec<ProviderQuota>>,
     pending_usage: Signal<Vec<String>>,
@@ -374,6 +376,7 @@ impl Chat {
             relay_push: signal(None),
             registered: signal(false),
             transport: signal(None),
+            latency: signal(None),
             refresh: stored(false),
             quotas,
             pending_usage,

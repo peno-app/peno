@@ -351,6 +351,14 @@ impl<Out, In> Channel<Out, In> {
 }
 
 impl Phone {
+    /// Receive either a view update or an out-of-band host event such as a latency pong.
+    pub async fn recv_event(&mut self) -> Result<app::HostOut, Failure> {
+        if let Some(update) = self.pending.pop_front() {
+            return Ok(app::HostOut::Update(update));
+        }
+        serde_json::from_slice(&self.receive_bytes().await?).map_err(|_| Failure::Protocol)
+    }
+
     pub async fn send_aux(&mut self, frame: &app::PhoneFrame) -> Result<(), Failure> {
         self.send_bytes(&serde_json::to_vec(frame).map_err(|_| Failure::Protocol)?)
             .await
@@ -370,6 +378,14 @@ impl Phone {
             Response::PushRegistered {} => Ok(()),
             _ => Err(Failure::Protocol),
         }
+    }
+}
+
+impl Channel<app::Update, app::HostFrame> {
+    /// Send a host-to-phone event without wrapping it in a view update.
+    pub async fn send_event(&mut self, event: &app::HostEvent) -> Result<(), Failure> {
+        self.send_bytes(&serde_json::to_vec(event).map_err(|_| Failure::Protocol)?)
+            .await
     }
 }
 
@@ -816,6 +832,59 @@ mod tests {
         );
         assert_eq!(channel.receive_bytes().await.unwrap(), b"one");
         assert_eq!(channel.receive_bytes().await.unwrap(), b"two");
+        server.abort();
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn phone_recv_event_separates_pongs_from_updates() {
+        let (sender, receiver) = noise_pair();
+        let frames = seal_messages(
+            sender,
+            &[
+                r#"{"type":"pong","id":7}"#,
+                r#"{"reply":0,"view":{"type":"error","reason":"busy"}}"#,
+            ],
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}/v2/ws", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let _ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+            std::future::pending::<()>().await;
+        });
+        let socket = relay::connect(&url).await.unwrap();
+        let relay = start_shared_relay(url, "token".into(), false, socket);
+        let route = relay.route("pair_1");
+        for payload in frames {
+            dispatch_relay_response(
+                &relay.inner,
+                Response::Data(Data {
+                    pairing_id: "pair_1".into(),
+                    payload,
+                    droppable: None,
+                }),
+            );
+        }
+        let mut channel = Phone::from_parts(
+            Wire::SharedRelay { relay, route },
+            "pair_1".into(),
+            receiver,
+            false,
+            None,
+        );
+        assert_eq!(
+            channel.recv_event().await.unwrap(),
+            app::HostOut::Event(app::HostEvent::Pong { id: 7 })
+        );
+        assert_eq!(
+            channel.recv_event().await.unwrap(),
+            app::HostOut::Update(app::Update {
+                reply: 0,
+                view: app::View::Error {
+                    reason: app::Problem::Busy,
+                },
+            })
+        );
         server.abort();
     }
 

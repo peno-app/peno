@@ -531,6 +531,64 @@ async fn lan_direct_pair_resume_and_revoke() {
     assert_eq!(identified[0].os.as_deref(), Some("iOS"));
     assert_eq!(identified[0].os_version.as_deref(), Some("18.1"));
 
+    use peno_protocol::app::{HostEvent, HostOut, PhoneFrame};
+    paired
+        .send_aux(&PhoneFrame::Ping { id: 1 })
+        .await
+        .unwrap();
+    timeout(Duration::from_secs(5), async {
+        loop {
+            match paired.recv_event().await.unwrap() {
+                HostOut::Event(HostEvent::Pong { id: 1 }) => break,
+                _ => continue,
+            }
+        }
+    })
+    .await
+    .expect("host must answer ping without waiting for the engine");
+    paired
+        .send_aux(&PhoneFrame::LatencyReport { rtt_ms: 12 })
+        .await
+        .unwrap();
+    let measured = timeout(Duration::from_secs(5), async {
+        loop {
+            if let ServerMessage::Devices { devices } = read_desktop(&mut lines).await
+                && devices
+                    .first()
+                    .is_some_and(|device| device.latency_ms == Some(12))
+            {
+                break devices;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert!(measured[0].latency_at_ms.is_some());
+    paired
+        .send_aux(&PhoneFrame::LatencyReport {
+            rtt_ms: peno_protocol::app::MAX_LATENCY_MS + 1,
+        })
+        .await
+        .unwrap();
+    paired
+        .send_aux(&PhoneFrame::LatencyReport { rtt_ms: 24 })
+        .await
+        .unwrap();
+    let updated = timeout(Duration::from_secs(5), async {
+        loop {
+            if let ServerMessage::Devices { devices } = read_desktop(&mut lines).await
+                && devices
+                    .first()
+                    .is_some_and(|device| device.latency_ms == Some(24))
+            {
+                break devices;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(updated[0].latency_ms, Some(24));
+
     send_line(
         &mut desktop,
         &DesktopMessage::SetAlias {

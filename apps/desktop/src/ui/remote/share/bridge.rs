@@ -178,7 +178,7 @@ impl Share {
             let owner = self.owner;
             owner.run(|| {
                 spawn(async move {
-                    let mut ticker = tokio::time::interval(Duration::from_secs(60));
+                    let mut ticker = tokio::time::interval(Duration::from_secs(5));
                     ticker.tick().await;
                     loop {
                         ticker.tick().await;

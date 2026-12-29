@@ -76,3 +76,6 @@
 {"id":38,"command":{"type":"refresh_workspace_icon","workspace":1}}
 {"id":39,"command":{"type":"load_workspace_icon","workspace":1,"hash":"0000000000000000000000000000000000000000000000000000000000000000"}}
 {"reply":39,"view":{"type":"workspace_icon","workspace":1,"hash":"0000000000000000000000000000000000000000000000000000000000000000","mime":"image/png","data":"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="}}
+{"type":"ping","id":1}
+{"type":"latency_report","rtt_ms":12}
+{"type":"pong","id":1}

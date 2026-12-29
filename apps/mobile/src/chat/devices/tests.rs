@@ -344,3 +344,34 @@ fn direct_only_credentials_use_direct_endpoint_and_skip_relay_tokens() {
     assert_eq!(saved.last_direct.as_deref(), Some(second));
     assert_eq!(devices.entries.len(), 1);
 }
+
+
+#[test]
+fn connected_desktop_shows_latency_and_hides_it_when_unpaired_or_offline() -> Result<(), String> {
+    #[component]
+    fn LatencyHarness() -> impl IntoElement {
+        let routes = signal(vec![Route::Devices]);
+        let chat = Chat::new(routes);
+        chat.devices.update(|d| {
+            d.add(credentials("t1", "peer-1"));
+            d.add(credentials("t2", "peer-2"));
+        });
+        chat.phase.set(Phase::Online);
+        chat.transport
+            .set(Some(probe::link::Transport::Direct));
+        chat.latency.set(Some(12));
+        view()
+            .flex_1()
+            .child(nav_stack().flex_1().w_full().child(chat.devices_page()))
+    }
+
+    let mut app =
+        nsh_testing::Headless::start(nsh_engine::EngineConfig::new(nsh_testing::windowed_root::<
+            LatencyHarness,
+        >()))
+        .map_err(|e| e.to_string())?;
+    app.wait_for("id:desktop-latency-2")?;
+    app.wait_for("text:12 ms")?;
+    assert!(!app.shows("id:desktop-latency-1"));
+    Ok(())
+}
