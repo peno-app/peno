@@ -7,10 +7,10 @@ use nsh_engine::EngineConfig;
 use std::path::PathBuf;
 
 fn start_voice_app(tag: &str) -> (Headless, PathBuf, PathBuf) {
-    let log = std::env::temp_dir().join(format!("nsh-peno-{tag}-{}.log", std::process::id()));
-    let _ = std::fs::remove_file(&log);
-    let home = std::env::temp_dir().join(format!("nsh-peno-home-{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&home);
+    let tag = tag.replace(|c: char| !c.is_ascii_alphanumeric() && c != '-', "-");
+    let root = temp_dir(&format!("{tag}-root"));
+    let log = root.path().join(format!("{tag}.log"));
+    let home = root.path().join("home");
     std::fs::create_dir_all(&home).unwrap();
     unsafe {
         std::env::set_var("NSH_CLAUDE_BIN", fake_claude());
@@ -19,8 +19,7 @@ fn start_voice_app(tag: &str) -> (Headless, PathBuf, PathBuf) {
         std::env::set_var("NSH_PENO_HOME", &home);
         std::env::set_var("NSH_FAKE_CLAUDE_LOG", &log);
     }
-    let project = std::env::temp_dir().join(format!("nsh-peno-proj-{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&project);
+    let project = root.path().join("project");
     std::fs::create_dir_all(&project).unwrap();
     let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
     config.viewport = Size {
@@ -34,6 +33,7 @@ fn start_voice_app(tag: &str) -> (Headless, PathBuf, PathBuf) {
         Headless::start(config)
     }
     .expect("start headless app");
+    app.keep_temp(root);
     app.on_open_dialog(vec![project.clone()]).unwrap();
 
     app.wait_for("Open Folder").unwrap();

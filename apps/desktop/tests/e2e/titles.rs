@@ -8,13 +8,12 @@ use nsh_engine::EngineConfig;
 #[test]
 fn manual_regenerate_title_uses_provider_and_persists() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let data_dir =
-        std::env::temp_dir().join(format!("nsh-peno-title-regen-{}", std::process::id()));
+    let data_dir = temp_dir("title-regen");
     let _ = std::fs::remove_dir_all(&data_dir);
     std::fs::create_dir_all(&data_dir).unwrap();
     let project = data_dir.join("project");
     std::fs::create_dir_all(&project).unwrap();
-    let log = std::env::temp_dir().join(format!("nsh-peno-title-regen-{}.log", std::process::id()));
+    let log = temp_log("title-regen");
     let _ = std::fs::remove_file(&log);
     unsafe {
         std::env::set_var("NSH_CLAUDE_BIN", fake_claude());
@@ -39,7 +38,7 @@ fn manual_regenerate_title_uses_provider_and_persists() {
             width: px(1180.0),
             height: px(780.0),
         };
-        config.data_dir = Some(data_dir.clone());
+        config.data_dir = Some(data_dir.to_path_buf());
         prepare_desktop_engine_config(&mut config);
         Headless::start(config).expect("start headless app")
     };
@@ -153,12 +152,12 @@ fn manual_regenerate_title_works_for_every_provider() {
 #[test]
 fn auto_title_refinement_is_off_by_default_and_can_be_enabled() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let data_dir = std::env::temp_dir().join(format!("nsh-peno-title-auto-{}", std::process::id()));
+    let data_dir = temp_dir("title-auto");
     let _ = std::fs::remove_dir_all(&data_dir);
     std::fs::create_dir_all(&data_dir).unwrap();
     let project = data_dir.join("project");
     std::fs::create_dir_all(&project).unwrap();
-    let log = std::env::temp_dir().join(format!("nsh-peno-title-auto-{}.log", std::process::id()));
+    let log = temp_log("title-auto");
     let _ = std::fs::remove_file(&log);
     unsafe {
         std::env::set_var("NSH_CLAUDE_BIN", fake_claude());
@@ -183,7 +182,7 @@ fn auto_title_refinement_is_off_by_default_and_can_be_enabled() {
             width: px(1180.0),
             height: px(780.0),
         };
-        config.data_dir = Some(data_dir.clone());
+        config.data_dir = Some(data_dir.to_path_buf());
         prepare_desktop_engine_config(&mut config);
         Headless::start(config).expect("start headless app")
     };
@@ -286,8 +285,7 @@ fn manual_regenerate_title_failure_keeps_title() {
 #[test]
 fn session_rename_from_menu_persists() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let data_dir =
-        std::env::temp_dir().join(format!("nsh-peno-session-rename-{}", std::process::id()));
+    let data_dir = temp_dir("session-rename");
     let _ = std::fs::remove_dir_all(&data_dir);
     std::fs::create_dir_all(&data_dir).unwrap();
     let project = data_dir.join("project");
@@ -313,7 +311,7 @@ fn session_rename_from_menu_persists() {
             width: px(1180.0),
             height: px(780.0),
         };
-        config.data_dir = Some(data_dir.clone());
+        config.data_dir = Some(data_dir.to_path_buf());
         prepare_desktop_engine_config(&mut config);
         Headless::start(config).expect("start headless app")
     };

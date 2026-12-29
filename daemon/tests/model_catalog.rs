@@ -7,6 +7,8 @@ use peno_daemon::agent::provider::ProviderKind;
 use peno_daemon::state::Store;
 use serde_json::json;
 
+mod common;
+
 static TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 struct EnvGuard {
@@ -37,19 +39,14 @@ impl Drop for EnvGuard {
     }
 }
 
-fn fixture() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/fake-pi.py")
+fn fixture(name: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../tests/fixtures")
+        .join(name)
 }
 
-fn temp_root(tag: &str) -> PathBuf {
-    let root = std::env::temp_dir().join(format!(
-        "peno-model-catalog-{tag}-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
+fn temp_root(tag: &str) -> common::TestTemp {
+    let root = common::temp_dir(&format!("model-catalog-{tag}"));
     std::fs::create_dir_all(root.join("home")).unwrap();
     std::fs::create_dir_all(root.join("project")).unwrap();
     root
@@ -60,7 +57,22 @@ fn spawn_store(root: &Path, log: &Path) -> EnvGuard {
     env.set("NSH_PENO_NO_STATE", "1");
     env.set("NSH_PENO_HOME", root.join("data"));
     env.set("HOME", root.join("home"));
-    env.set("NSH_PI_BIN", fixture());
+    // Never execute the real agent CLIs on the developer machine: any of them
+    // can spawn updater processes that outlive the test and write to `HOME`.
+    for (key, script) in [
+        ("NSH_CLAUDE_BIN", "fake-claude.py"),
+        ("NSH_PI_BIN", "fake-pi.py"),
+        ("NSH_CODEX_BIN", "fake-codex.py"),
+        ("NSH_QODER_BIN", "fake-qoder.py"),
+        ("NSH_CODEBUDDY_BIN", "fake-codebuddy.py"),
+        ("NSH_ANTIGRAVITY_BIN", "fake-antigravity.py"),
+        ("NSH_COMMAND_CODE_BIN", "fake-command-code.py"),
+        ("NSH_OPENCODE_BIN", "fake-opencode.py"),
+        ("NSH_DSH_BIN", "fake-dsh.py"),
+        ("NSH_FX_BIN", "fake-fx.py"),
+    ] {
+        env.set(key, fixture(script));
+    }
     env.set("NSH_FAKE_PI_LOG", log);
     env.remove("NSH_FAKE_PI_MODELS");
     env

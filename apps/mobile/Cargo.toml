@@ -29,6 +29,7 @@ objc2 = "0.6"
 objc2-ui-kit = { version = "0.3.2", default-features = false, features = ["std", "UIDevice"] }
 
 [dev-dependencies]
+tempfile = "3"
 qrcode = "0.15"
 nsh-engine = { version = "0.11", default-features = false, features = ["updater"] }
 nsh-testing = { version = "0.11", default-features = false }

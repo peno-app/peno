@@ -61,8 +61,7 @@ fn folder_picker_handles_cancel_and_rejected_paths_before_retry() -> Result<(), 
 #[test]
 fn workspace_builtin_icon_persists_across_restarts() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let data_dir =
-        std::env::temp_dir().join(format!("nsh-peno-workspace-icon-{}", std::process::id()));
+    let data_dir = temp_dir("workspace-icon");
     let _ = std::fs::remove_dir_all(&data_dir);
     std::fs::create_dir_all(&data_dir).unwrap();
     let project = data_dir.join("project");
@@ -88,7 +87,7 @@ fn workspace_builtin_icon_persists_across_restarts() {
             width: px(1180.0),
             height: px(780.0),
         };
-        config.data_dir = Some(data_dir.clone());
+        config.data_dir = Some(data_dir.to_path_buf());
         prepare_desktop_engine_config(&mut config);
         Headless::start(config).expect("start headless app")
     };
@@ -129,10 +128,7 @@ fn workspace_builtin_icon_persists_across_restarts() {
 #[test]
 fn workspace_icon_uploads_a_local_image() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let data_dir = std::env::temp_dir().join(format!(
-        "nsh-peno-workspace-icon-upload-{}",
-        std::process::id()
-    ));
+    let data_dir = temp_dir("workspace-icon-upload");
     let _ = std::fs::remove_dir_all(&data_dir);
     std::fs::create_dir_all(&data_dir).unwrap();
     let project = data_dir.join("project");
@@ -169,7 +165,7 @@ fn workspace_icon_uploads_a_local_image() {
         width: px(1180.0),
         height: px(780.0),
     };
-    config.data_dir = Some(data_dir.clone());
+    config.data_dir = Some(data_dir.to_path_buf());
     let mut app = {
         prepare_desktop_engine_config(&mut config);
         Headless::start(config)
@@ -205,8 +201,7 @@ fn workspace_icon_uploads_a_local_image() {
 #[test]
 fn restored_history_loads_in_background() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let data_dir =
-        std::env::temp_dir().join(format!("nsh-peno-history-data-{}", std::process::id()));
+    let data_dir = temp_dir("history-data");
     let _ = std::fs::remove_dir_all(&data_dir);
     std::fs::create_dir_all(&data_dir).unwrap();
     let project = data_dir.join("project");
@@ -263,7 +258,7 @@ fn restored_history_loads_in_background() {
         width: px(1180.0),
         height: px(780.0),
     };
-    config.data_dir = Some(data_dir.clone());
+    config.data_dir = Some(data_dir.to_path_buf());
     let mut app = {
         prepare_desktop_engine_config(&mut config);
         Headless::start(config)
@@ -306,7 +301,7 @@ fn restored_history_loads_in_background() {
         width: px(1180.0),
         height: px(780.0),
     };
-    config.data_dir = Some(data_dir.clone());
+    config.data_dir = Some(data_dir.to_path_buf());
     let mut app = {
         prepare_desktop_engine_config(&mut config);
         Headless::start(config)
@@ -323,8 +318,7 @@ fn restored_history_loads_in_background() {
 #[test]
 fn switching_sessions_opens_transcript_at_latest_without_animated_scroll() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let data_dir =
-        std::env::temp_dir().join(format!("nsh-peno-switch-scroll-{}", std::process::id()));
+    let data_dir = temp_dir("switch-scroll");
     let _ = std::fs::remove_dir_all(&data_dir);
     std::fs::create_dir_all(&data_dir).unwrap();
     let project = data_dir.join("project");
@@ -393,7 +387,7 @@ fn switching_sessions_opens_transcript_at_latest_without_animated_scroll() {
         width: px(1180.0),
         height: px(780.0),
     };
-    config.data_dir = Some(data_dir.clone());
+    config.data_dir = Some(data_dir.to_path_buf());
     let mut app = {
         prepare_desktop_engine_config(&mut config);
         Headless::start(config)
@@ -435,8 +429,7 @@ fn switching_sessions_opens_transcript_at_latest_without_animated_scroll() {
 #[test]
 fn workspace_delete_confirms_removes_from_sidebar_and_keeps_folder() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let data_dir =
-        std::env::temp_dir().join(format!("nsh-peno-workspace-delete-{}", std::process::id()));
+    let data_dir = temp_dir("workspace-delete");
     let _ = std::fs::remove_dir_all(&data_dir);
     std::fs::create_dir_all(&data_dir).unwrap();
     let alpha = data_dir.join("alpha");
@@ -465,7 +458,7 @@ fn workspace_delete_confirms_removes_from_sidebar_and_keeps_folder() {
             width: px(1180.0),
             height: px(780.0),
         };
-        config.data_dir = Some(data_dir.clone());
+        config.data_dir = Some(data_dir.to_path_buf());
         prepare_desktop_engine_config(&mut config);
         Headless::start(config).expect("start headless app")
     };

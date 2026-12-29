@@ -68,11 +68,8 @@ mod tests {
     use super::*;
     use crate::state::automations::model::{AutomationRunStatus, AutomationRunTrigger};
 
-    fn test_dir(tag: &str) -> PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("nsh-peno-automations-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        dir
+    fn test_dir(tag: &str) -> crate::test_support::TestTemp {
+        crate::test_support::temp_dir(&format!("automations-{tag}"))
     }
 
     fn run(id: u64, automation_id: AutomationId, status: AutomationRunStatus) -> AutomationRun {

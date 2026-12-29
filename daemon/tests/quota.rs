@@ -1,6 +1,8 @@
 //! Provider quota refresh through the daemon engine and snapshots.
 
-use std::path::{Path, PathBuf};
+mod common;
+
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -43,11 +45,8 @@ impl Drop for QuotaEnv {
     }
 }
 
-fn temp_dir(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("nsh-daemon-quota-{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+fn temp_dir(tag: &str) -> common::TestTemp {
+    common::temp_dir(&format!("daemon-quota-{tag}"))
 }
 
 fn credits_fixture(monthly_credits: f64) -> Value {
@@ -333,7 +332,7 @@ async fn engine_refreshes_quota_keeps_stale_windows_on_error_and_recovers() {
     write_auth(&auth);
     let server = MockServer::new(Reply::Ok(credits_fixture(3.9974811513)));
     let _env = configure_quota_env(&auth, &server.base).await;
-    let engine = EngineHandle::spawn(dir.clone()).unwrap();
+    let engine = EngineHandle::spawn(dir.to_path_buf()).unwrap();
 
     let ready = wait_for_quota(&engine, |quota| quota.status == QuotaStatus::Ready).await;
     assert_eq!(ready.plan.as_deref(), Some("Go"));
@@ -400,7 +399,7 @@ async fn configured_account_without_a_display_name_loads_fails_and_signs_out_on_
     let server = MockServer::new(Reply::Status(503, json!({"error":"down"})));
     server.set_credits_delay(Duration::from_millis(450));
     let _env = configure_quota_env(&auth, &server.base).await;
-    let engine = EngineHandle::spawn(dir.clone()).unwrap();
+    let engine = EngineHandle::spawn(dir.to_path_buf()).unwrap();
     let deadline = Instant::now() + Duration::from_secs(6);
     loop {
         let snapshot = engine.latest().await.unwrap();
@@ -459,7 +458,7 @@ async fn engine_omits_command_code_signed_out_card() {
     let auth = dir.join("missing-auth.json");
     let server = MockServer::new(Reply::Ok(credits_fixture(3.9974811513)));
     let _env = configure_quota_env(&auth, &server.base).await;
-    let engine = EngineHandle::spawn(dir.clone()).unwrap();
+    let engine = EngineHandle::spawn(dir.to_path_buf()).unwrap();
 
     let deadline = Instant::now() + Duration::from_secs(6);
     let mut last = None;
@@ -508,7 +507,7 @@ async fn provider_refresh_only_fetches_target_and_coalesces_repeats() {
         std::env::set_var("NSH_PENO_DSH_CREDENTIALS", &dsh);
         std::env::set_var("NSH_PENO_DEEPSEEK_API", &server.base);
     }
-    let engine = EngineHandle::spawn(dir.clone()).unwrap();
+    let engine = EngineHandle::spawn(dir.to_path_buf()).unwrap();
 
     wait_for_quota(&engine, |quota| quota.status == QuotaStatus::Ready).await;
     let dsh_ready = wait_for_provider(&engine, ProviderKind::Dsh, |quota| {
@@ -673,7 +672,7 @@ async fn engine_routes_quota_requests_through_configured_http_proxy() {
     let _env = configure_quota_env(&auth, "http://commandcode.invalid").await;
     // SAFETY: the quota integration tests are serialized by ENV.
     unsafe { std::env::remove_var("NSH_PENO_NO_STATE") };
-    let engine = EngineHandle::spawn(dir.clone()).unwrap();
+    let engine = EngineHandle::spawn(dir.to_path_buf()).unwrap();
 
     let ready = wait_for_quota(&engine, |quota| quota.status == QuotaStatus::Ready).await;
     assert_eq!(ready.plan.as_deref(), Some("Go"), "{ready:?}");

@@ -770,14 +770,7 @@ mod tests {
         use std::time::Instant;
 
         let _guard = crate::env_overrides::test_lock().await;
-        let base = std::env::temp_dir().join(format!(
-            "peno-daemon-blocking-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
+        let base = crate::test_support::temp_dir("daemon-blocking");
         let project = base.join("project");
         std::fs::create_dir_all(&project).unwrap();
         let git = base.join("slow-git.sh");

@@ -776,8 +776,6 @@ mod tests {
     use super::*;
     use crate::state::{BranchBlocker, BranchEnvironment, BranchSwitchError, GitCheckout};
     use std::path::Path;
-    use std::path::PathBuf;
-    use std::time::{SystemTime, UNIX_EPOCH};
 
     fn git(dir: &Path, args: &[&str]) {
         let output = std::process::Command::new("git")
@@ -793,13 +791,8 @@ mod tests {
         );
     }
 
-    fn temp_git_repo(tag: &str) -> PathBuf {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let dir =
-            std::env::temp_dir().join(format!("peno-api-git-{tag}-{}-{nanos}", std::process::id()));
+    fn temp_git_repo(tag: &str) -> crate::test_support::TestTemp {
+        let dir = crate::test_support::temp_dir(&format!("api-git-{tag}"));
         std::fs::create_dir_all(&dir).unwrap();
         git(&dir, &["init", "-b", "main"]);
         git(&dir, &["config", "user.email", "test@example.com"]);
@@ -828,7 +821,7 @@ mod tests {
             .run_until(async {
                 crate::compat::set_data_dir(Some(data_dir.clone()));
                 let store = Store::new();
-                assert!(store.add_workspace(repo.clone()));
+                assert!(store.add_workspace(repo.to_path_buf()));
                 let ws = store
                     .workspaces_signal()
                     .get_untracked()
@@ -942,14 +935,8 @@ mod tests {
             "NSH_CLAUDE_BIN".to_owned(),
             "/nonexistent-peno-test/claude".to_owned(),
         )]));
-        let dir = std::env::temp_dir().join(format!(
-            "{}-files-{}",
-            temp_git_repo("unused")
-                .file_name()
-                .unwrap()
-                .to_string_lossy(),
-            std::process::id()
-        ));
+        let repo = temp_git_repo("unused");
+        let dir = repo.child("files");
         std::fs::create_dir_all(dir.join("src")).unwrap();
         std::fs::write(dir.join("README.md"), "hi").unwrap();
         std::fs::write(dir.join("src/main.rs"), "fn main() {}").unwrap();
@@ -957,7 +944,7 @@ mod tests {
         tokio::task::LocalSet::new()
             .run_until(async {
                 let store = Store::new();
-                assert!(store.add_workspace(dir.clone()));
+                assert!(store.add_workspace(dir.to_path_buf()));
                 let workspace = store.workspaces_signal().get_untracked()[0];
                 let first = prepare_blocking(
                     &store,

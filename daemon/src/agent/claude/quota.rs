@@ -392,7 +392,6 @@ fn api_base() -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
 
     use serde_json::json;
 
@@ -402,12 +401,9 @@ mod tests {
 
     const NOW: u64 = 1_795_000_000_000;
 
-    fn temp_auth(tag: &str, value: Value) -> PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("peno-claude-quota-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join(".credentials.json");
+    fn temp_auth(tag: &str, value: Value) -> crate::test_support::TestPath {
+        let dir = crate::test_support::temp_dir(&format!("claude-quota-{tag}"));
+        let path = dir.child(".credentials.json");
         std::fs::write(&path, value.to_string()).unwrap();
         path
     }
@@ -526,7 +522,7 @@ mod tests {
     #[test]
     fn missing_credentials_are_signed_out() {
         let missing =
-            std::env::temp_dir().join(format!("peno-claude-quota-missing-{}", std::process::id()));
+            crate::test_support::temp_dir("claude-quota-missing").child(".credentials.json");
         let quota = fetch_from("http://127.0.0.1:9", &missing, NOW);
         assert_eq!(quota.error, Some(QuotaError::NotSignedIn));
 

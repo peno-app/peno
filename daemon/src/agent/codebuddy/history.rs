@@ -485,17 +485,12 @@ mod tests {
     #[test]
     fn encodes_project_dir_without_leading_dash() {
         assert_eq!(encode_project_dir(Path::new("/private/tmp")), "private-tmp");
-        let dir = std::env::temp_dir().join(format!("nsh-codebuddy-enc-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::test_support::temp_dir("codebuddy-enc");
         let encoded = encode_project_dir(&dir);
         assert!(!encoded.starts_with('-'), "{encoded}");
         assert!(!encoded.contains('/'), "{encoded}");
-        assert!(
-            encoded.ends_with(&format!("nsh-codebuddy-enc-{}", std::process::id())),
-            "{encoded}"
-        );
-        let _ = std::fs::remove_dir_all(&dir);
+        let name = dir.file_name().unwrap().to_string_lossy();
+        assert!(encoded.ends_with(&*name), "{encoded}");
     }
 
     #[test]

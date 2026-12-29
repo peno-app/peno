@@ -2,8 +2,6 @@
 //! approval -> deny -> stop, plus the Pi provider flow. Root `tests/fixtures/fake-claude.py`
 //! and `tests/fixtures/fake-pi.py` stand in for the real CLIs.
 
-use std::path::PathBuf;
-
 use nsh_core::prelude::*;
 use nsh_engine::EngineConfig;
 use nsh_testing::DialogAnswer;
@@ -282,11 +280,11 @@ fn stop_button_interrupts_a_running_turn() {
 #[test]
 fn persists_workspace_and_resumes_with_resume_flag() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let data_dir = std::env::temp_dir().join(format!("nsh-peno-data-{}", std::process::id()));
+    let data_dir = temp_dir("data");
     let _ = std::fs::remove_dir_all(&data_dir);
     std::fs::create_dir_all(&data_dir).unwrap();
-    let log1 = std::env::temp_dir().join(format!("nsh-peno-resume1-{}.log", std::process::id()));
-    let log2 = std::env::temp_dir().join(format!("nsh-peno-resume2-{}.log", std::process::id()));
+    let log1 = temp_log("resume1");
+    let log2 = temp_log("resume2");
     let _ = std::fs::remove_file(&log1);
     let _ = std::fs::remove_file(&log2);
     let project = data_dir.join("project");
@@ -296,7 +294,7 @@ fn persists_workspace_and_resumes_with_resume_flag() {
         std::env::remove_var("NSH_PENO_NO_STATE");
         std::env::set_var("NSH_FAKE_CLAUDE_LOG", &log1);
     }
-    let start = |log: &PathBuf| {
+    let start = |log: &std::path::Path| {
         unsafe {
             std::env::set_var("NSH_FAKE_CLAUDE_LOG", log);
         }
@@ -305,7 +303,7 @@ fn persists_workspace_and_resumes_with_resume_flag() {
             width: px(1180.0),
             height: px(780.0),
         };
-        config.data_dir = Some(data_dir.clone());
+        config.data_dir = Some(data_dir.to_path_buf());
         prepare_desktop_engine_config(&mut config);
         Headless::start(config).expect("start headless app")
     };

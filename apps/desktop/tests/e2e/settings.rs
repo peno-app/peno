@@ -145,8 +145,7 @@ fn with_mobile_session(
 ) {
     use nsh_app_peno_mobile::App as Phone;
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let daemon_dir =
-        std::env::temp_dir().join(format!("nsh-agent-daemon-{}-{tag}", std::process::id(),));
+    let daemon_dir = temp_dir(&format!("agent-daemon-{tag}"));
     let _ = std::fs::remove_dir_all(&daemon_dir);
     // Restore process-wide overrides even if a pairing assertion unwinds. Otherwise
     // subsequent fixture apps can silently attach to this test's daemon directory.
@@ -188,7 +187,8 @@ fn with_mobile_session(
             std::env::set_var("NSH_RELAY_URL", "ws://127.0.0.1:1/v2/ws");
         }
     }
-    let daemon = peno_daemon::local::spawn_background(daemon_dir.clone()).expect("start daemon");
+    let daemon =
+        peno_daemon::local::spawn_background(daemon_dir.to_path_buf()).expect("start daemon");
     let (mut desktop, project, _) = start_app(tag);
     setup(&project);
     desktop.wait_for("Open Folder").unwrap();
@@ -753,8 +753,7 @@ fn settings_shows_detected_agents_and_disabling_hides_from_composer() {
 fn agent_launch_overrides_persist_and_apply_to_sessions() {
     use std::os::unix::fs::PermissionsExt;
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let data_dir =
-        std::env::temp_dir().join(format!("nsh-peno-launch-override-{}", std::process::id()));
+    let data_dir = temp_dir("launch-override");
     let _ = std::fs::remove_dir_all(&data_dir);
     std::fs::create_dir_all(&data_dir).unwrap();
     let project = data_dir.join("project");
@@ -785,7 +784,7 @@ fn agent_launch_overrides_persist_and_apply_to_sessions() {
         width: px(1180.0),
         height: px(780.0),
     };
-    config.data_dir = Some(data_dir.clone());
+    config.data_dir = Some(data_dir.to_path_buf());
     let mut app = {
         prepare_desktop_engine_config(&mut config);
         Headless::start(config)
@@ -851,8 +850,7 @@ fn agent_launch_overrides_persist_and_apply_to_sessions() {
 #[test]
 fn disabled_agent_persists_across_restarts() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let data_dir =
-        std::env::temp_dir().join(format!("nsh-peno-settings-data-{}", std::process::id()));
+    let data_dir = temp_dir("settings-data");
     let _ = std::fs::remove_dir_all(&data_dir);
     std::fs::create_dir_all(&data_dir).unwrap();
     let project = data_dir.join("project");
@@ -870,7 +868,7 @@ fn disabled_agent_persists_across_restarts() {
             width: px(1180.0),
             height: px(780.0),
         };
-        config.data_dir = Some(data_dir.clone());
+        config.data_dir = Some(data_dir.to_path_buf());
         prepare_desktop_engine_config(&mut config);
         Headless::start(config).expect("start headless app")
     };
@@ -913,8 +911,7 @@ fn disabled_agent_persists_across_restarts() {
 #[test]
 fn default_agent_for_new_sessions_can_be_set_and_persists() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let data_dir =
-        std::env::temp_dir().join(format!("nsh-peno-default-data-{}", std::process::id()));
+    let data_dir = temp_dir("default-data");
     let _ = std::fs::remove_dir_all(&data_dir);
     std::fs::create_dir_all(&data_dir).unwrap();
     let project = data_dir.join("project");
@@ -932,7 +929,7 @@ fn default_agent_for_new_sessions_can_be_set_and_persists() {
             width: px(1180.0),
             height: px(780.0),
         };
-        config.data_dir = Some(data_dir.clone());
+        config.data_dir = Some(data_dir.to_path_buf());
         prepare_desktop_engine_config(&mut config);
         Headless::start(config).expect("start headless app")
     };
@@ -973,18 +970,12 @@ fn default_agent_for_new_sessions_can_be_set_and_persists() {
 #[test]
 fn default_model_for_new_sessions_follows_agent_and_persists() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let data_dir = std::env::temp_dir().join(format!(
-        "nsh-peno-default-model-data-{}",
-        std::process::id()
-    ));
+    let data_dir = temp_dir("default-model-data");
     let _ = std::fs::remove_dir_all(&data_dir);
     std::fs::create_dir_all(&data_dir).unwrap();
     let project = data_dir.join("project");
     std::fs::create_dir_all(&project).unwrap();
-    let pi_log = std::env::temp_dir().join(format!(
-        "nsh-peno-default-model-pi-{}.log",
-        std::process::id()
-    ));
+    let pi_log = temp_log("default-model-pi");
     let _ = std::fs::remove_file(&pi_log);
     configure_fake_agents();
     unsafe {
@@ -1001,7 +992,7 @@ fn default_model_for_new_sessions_follows_agent_and_persists() {
             width: px(1180.0),
             height: px(780.0),
         };
-        config.data_dir = Some(data_dir.clone());
+        config.data_dir = Some(data_dir.to_path_buf());
         prepare_desktop_engine_config(&mut config);
         Headless::start(config).expect("start headless app")
     };
@@ -1085,18 +1076,12 @@ fn default_model_for_new_sessions_follows_agent_and_persists() {
 #[test]
 fn default_thinking_and_permission_for_new_sessions_persist() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let data_dir = std::env::temp_dir().join(format!(
-        "nsh-peno-default-thinking-permission-{}",
-        std::process::id()
-    ));
+    let data_dir = temp_dir("default-thinking-permission");
     let _ = std::fs::remove_dir_all(&data_dir);
     std::fs::create_dir_all(&data_dir).unwrap();
     let project = data_dir.join("project");
     std::fs::create_dir_all(&project).unwrap();
-    let claude_log = std::env::temp_dir().join(format!(
-        "nsh-peno-default-thinking-permission-{}.log",
-        std::process::id()
-    ));
+    let claude_log = temp_log("default-thinking-permission");
     let _ = std::fs::remove_file(&claude_log);
     configure_fake_agents();
     unsafe {
@@ -1113,7 +1098,7 @@ fn default_thinking_and_permission_for_new_sessions_persist() {
             width: px(1180.0),
             height: px(780.0),
         };
-        config.data_dir = Some(data_dir.clone());
+        config.data_dir = Some(data_dir.to_path_buf());
         prepare_desktop_engine_config(&mut config);
         Headless::start(config).expect("start headless app")
     };
@@ -1270,10 +1255,7 @@ fn settings_model_refresh_forces_probe_and_updates_default_models() {
 #[test]
 fn switching_agent_applies_configured_default_model() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let data_dir = std::env::temp_dir().join(format!(
-        "nsh-peno-switch-default-model-{}",
-        std::process::id()
-    ));
+    let data_dir = temp_dir("switch-default-model");
     let _ = std::fs::remove_dir_all(&data_dir);
     std::fs::create_dir_all(&data_dir).unwrap();
     let project = data_dir.join("project");
@@ -1291,7 +1273,7 @@ fn switching_agent_applies_configured_default_model() {
         width: px(1180.0),
         height: px(780.0),
     };
-    config.data_dir = Some(data_dir.clone());
+    config.data_dir = Some(data_dir.to_path_buf());
     let mut app = {
         prepare_desktop_engine_config(&mut config);
         Headless::start(config)
@@ -1328,18 +1310,12 @@ fn switching_agent_applies_configured_default_model() {
 #[test]
 fn model_catalog_is_shared_across_sessions_and_persisted() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let data_dir = std::env::temp_dir().join(format!(
-        "nsh-peno-model-catalog-data-{}",
-        std::process::id()
-    ));
+    let data_dir = temp_dir("model-catalog-data");
     let _ = std::fs::remove_dir_all(&data_dir);
     std::fs::create_dir_all(&data_dir).unwrap();
     let project = data_dir.join("project");
     std::fs::create_dir_all(&project).unwrap();
-    let log = std::env::temp_dir().join(format!(
-        "nsh-peno-model-catalog-claude-{}.log",
-        std::process::id()
-    ));
+    let log = temp_log("model-catalog-claude");
     let _ = std::fs::remove_file(&log);
     configure_fake_agents();
     unsafe {
@@ -1356,7 +1332,7 @@ fn model_catalog_is_shared_across_sessions_and_persisted() {
             width: px(1180.0),
             height: px(780.0),
         };
-        config.data_dir = Some(data_dir.clone());
+        config.data_dir = Some(data_dir.to_path_buf());
         prepare_desktop_engine_config(&mut config);
         Headless::start(config).expect("start headless app")
     };
@@ -1430,7 +1406,7 @@ fn model_catalog_is_shared_across_sessions_and_persisted() {
 #[test]
 fn appearance_setting_switches_and_persists() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let data_dir = std::env::temp_dir().join(format!("nsh-peno-appearance-{}", std::process::id()));
+    let data_dir = temp_dir("appearance");
     let _ = std::fs::remove_dir_all(&data_dir);
     std::fs::create_dir_all(&data_dir).unwrap();
     let project = data_dir.join("project");
@@ -1447,7 +1423,7 @@ fn appearance_setting_switches_and_persists() {
         width: px(1180.0),
         height: px(780.0),
     };
-    config.data_dir = Some(data_dir.clone());
+    config.data_dir = Some(data_dir.to_path_buf());
     let storage = nsh_testing::MemoryStorage::new([]);
     config.storage = Some(storage.clone());
     prepare_desktop_engine_config(&mut config);
@@ -1481,7 +1457,7 @@ fn appearance_setting_switches_and_persists() {
 #[test]
 fn language_switching_and_auto_persist() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let data_dir = std::env::temp_dir().join(format!("nsh-peno-language-{}", std::process::id()));
+    let data_dir = temp_dir("language");
     let _ = std::fs::remove_dir_all(&data_dir);
     std::fs::create_dir_all(&data_dir).unwrap();
     let project = data_dir.join("project");
@@ -1501,7 +1477,7 @@ fn language_switching_and_auto_persist() {
             width: px(1180.0),
             height: px(780.0),
         };
-        config.data_dir = Some(data_dir.clone());
+        config.data_dir = Some(data_dir.to_path_buf());
         config.storage = Some(storage.clone());
         prepare_desktop_engine_config(&mut config);
         Headless::start(config).expect("start headless app")
@@ -1563,11 +1539,10 @@ fn language_switching_and_auto_persist() {
 #[test]
 fn prevent_sleep_setting_toggles_helper_and_persists() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let data_dir =
-        std::env::temp_dir().join(format!("nsh-peno-prevent-sleep-{}", std::process::id()));
+    let data_dir = temp_dir("prevent-sleep");
     let _ = std::fs::remove_dir_all(&data_dir);
     std::fs::create_dir_all(&data_dir).unwrap();
-    let log = std::env::temp_dir().join(format!("nsh-peno-keep-awake-{}.log", std::process::id()));
+    let log = temp_log("keep-awake");
     let _ = std::fs::remove_file(&log);
     configure_fake_agents();
     unsafe {
@@ -1584,7 +1559,7 @@ fn prevent_sleep_setting_toggles_helper_and_persists() {
             width: px(1180.0),
             height: px(780.0),
         };
-        config.data_dir = Some(data_dir.clone());
+        config.data_dir = Some(data_dir.to_path_buf());
         prepare_desktop_engine_config(&mut config);
         Headless::start(config).expect("start headless app")
     };
@@ -1725,7 +1700,7 @@ fn prevent_sleep_setting_toggles_helper_and_persists() {
 fn http_proxy_setting_validates_persists_and_reaches_agent_processes() {
     use std::os::unix::fs::PermissionsExt;
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let data_dir = std::env::temp_dir().join(format!("nsh-peno-http-proxy-{}", std::process::id()));
+    let data_dir = temp_dir("http-proxy");
     let _ = std::fs::remove_dir_all(&data_dir);
     std::fs::create_dir_all(&data_dir).unwrap();
     let project = data_dir.join("project");
@@ -1770,7 +1745,7 @@ fn http_proxy_setting_validates_persists_and_reaches_agent_processes() {
         width: px(1180.0),
         height: px(780.0),
     };
-    config.data_dir = Some(data_dir.clone());
+    config.data_dir = Some(data_dir.to_path_buf());
     let mut app = {
         prepare_desktop_engine_config(&mut config);
         Headless::start(config)

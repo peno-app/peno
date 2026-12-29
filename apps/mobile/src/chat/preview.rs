@@ -675,17 +675,18 @@ mod tests {
 
     #[test]
     fn sent_image_reopens_after_engine_restart() {
-        let dir = std::env::temp_dir().join(format!("mobile-preview-test-{}", std::process::id()));
+        let dir = tempfile::tempdir().expect("create test temp dir");
+        let dir_path = dir.path().to_path_buf();
         let start = || {
             let mut config = EngineConfig::new(nsh_testing::windowed_root::<RestoreFixture>());
-            config.cache = CacheOptions::at(CacheLocation::Dir(dir.clone()));
+            config.cache = CacheOptions::at(CacheLocation::Dir(dir_path.clone()));
             Headless::start(config).unwrap()
         };
         let mut first = start();
         first.wait_for("id:save").unwrap();
         first.press("id:save").unwrap();
         first.wait_for("id:sent-image").unwrap();
-        let cache = fs::read_dir(&dir)
+        let cache = fs::read_dir(dir.path())
             .unwrap()
             .next()
             .unwrap()

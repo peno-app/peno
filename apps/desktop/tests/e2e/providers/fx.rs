@@ -1,7 +1,5 @@
 //! fx provider (ACP) end-to-end tests.
 
-use std::path::PathBuf;
-
 use nsh_app_peno::App;
 use nsh_core::prelude::*;
 use nsh_engine::EngineConfig;
@@ -19,7 +17,7 @@ fn fx_provider_chats_switches_models_effort_and_probes_cleanly() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let (mut app, _project, _claude_log) = start_app("fx");
     let log = acp_log("fx-log");
-    let home = std::env::temp_dir().join(format!("nsh-peno-home-fx-{}", std::process::id()));
+    let home = last_app_home();
 
     app.wait_for("Open Folder").unwrap();
     app.press("Open Folder").unwrap();
@@ -324,13 +322,13 @@ fn fx_auth_required_shows_login_hint() {
 #[test]
 fn fx_restores_history_through_session_load_and_cli_json() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let data_dir = std::env::temp_dir().join(format!("nsh-peno-fx-data-{}", std::process::id()));
+    let data_dir = temp_dir("fx-data");
     let _ = std::fs::remove_dir_all(&data_dir);
     std::fs::create_dir_all(&data_dir).unwrap();
     let project = data_dir.join("project");
     std::fs::create_dir_all(&project).unwrap();
-    let log1 = std::env::temp_dir().join(format!("nsh-peno-fx-r1-{}.log", std::process::id()));
-    let log2 = std::env::temp_dir().join(format!("nsh-peno-fx-r2-{}.log", std::process::id()));
+    let log1 = temp_log("fx-r1");
+    let log2 = temp_log("fx-r2");
     let _ = std::fs::remove_file(&log1);
     let _ = std::fs::remove_file(&log2);
     let home = data_dir.join("home");
@@ -354,7 +352,7 @@ fn fx_restores_history_through_session_load_and_cli_json() {
         std::env::remove_var("FX_EFFORT");
         std::env::set_var("NSH_PENO_HOME", &home);
     }
-    let start = |log: &PathBuf| {
+    let start = |log: &std::path::Path| {
         unsafe {
             std::env::set_var("NSH_FAKE_ACP_LOG", log);
         }
@@ -363,7 +361,7 @@ fn fx_restores_history_through_session_load_and_cli_json() {
             width: px(1180.0),
             height: px(780.0),
         };
-        config.data_dir = Some(data_dir.clone());
+        config.data_dir = Some(data_dir.to_path_buf());
         prepare_desktop_engine_config(&mut config);
         Headless::start(config).expect("start headless app")
     };

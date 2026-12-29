@@ -11,9 +11,8 @@ use nsh_app_peno::App;
 
 use super::support::*;
 
-fn start_automation_app(tag: &str) -> (Headless, PathBuf, PathBuf, PathBuf) {
-    let data_dir =
-        std::env::temp_dir().join(format!("nsh-peno-automation-{tag}-{}", std::process::id()));
+fn start_automation_app(tag: &str) -> (Headless, TestTemp, PathBuf, PathBuf) {
+    let data_dir = temp_dir(&format!("automation-{tag}"));
     let log = data_dir.join("fake-claude.log");
     let project = data_dir.join("project");
     std::fs::remove_dir_all(&data_dir).unwrap_or_default();
@@ -45,7 +44,7 @@ fn start_automation_app(tag: &str) -> (Headless, PathBuf, PathBuf, PathBuf) {
         width: px(1180.0),
         height: px(780.0),
     };
-    config.data_dir = Some(data_dir.clone());
+    config.data_dir = Some(data_dir.to_path_buf());
     let app = {
         prepare_desktop_engine_config(&mut config);
         Headless::start(config)
@@ -205,7 +204,7 @@ fn scheduled_catch_up_runs_after_restart() {
         width: px(1180.0),
         height: px(780.0),
     };
-    config.data_dir = Some(data_dir.clone());
+    config.data_dir = Some(data_dir.to_path_buf());
     let mut app = {
         prepare_desktop_engine_config(&mut config);
         Headless::start(config)

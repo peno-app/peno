@@ -630,14 +630,7 @@ mod tests {
 
     #[test]
     fn add_workspace_ignores_files_and_missing_directories() {
-        let dir = std::env::temp_dir().join(format!(
-            "peno-daemon-ws-guard-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
+        let dir = crate::test_support::temp_dir("workspace-guard");
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("note.txt");
         std::fs::write(&file, b"not a directory").unwrap();
@@ -661,7 +654,7 @@ mod tests {
                 "file or missing paths must not become workspaces"
             );
 
-            assert!(store.add_workspace(dir.clone()));
+            assert!(store.add_workspace(dir.to_path_buf()));
             assert_eq!(
                 store.workspaces_signal().with_untracked(Vec::len),
                 1,
@@ -674,14 +667,7 @@ mod tests {
 
     #[test]
     fn add_workspace_does_not_import_external_provider_sessions() {
-        let root = std::env::temp_dir().join(format!(
-            "peno-daemon-ws-import-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
+        let root = crate::test_support::temp_dir("workspace-import");
         let project = root.join("project");
         let codex_home = root.join("codex-home");
         let rollout_dir = codex_home.join("sessions/2026/01/01");

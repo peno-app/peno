@@ -415,7 +415,6 @@ fn api_base() -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
 
     use aes::cipher::{BlockModeEncrypt, KeyIvInit, block_padding::Pkcs7};
     use serde_json::json;
@@ -439,11 +438,9 @@ mod tests {
         base64::engine::general_purpose::STANDARD.encode(encrypted)
     }
 
-    fn temp_auth(tag: &str, plain: &Value, machine_id: &str) -> PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("peno-qoder-quota-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let auth = dir.join(".qoder/.auth");
+    fn temp_auth(tag: &str, plain: &Value, machine_id: &str) -> crate::test_support::TestPath {
+        let dir = crate::test_support::temp_dir(&format!("qoder-quota-{tag}"));
+        let auth = dir.child(".qoder/.auth");
         std::fs::create_dir_all(&auth).unwrap();
         std::fs::write(auth.join("user"), encrypt_credentials(plain, machine_id)).unwrap();
         std::fs::write(auth.join("machine_id"), machine_id).unwrap();

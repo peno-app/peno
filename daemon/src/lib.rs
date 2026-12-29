@@ -22,6 +22,8 @@ pub mod server;
 pub mod session;
 pub mod settings;
 pub mod state;
+#[cfg(test)]
+pub(crate) mod test_support;
 #[cfg(windows)]
 pub mod windows;
 pub mod workspace;

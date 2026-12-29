@@ -39,9 +39,15 @@ const PERMISSION_GATE_EXTENSION: &str = include_str!("permission_gate.ts");
 fn permission_gate_path() -> &'static Path {
     static PATH: OnceLock<PathBuf> = OnceLock::new();
     PATH.get_or_init(|| {
-        let path =
-            std::env::temp_dir().join(format!("peno-pi-permission-gate-{}.ts", std::process::id()));
-        if let Err(error) = std::fs::write(&path, PERMISSION_GATE_EXTENSION) {
+        // Content-addressed so every daemon version that ships the same gate
+        // reuses one file instead of leaving a copy per process id behind.
+        use sha2::{Digest, Sha256};
+        let digest = Sha256::digest(PERMISSION_GATE_EXTENSION.as_bytes());
+        let hash: String = digest[..8].iter().map(|b| format!("{b:02x}")).collect();
+        let path = std::env::temp_dir().join(format!("peno-pi-permission-gate-{hash}.ts"));
+        if !path.is_file()
+            && let Err(error) = std::fs::write(&path, PERMISSION_GATE_EXTENSION)
+        {
             log::warn!("failed to write Pi permission-gate extension: {error}");
         }
         path

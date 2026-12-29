@@ -42,11 +42,7 @@ fn read_client_line(reader: &mut BufReader<TcpStream>) -> DesktopMessage {
 fn stale_daemon_is_replaced_during_debug_handshake() {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind stale daemon");
     let port = listener.local_addr().unwrap().port();
-    let dir = std::env::temp_dir().join(format!(
-        "peno-stale-daemon-test-{}-{}",
-        std::process::id(),
-        Instant::now().elapsed().as_nanos()
-    ));
+    let dir = crate::test_support::temp_dir("stale-daemon-test");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
         dir.join(peno_daemon::state::ENDPOINT_FILE),
@@ -58,7 +54,7 @@ fn stale_daemon_is_replaced_during_debug_handshake() {
         .unwrap(),
     )
     .unwrap();
-    let server_dir = dir.clone();
+    let server_dir = dir.to_path_buf();
     let server = std::thread::spawn(move || {
         let (mut stream, _) = listener.accept().expect("accept stale daemon client");
         let mut reader = BufReader::new(stream.try_clone().unwrap());
@@ -94,11 +90,7 @@ fn stale_daemon_is_replaced_during_debug_handshake() {
 async fn call_method_async_does_not_block_executor_thread() {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind fake daemon");
     let port = listener.local_addr().unwrap().port();
-    let dir = std::env::temp_dir().join(format!(
-        "peno-async-call-test-{}-{}",
-        std::process::id(),
-        Instant::now().elapsed().as_nanos()
-    ));
+    let dir = crate::test_support::temp_dir("async-call-test");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
         dir.join(peno_daemon::state::ENDPOINT_FILE),
@@ -146,7 +138,7 @@ async fn call_method_async_does_not_block_executor_thread() {
         .unwrap();
     });
 
-    let worker = IpcWorker::new(dir.clone());
+    let worker = IpcWorker::new(dir.to_path_buf());
     let call_worker = worker.clone();
     let mut future = std::pin::pin!(async move {
         call_worker
@@ -173,12 +165,8 @@ async fn call_method_async_does_not_block_executor_thread() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-fn temp_test_dir(tag: &str) -> PathBuf {
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    std::env::temp_dir().join(format!("peno-client-{tag}-{}-{nanos}", std::process::id()))
+fn temp_test_dir(tag: &str) -> crate::test_support::TestTemp {
+    crate::test_support::temp_dir(&format!("client-{tag}"))
 }
 
 fn write_endpoint_for_listener(dir: &Path, listener: &std::net::TcpListener, token: &str) {
@@ -283,7 +271,7 @@ fn call_method_uses_unique_ids_skips_unrelated_replies_and_dedups_environment() 
         }
         (ids, env_frames)
     });
-    let worker = IpcWorker::new(dir.clone());
+    let worker = IpcWorker::new(dir.to_path_buf());
     let (first, _) = worker
         .call_sync("ping", json!({}))
         .expect("first call transport succeeds");
@@ -359,10 +347,10 @@ fn subscription_reconnects_after_disconnect_and_reports_daemon_error() {
     });
 
     let (tx, rx) = std::sync::mpsc::channel();
-    *RECONNECT_TEST_INPUT.lock().unwrap() = Some((dir.clone(), tx));
+    *RECONNECT_TEST_INPUT.lock().unwrap() = Some((dir.to_path_buf(), tx));
     let mut config =
         nsh_engine::EngineConfig::new(nsh_core::element::Root::of::<ReconnectProbeRoot>());
-    config.data_dir = Some(dir.clone());
+    config.data_dir = Some(dir.to_path_buf());
     let app = nsh_testing::Headless::start(config).expect("start headless probe");
     assert_eq!(
         rx.recv_timeout(Duration::from_secs(20)).as_deref(),
@@ -416,9 +404,9 @@ fn PrefsProbeRoot() -> impl IntoElement {
 fn daemon_snapshot_does_not_overwrite_local_ui_preferences() {
     let dir = temp_test_dir("local-prefs");
     let (tx, rx) = std::sync::mpsc::channel();
-    *PREFS_TEST_INPUT.lock().unwrap() = Some((dir.clone(), tx));
+    *PREFS_TEST_INPUT.lock().unwrap() = Some((dir.to_path_buf(), tx));
     let mut config = nsh_engine::EngineConfig::new(nsh_core::element::Root::of::<PrefsProbeRoot>());
-    config.data_dir = Some(dir.clone());
+    config.data_dir = Some(dir.to_path_buf());
     let app = nsh_testing::Headless::start(config).expect("start headless prefs probe");
     let got = rx
         .recv_timeout(Duration::from_secs(5))
@@ -880,10 +868,10 @@ fn send_clears_draft_optimistically_before_reply_and_restores_only_when_still_em
     let server = spawn_fake_call_server(listener, shared.clone());
 
     let (tx, rx) = std::sync::mpsc::channel();
-    *SEND_DRAFT_TEST_INPUT.lock().unwrap() = Some((dir.clone(), shared, tx));
+    *SEND_DRAFT_TEST_INPUT.lock().unwrap() = Some((dir.to_path_buf(), shared, tx));
     let mut config =
         nsh_engine::EngineConfig::new(nsh_core::element::Root::of::<SendDraftProbeRoot>());
-    config.data_dir = Some(dir.clone());
+    config.data_dir = Some(dir.to_path_buf());
     let app = nsh_testing::Headless::start(config).expect("start headless draft probe");
 
     let got = rx.recv_timeout(Duration::from_secs(8));

@@ -493,14 +493,8 @@ mod tests {
     use super::*;
     use crate::agent::reducer::{Item, ToolStatus};
 
-    fn temp_root(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "nsh-antigravity-history-{tag}-{}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+    fn temp_root(tag: &str) -> crate::test_support::TestTemp {
+        crate::test_support::temp_dir(&format!("antigravity-history-{tag}"))
     }
 
     #[test]
@@ -632,10 +626,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            list_sessions_in(&project, std::slice::from_ref(&root)),
+            list_sessions_in(&project, std::slice::from_ref(&root.to_path_buf())),
             vec![session.to_owned()]
         );
-        assert!(list_sessions_in(&other, std::slice::from_ref(&root)).is_empty());
+        assert!(list_sessions_in(&other, std::slice::from_ref(&root.to_path_buf())).is_empty());
 
         // load_session_history reads the real HOME roots, so exercise the pure parser here.
         let text = std::fs::read_to_string(logs.join("transcript.jsonl")).unwrap();

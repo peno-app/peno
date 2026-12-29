@@ -9,8 +9,7 @@ use nsh_testing::DragOptions;
 #[test]
 fn sidebar_width_can_be_dragged_clamped_and_persists() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let data_dir =
-        std::env::temp_dir().join(format!("nsh-peno-sidebar-width-{}", std::process::id()));
+    let data_dir = temp_dir("sidebar-width");
     let _ = std::fs::remove_dir_all(&data_dir);
     std::fs::create_dir_all(&data_dir).unwrap();
     let project = data_dir.join("project");
@@ -37,7 +36,7 @@ fn sidebar_width_can_be_dragged_clamped_and_persists() {
             width: px(1180.0),
             height: px(780.0),
         };
-        config.data_dir = Some(data_dir.clone());
+        config.data_dir = Some(data_dir.to_path_buf());
         prepare_desktop_engine_config(&mut config);
         Headless::start(config).expect("start headless app")
     };
@@ -136,8 +135,7 @@ fn sidebar_width_can_be_dragged_clamped_and_persists() {
 #[test]
 fn workspace_more_menu_renames_and_collapses() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let data_dir =
-        std::env::temp_dir().join(format!("nsh-peno-workspace-menu-{}", std::process::id()));
+    let data_dir = temp_dir("workspace-menu");
     let _ = std::fs::remove_dir_all(&data_dir);
     std::fs::create_dir_all(&data_dir).unwrap();
     let project = data_dir.join("project");
@@ -162,7 +160,7 @@ fn workspace_more_menu_renames_and_collapses() {
         width: px(1180.0),
         height: px(780.0),
     };
-    config.data_dir = Some(data_dir.clone());
+    config.data_dir = Some(data_dir.to_path_buf());
     let mut app = {
         prepare_desktop_engine_config(&mut config);
         Headless::start(config)
@@ -203,8 +201,7 @@ fn workspace_more_menu_renames_and_collapses() {
 #[test]
 fn sidebar_search_collapse_all_and_session_menu() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let data_dir =
-        std::env::temp_dir().join(format!("nsh-peno-sidebar-search-{}", std::process::id()));
+    let data_dir = temp_dir("sidebar-search");
     let _ = std::fs::remove_dir_all(&data_dir);
     std::fs::create_dir_all(&data_dir).unwrap();
     let project = data_dir.join("project");
@@ -229,7 +226,7 @@ fn sidebar_search_collapse_all_and_session_menu() {
         width: px(1180.0),
         height: px(780.0),
     };
-    config.data_dir = Some(data_dir.clone());
+    config.data_dir = Some(data_dir.to_path_buf());
     let mut app = {
         prepare_desktop_engine_config(&mut config);
         Headless::start(config)
@@ -432,8 +429,7 @@ fn new_session_reuses_one_draft_and_discards_empty_drafts() {
 #[test]
 fn draft_sessions_are_not_persisted_across_restarts() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let data_dir =
-        std::env::temp_dir().join(format!("nsh-peno-draft-persist-{}", std::process::id()));
+    let data_dir = temp_dir("draft-persist");
     let _ = std::fs::remove_dir_all(&data_dir);
     std::fs::create_dir_all(&data_dir).unwrap();
     let project = data_dir.join("project");
@@ -460,7 +456,7 @@ fn draft_sessions_are_not_persisted_across_restarts() {
             width: px(1180.0),
             height: px(780.0),
         };
-        config.data_dir = Some(data_dir.clone());
+        config.data_dir = Some(data_dir.to_path_buf());
         prepare_desktop_engine_config(&mut config);
         Headless::start(config).expect("start headless app")
     };

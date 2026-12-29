@@ -1,12 +1,8 @@
 use super::*;
 use crate::agent::reducer::{Item, ToolStatus};
 
-fn temp_dir(tag: &str) -> PathBuf {
-    let dir =
-        std::env::temp_dir().join(format!("nsh-opencode-history-{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+fn temp_dir(tag: &str) -> crate::test_support::TestTemp {
+    crate::test_support::temp_dir(&format!("opencode-history-{tag}"))
 }
 
 fn create_v1_db(path: &Path, cwd: &Path) {

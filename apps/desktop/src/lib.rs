@@ -7,6 +7,8 @@ pub mod i18n;
 #[cfg(target_os = "macos")]
 mod macos_window_drag;
 pub mod state;
+#[cfg(test)]
+pub(crate) mod test_support;
 pub mod ui;
 pub mod update;
 

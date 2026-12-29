@@ -2,7 +2,7 @@
 
 use std::ops::{Deref, DerefMut};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use nsh_core::prelude::*;
@@ -10,6 +10,7 @@ use nsh_engine::EngineConfig;
 use nsh_testing::{Headless as RawHeadless, Screen};
 
 use nsh_app_peno::App;
+use tempfile::TempDir;
 
 /// Desktop e2e tests run on shared CI runners where spawning the fake CLI,
 /// daemon discovery and the first UI frame can together exceed the raw
@@ -17,26 +18,38 @@ use nsh_app_peno::App;
 /// default while keeping all other `Headless` behavior unchanged.
 const E2E_WAIT: Duration = Duration::from_secs(15);
 
-pub(super) struct Headless(RawHeadless);
+pub(super) struct Headless {
+    inner: RawHeadless,
+    /// Temp dirs owned by the app for the duration of the test; dropped after
+    /// the app tears down its agents.
+    temp_dirs: Vec<TestTemp>,
+}
 
 impl Headless {
     pub fn start(config: EngineConfig) -> std::io::Result<Self> {
-        RawHeadless::start(config).map(Self)
+        RawHeadless::start(config).map(|inner| Self {
+            inner,
+            temp_dirs: Vec::new(),
+        })
+    }
+
+    pub(super) fn keep_temp(&mut self, dir: TestTemp) {
+        self.temp_dirs.push(dir);
     }
 
     pub fn press(&mut self, selector: &str) -> Result<(), String> {
-        self.0.press(selector)?;
+        self.inner.press(selector)?;
         if selector == "Open Folder" {
             // The workspace opens in stages: the session appears before its
             // async seeding settles. Let it finish so the first composer/picker
             // interaction is not dropped by a later session swap.
-            self.0.wait(Duration::from_millis(500))?;
+            self.inner.wait(Duration::from_millis(500))?;
         }
         Ok(())
     }
 
     pub fn wait_for(&mut self, selector: &str) -> Result<(), String> {
-        self.0.wait_for_within(selector, E2E_WAIT)
+        self.inner.wait_for_within(selector, E2E_WAIT)
     }
 
     pub(super) fn wait_for_short(
@@ -44,15 +57,15 @@ impl Headless {
         selector: &str,
         timeout: Duration,
     ) -> Result<(), String> {
-        self.0.wait_for_within(selector, timeout)
+        self.inner.wait_for_within(selector, timeout)
     }
 
     pub fn wait_for_within(&mut self, selector: &str, timeout: Duration) -> Result<(), String> {
-        self.0.wait_for_within(selector, timeout.max(E2E_WAIT))
+        self.inner.wait_for_within(selector, timeout.max(E2E_WAIT))
     }
 
     pub fn wait_for_gone(&mut self, selector: &str, timeout: Duration) -> Result<(), String> {
-        self.0.wait_for_gone(selector, timeout.max(E2E_WAIT))
+        self.inner.wait_for_gone(selector, timeout.max(E2E_WAIT))
     }
 
     pub fn wait_until(
@@ -61,7 +74,7 @@ impl Headless {
         timeout: Duration,
         done: impl Fn(&Screen) -> bool,
     ) -> Result<(), String> {
-        self.0.wait_until(what, timeout.max(E2E_WAIT), done)
+        self.inner.wait_until(what, timeout.max(E2E_WAIT), done)
     }
 }
 
@@ -69,14 +82,182 @@ impl Deref for Headless {
     type Target = RawHeadless;
 
     fn deref(&self) -> &Self::Target {
-        &self.0
+        &self.inner
     }
 }
 
 impl DerefMut for Headless {
     fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.0
+        &mut self.inner
     }
+}
+
+// Temp paths are also tracked until process exit: a background engine or child
+// process can briefly recreate files after a test's guard drops. The exit hook
+// removes whatever is left once the test binary stops its threads.
+static TRACKED_TEMP_PATHS: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+fn sweep_stale_temp_paths() {
+    static ONCE: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+    ONCE.get_or_init(|| {
+        let Ok(entries) = std::fs::read_dir(std::env::temp_dir()) else {
+            return;
+        };
+        let now = std::time::SystemTime::now();
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else { continue };
+            if !name.starts_with("nsh-peno-") {
+                continue;
+            }
+            let Ok(metadata) = entry.metadata() else {
+                continue;
+            };
+            let Ok(modified) = metadata.modified() else {
+                continue;
+            };
+            let stale = now
+                .duration_since(modified)
+                .is_ok_and(|age| age >= std::time::Duration::from_secs(6 * 3600));
+            if stale {
+                if metadata.is_dir() {
+                    let _ = std::fs::remove_dir_all(entry.path());
+                } else {
+                    let _ = std::fs::remove_file(entry.path());
+                }
+            }
+        }
+    });
+}
+
+fn track_temp_path(path: &Path) {
+    sweep_stale_temp_paths();
+    static REGISTERED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+    REGISTERED.get_or_init(|| {
+        // SAFETY: `atexit` is provided by the platform C runtime linked into
+        // every Rust binary; the callback only touches process-local state.
+        unsafe {
+            atexit(cleanup_temp_paths_at_exit);
+        }
+    });
+    TRACKED_TEMP_PATHS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push(path.to_path_buf());
+}
+
+extern "C" fn cleanup_temp_paths_at_exit() {
+    let paths = std::mem::take(&mut *TRACKED_TEMP_PATHS.lock().unwrap_or_else(|e| e.into_inner()));
+    for path in paths {
+        if path.is_dir() {
+            let _ = std::fs::remove_dir_all(path);
+        } else {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
+unsafe extern "C" {
+    fn atexit(callback: extern "C" fn()) -> i32;
+}
+
+/// Test temp directory that removes itself once every clone is dropped.
+#[derive(Clone, Debug)]
+pub(super) struct TestTemp {
+    inner: Arc<TempDir>,
+}
+
+impl TestTemp {
+    pub fn new(tag: &str) -> Self {
+        let dir = tempfile::Builder::new()
+            .prefix(&format!("nsh-peno-{tag}-"))
+            .tempdir()
+            .expect("create test temp dir");
+        track_temp_path(dir.path());
+        Self {
+            inner: Arc::new(dir),
+        }
+    }
+
+    pub fn path(&self) -> &Path {
+        self.inner.path()
+    }
+}
+
+impl Deref for TestTemp {
+    type Target = Path;
+
+    fn deref(&self) -> &Path {
+        self.inner.path()
+    }
+}
+
+impl AsRef<Path> for TestTemp {
+    fn as_ref(&self) -> &Path {
+        self.inner.path()
+    }
+}
+
+impl AsRef<std::ffi::OsStr> for TestTemp {
+    fn as_ref(&self) -> &std::ffi::OsStr {
+        self.inner.path().as_os_str()
+    }
+}
+
+/// Test log file removed once every clone is dropped.
+#[derive(Clone, Debug)]
+pub(super) struct TestLog {
+    path: PathBuf,
+    _guard: Arc<tempfile::TempPath>,
+}
+
+impl TestLog {
+    pub fn new(tag: &str) -> Self {
+        let file = tempfile::Builder::new()
+            .prefix(&format!("nsh-peno-{tag}-"))
+            .suffix(".log")
+            .tempfile()
+            .expect("create test log");
+        let path = file.path().to_path_buf();
+        track_temp_path(&path);
+        Self {
+            path,
+            _guard: Arc::new(file.into_temp_path()),
+        }
+    }
+
+    #[allow(dead_code)]
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Deref for TestLog {
+    type Target = Path;
+
+    fn deref(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl AsRef<Path> for TestLog {
+    fn as_ref(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl AsRef<std::ffi::OsStr> for TestLog {
+    fn as_ref(&self) -> &std::ffi::OsStr {
+        self.path.as_os_str()
+    }
+}
+
+pub(super) fn temp_dir(tag: &str) -> TestTemp {
+    TestTemp::new(tag)
+}
+
+pub(super) fn temp_log(tag: &str) -> TestLog {
+    TestLog::new(tag)
 }
 
 pub(super) static ENV_LOCK: Mutex<()> = Mutex::new(());
@@ -180,6 +361,16 @@ pub(super) fn fake_keep_awake() -> PathBuf {
 }
 
 static LAST_HELPER_DAEMON_DIR: Mutex<Option<PathBuf>> = Mutex::new(None);
+static LAST_APP_HOME: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+/// Home directory of the most recently started app (`start_app*`).
+pub(super) fn last_app_home() -> PathBuf {
+    LAST_APP_HOME
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+        .expect("start_app was called")
+}
 
 /// Test-only desktop daemon isolation: give each headless app its own state dir
 /// and opt into the embedded test daemon when no `peno-daemon` binary is beside
@@ -243,10 +434,10 @@ fn start_app_with_root(
     os: Option<nsh_core::platform::Os>,
     root: nsh_core::element::Root,
 ) -> (Headless, PathBuf, PathBuf) {
-    let log = std::env::temp_dir().join(format!("nsh-peno-{tag}-{}.log", std::process::id()));
-    let _ = std::fs::remove_file(&log);
-    let home = std::env::temp_dir().join(format!("nsh-peno-home-{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&home);
+    let tag = tag.replace(|c: char| !c.is_ascii_alphanumeric() && c != '-', "-");
+    let temp_root = temp_dir(&format!("{tag}-root"));
+    let log = temp_root.path().join(format!("{tag}.log"));
+    let home = temp_root.path().join("home");
     std::fs::create_dir_all(&home).unwrap();
     configure_fake_agents();
     // SAFETY: tests run serially (ENV_LOCK); no other thread in this process reads the environment.
@@ -275,9 +466,9 @@ fn start_app_with_root(
         std::env::remove_var("FX_EFFORT");
         std::env::remove_var("FX_HOME");
     }
-    let project = std::env::temp_dir().join(format!("nsh-peno-proj-{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&project);
+    let project = temp_root.path().join("project");
     std::fs::create_dir_all(&project).unwrap();
+    *LAST_APP_HOME.lock().unwrap_or_else(|e| e.into_inner()) = Some(home.clone());
     let mut config = EngineConfig::new(root);
     config.viewport = Size {
         width: px(1180.0),
@@ -289,9 +480,10 @@ fn start_app_with_root(
     }
     let mut app = {
         prepare_desktop_engine_config(&mut config);
-        RawHeadless::start(config).map(Headless)
+        Headless::start(config)
     }
     .expect("start headless app");
+    app.keep_temp(temp_root);
     app.on_open_dialog(vec![project.clone()]).unwrap();
     (app, project, log)
 }

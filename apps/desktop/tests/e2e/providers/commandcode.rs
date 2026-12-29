@@ -6,7 +6,6 @@ use nsh_app_peno::App;
 use nsh_core::prelude::*;
 use nsh_engine::EngineConfig;
 use nsh_testing::DialogAnswer;
-use std::path::PathBuf;
 
 const COMMAND_CODE_SESSION_ID: &str = "77777777-1111-4222-8333-444444444444";
 
@@ -272,20 +271,13 @@ fn command_code_auth_required_shows_login_hint() {
 #[test]
 fn command_code_session_resumes_with_acp_session_load() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let data_dir =
-        std::env::temp_dir().join(format!("nsh-peno-commandcode-data-{}", std::process::id()));
+    let data_dir = temp_dir("commandcode-data");
     let _ = std::fs::remove_dir_all(&data_dir);
     std::fs::create_dir_all(&data_dir).unwrap();
     let project = data_dir.join("project");
     std::fs::create_dir_all(&project).unwrap();
-    let log1 = std::env::temp_dir().join(format!(
-        "nsh-peno-commandcode-r1-{}.log",
-        std::process::id()
-    ));
-    let log2 = std::env::temp_dir().join(format!(
-        "nsh-peno-commandcode-r2-{}.log",
-        std::process::id()
-    ));
+    let log1 = temp_log("commandcode-r1");
+    let log2 = temp_log("commandcode-r2");
     let _ = std::fs::remove_file(&log1);
     let _ = std::fs::remove_file(&log2);
     let home = data_dir.join("home");
@@ -304,7 +296,7 @@ fn command_code_session_resumes_with_acp_session_load() {
         std::env::remove_var("NSH_FAKE_CODEX_LOG");
         std::env::set_var("NSH_PENO_HOME", &home);
     }
-    let start = |log: &PathBuf| {
+    let start = |log: &std::path::Path| {
         unsafe {
             std::env::set_var("NSH_FAKE_ACP_LOG", log);
         }
@@ -313,7 +305,7 @@ fn command_code_session_resumes_with_acp_session_load() {
             width: px(1180.0),
             height: px(780.0),
         };
-        config.data_dir = Some(data_dir.clone());
+        config.data_dir = Some(data_dir.to_path_buf());
         prepare_desktop_engine_config(&mut config);
         Headless::start(config).expect("start headless app")
     };
