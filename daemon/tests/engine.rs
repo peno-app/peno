@@ -289,7 +289,8 @@ async fn workspace_directory_contains_all_session_pages_across_reconnects() {
     // Leaving the first workspace discards its empty draft; retain the empty group.
     assert_eq!(workspaces[0].id, first.id);
     assert_eq!(workspaces[0].sessions.len(), first.sessions.len());
-    assert!(workspaces[1].collapsed);
+    let desktop = engine.latest().await.unwrap();
+    assert!(desktop.workspaces[1].collapsed);
     let session = workspaces[1].sessions[0].id;
     assert_eq!(session, second.sessions[0]);
     let empty = engine

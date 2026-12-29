@@ -288,9 +288,9 @@ session and stops reconnecting. The frame needs no reply; the phone closes after
 `workspaces` returns every non-bot workspace currently open on
 the desktop and the workspace currently selected on the link. Pairing does not bind a workspace:
 `active` is the first open workspace until the phone selects another, or 0 when none is open. On
-first load the phone expands the active workspace and any others with `collapsed: false`. Later
-snapshots preserve local disclosure choices. The `workspaces` request subscribes to the full
-directory, including empty and collapsed groups. Each entry has `id`, `name`, `collapsed`, `sessions` and `truncated`.
+first load the phone expands only the active workspace; disclosure state is local to the phone,
+and later snapshots preserve local disclosure choices. The `workspaces` request subscribes to the
+full directory, including empty groups. Each entry has `id`, `name`, `sessions` and `truncated`.
 Include every non-archived, non-bot session, pinned first and then newest first. There is no
 per-group row cap. The first frame carries `agent` and `agents` (every selectable agent, even
 without a session). If necessary, split a snapshot across consecutive reliable frames of at most

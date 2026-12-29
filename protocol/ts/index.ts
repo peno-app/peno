@@ -255,7 +255,6 @@ export type Capabilities = {
 export type Workspace = {
   id: number;
   name: string;
-  collapsed: boolean;
   sessions: Session[];
   truncated: boolean;
 };

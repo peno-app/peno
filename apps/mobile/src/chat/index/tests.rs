@@ -45,14 +45,12 @@ fn Fixture() -> impl IntoElement {
         Workspace {
             id: 1,
             name: "Demo".into(),
-            collapsed: false,
             sessions: vec![],
             truncated: false,
         },
         Workspace {
             id: 2,
             name: "Studio".into(),
-            collapsed: true,
             sessions: vec![],
             truncated: false,
         },
@@ -121,7 +119,6 @@ fn Fixture() -> impl IntoElement {
                         chat.workspaces.set(vec![Workspace {
                             id: 1,
                             name: workspace.clone(),
-                            collapsed: false,
                             sessions: vec![],
                             truncated: false,
                         }]);
@@ -268,7 +265,7 @@ fn WorkspaceFlow() -> impl IntoElement {
     let opened = signal(0);
     spawn(async move {
         let mut active = 1;
-        let directory = |active, initial| View::Workspaces {
+        let directory = |active| View::Workspaces {
             active,
             workspaces: (1..=3)
                 .map(|id| {
@@ -283,7 +280,6 @@ fn WorkspaceFlow() -> impl IntoElement {
                     Workspace {
                         id,
                         name: "Demo".into(),
-                        collapsed: if initial { id != 3 } else { id != 1 },
                         sessions,
                         truncated,
                     }
@@ -297,11 +293,10 @@ fn WorkspaceFlow() -> impl IntoElement {
             capabilities: Capabilities::default(),
             more: false,
         };
-        let mut first = true;
         while let Some(command) = rx.recv().await {
             requests.update(|n| *n += 1);
             let reply = match command {
-                Command::Workspaces {} => directory(active, std::mem::take(&mut first)),
+                Command::Workspaces {} => directory(active),
                 Command::SelectWorkspace { workspace: 2 } => {
                     active = 2;
                     workspace_snapshot(active)
@@ -377,7 +372,6 @@ fn directory_reply(active: u64) -> View {
             Workspace {
                 id: 1,
                 name: "Demo".into(),
-                collapsed: false,
                 sessions: match snapshot("future") {
                     View::Sessions { sessions, .. } => sessions,
                     _ => unreachable!(),
@@ -387,7 +381,6 @@ fn directory_reply(active: u64) -> View {
             Workspace {
                 id: 2,
                 name: "Studio".into(),
-                collapsed: false,
                 sessions: sessions(
                     match snapshot("future") {
                         View::Sessions { sessions, .. } => sessions,
@@ -572,6 +565,8 @@ fn leaving_optimistically_opened_page_ignores_late_conversation_reply() -> Resul
 #[test]
 fn cross_workspace_session_opens_immediately_then_switches_workspace() -> Result<(), String> {
     let mut app = start_optimistic_open();
+    app.press("id:workspace-2")?;
+    app.wait_for("id:chat-open-8")?;
     app.press("id:chat-open-8")?;
     app.wait_for("id:chat-timeline")?;
     app.wait_for("Workspace 2 chat")?;
@@ -589,10 +584,13 @@ fn workspace_disclosures_are_seeded_once_and_survive_refresh_and_reconnect() -> 
     config.environment.color_scheme = ColorScheme::Dark;
     config.environment.reduce_motion = true;
     let mut app = Headless::start(config).unwrap();
-    app.wait_for("id:chat-open-9 >> id:chat-agent-icon")?;
+    // Only the active workspace starts expanded on the phone.
     app.wait_for("id:chat-open-7 >> id:chat-agent-icon")?;
     assert!(!app.screen().matches("id:chat-open-8")?);
+    assert!(!app.screen().matches("id:chat-open-9")?);
     assert!(app.screen().enabled("id:chat-new")?);
+    app.press("id:workspace-3")?;
+    app.wait_for("id:chat-open-9 >> id:chat-agent-icon")?;
     app.press("id:workspace-1")?;
     app.wait_for_gone("id:chat-open-7", Duration::from_secs(2))?;
     app.wait_for("id:chat-open-9")?;
@@ -672,7 +670,6 @@ fn PreviewList() -> impl IntoElement {
     chat.workspaces.set(vec![Workspace {
         id: 1,
         name: "Demo".into(),
-        collapsed: false,
         sessions: vec![],
         truncated: false,
     }]);
@@ -1178,7 +1175,6 @@ fn empty_workspace_new_session_button_fits_dark_narrow_large_type() -> Result<()
         chat.workspaces.set(vec![Workspace {
             id: 1,
             name: "Demo".into(),
-            collapsed: false,
             sessions: vec![],
             truncated: false,
         }]);
@@ -1247,7 +1243,6 @@ fn BundledIconFixture() -> impl IntoElement {
     chat.workspaces.set(vec![Workspace {
         id: 1,
         name: "Demo".into(),
-        collapsed: false,
         sessions,
         truncated: false,
     }]);

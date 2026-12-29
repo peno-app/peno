@@ -182,13 +182,9 @@ impl Chat {
     ) {
         let ids: HashSet<_> = workspaces.iter().map(|w| w.id).collect();
         if !workspaces.is_empty() && !self.workspace_state_initialized.replace(true) {
-            self.workspace_expanded.set(
-                workspaces
-                    .iter()
-                    .filter(|w| w.id == active || !w.collapsed)
-                    .map(|w| w.id)
-                    .collect(),
-            );
+            // Disclosures are local to this phone, so opening the app never
+            // expands extra folders.
+            self.workspace_expanded.set(HashSet::from([active]));
         } else {
             self.workspace_expanded
                 .update(|expanded| expanded.retain(|id| ids.contains(id)));

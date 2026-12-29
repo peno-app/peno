@@ -113,7 +113,7 @@ test("app v2 fixtures satisfy the wire types and round-trip", async () => {
     // @ts-expect-error List takes no session.
     const extraCommand: Wire.Query = { id: 1, command: { type: "list", session: 7 } };
     // @ts-expect-error Every directory group carries its visible session rows.
-    const missingSessions: Wire.Workspace = { id: 2, name: "Studio", collapsed: true, truncated: false };
+    const missingSessions: Wire.Workspace = { id: 2, name: "Studio", truncated: false };
     // @ts-expect-error A row in another group must be selected by workspace ID.
     const selectIncomplete: Wire.Query = { id: 1, command: { type: "select_workspace" } };
     const selectWorkspace: Wire.Query = { id: 2, command: { type: "select_workspace", workspace: 2 } };

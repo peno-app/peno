@@ -32,7 +32,6 @@ fn FolderPicker() -> impl IntoElement {
                     .map(|(index, name)| probe::app::Workspace {
                         id: index as u64 + 1,
                         name,
-                        collapsed: true,
                         sessions: vec![],
                         truncated: false,
                     })

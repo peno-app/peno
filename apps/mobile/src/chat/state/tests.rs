@@ -64,7 +64,6 @@ fn populate_dirty_view_state(chat: Chat) {
     chat.workspaces.set(vec![probe::app::Workspace {
         id: 3,
         name: "Dirty folder".into(),
-        collapsed: true,
         sessions: Vec::new(),
         truncated: true,
     }]);

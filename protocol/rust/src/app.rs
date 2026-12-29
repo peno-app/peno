@@ -370,7 +370,6 @@ pub struct AgentOption {
 pub struct Workspace {
     pub id: u64,
     pub name: String,
-    pub collapsed: bool,
     /// Ordered session summaries. A large workspace may span consecutive frames.
     pub sessions: Vec<Session>,
     pub truncated: bool,

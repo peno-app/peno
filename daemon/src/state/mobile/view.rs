@@ -323,7 +323,6 @@ impl SharedWorkspace {
                             .chars()
                             .take(MAX_LABEL_CHARS)
                             .collect(),
-                        collapsed: workspace.collapsed.get_untracked(),
                         sessions,
                         truncated: false,
                     }

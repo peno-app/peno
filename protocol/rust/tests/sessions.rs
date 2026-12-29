@@ -90,7 +90,7 @@ fn directory_receiver_passes_through_interleaved_views_without_losing_pending() 
         "view": {
             "type": "workspaces", "active": 1, "agent": "claude",
             "agents": [],
-            "workspaces": [{"id": 1, "name": "w", "collapsed": false, "sessions": [], "truncated": false}],
+            "workspaces": [{"id": 1, "name": "w", "sessions": [], "truncated": false}],
             "capabilities": {"stop": true, "approvals": true, "allow_always": true, "queue": true, "controls": true, "manage": true},
             "more": true
         }
