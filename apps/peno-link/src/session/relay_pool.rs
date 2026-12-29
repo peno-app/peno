@@ -49,7 +49,7 @@ pub(super) struct SharedRelayInner {
     pub(super) out: mpsc::Sender<Request>,
     revocations: broadcast::Sender<String>,
     routes: StdMutex<HashMap<String, (u64, RouteSender)>>,
-    unpair_requests: StdMutex<HashSet<String>>,
+    unpair_requests: StdMutex<HashMap<String, usize>>,
     waiter: StdMutex<Option<Waiter>>,
     control: AsyncMutex<()>,
     alive: AtomicBool,
@@ -93,6 +93,47 @@ impl RelayRoute {
             Some(Err(error)) => Err(error),
             None => Err(Failure::Transport),
         }
+    }
+}
+
+impl SharedRelayInner {
+    fn record_unpair(&self, pairing_id: &str) {
+        let mut requests = self
+            .unpair_requests
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        *requests.entry(pairing_id.to_owned()).or_insert(0) += 1;
+    }
+
+    fn clear_unpair(&self, pairing_id: &str) {
+        let mut requests = self
+            .unpair_requests
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let Some(count) = requests.get_mut(pairing_id) else {
+            return;
+        };
+        if *count <= 1 {
+            requests.remove(pairing_id);
+        } else {
+            *count -= 1;
+        }
+    }
+
+    fn consume_unpair_ack(&self, pairing_id: &str) -> bool {
+        let mut requests = self
+            .unpair_requests
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let Some(count) = requests.get_mut(pairing_id) else {
+            return false;
+        };
+        if *count <= 1 {
+            requests.remove(pairing_id);
+        } else {
+            *count -= 1;
+        }
+        true
     }
 }
 
@@ -144,11 +185,7 @@ impl SharedRelay {
             _ => None,
         };
         if let Some(pairing_id) = &unpairing {
-            self.inner
-                .unpair_requests
-                .lock()
-                .unwrap_or_else(|error| error.into_inner())
-                .insert(pairing_id.clone());
+            self.inner.record_unpair(pairing_id);
         }
         let sent = timeout(SETUP, self.inner.out.send(frame))
             .await
@@ -157,11 +194,7 @@ impl SharedRelay {
         if sent.is_err()
             && let Some(pairing_id) = unpairing
         {
-            self.inner
-                .unpair_requests
-                .lock()
-                .unwrap_or_else(|error| error.into_inner())
-                .remove(&pairing_id);
+            self.inner.clear_unpair(&pairing_id);
         }
         sent
     }
@@ -222,6 +255,7 @@ impl SharedRelay {
     }
 
     pub async fn unpair(&self, pairing_id: &str) {
+        self.inner.record_unpair(pairing_id);
         let _ = self
             .request(
                 Request::Unpair {
@@ -231,6 +265,7 @@ impl SharedRelay {
                 Some(pairing_id),
             )
             .await;
+        self.inner.clear_unpair(pairing_id);
     }
 
     pub(super) async fn offer_register(&self, offer: &Offer) -> Result<(), Failure> {
@@ -267,13 +302,6 @@ pub(super) fn dispatch_relay_response(inner: &SharedRelayInner, response: Respon
                 .matches(waiting.pairing_id.as_deref(), &response)
         }) {
             let waiting = waiter.take().expect("waiter checked above");
-            if let Response::Unpaired { pairing_id } = &response {
-                inner
-                    .unpair_requests
-                    .lock()
-                    .unwrap_or_else(|error| error.into_inner())
-                    .remove(pairing_id);
-            }
             let result = match response {
                 Response::Error { error, .. } => Err(failure_for_error(error)),
                 other => Ok(other),
@@ -282,18 +310,20 @@ pub(super) fn dispatch_relay_response(inner: &SharedRelayInner, response: Respon
             return;
         }
     }
-    if let Response::Unpaired { pairing_id } = &response {
-        // A response to our own unpair request is not a remote revocation.
-        // In particular, cancelling the relay offer after a direct pairing
-        // must not revoke the newly created direct link with the same id.
-        let acknowledged = inner
-            .unpair_requests
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .remove(pairing_id);
-        if !acknowledged {
-            let _ = inner.revocations.send(pairing_id.clone());
+    match &response {
+        Response::Unpaired { pairing_id } => {
+            // A response to our own unpair request is not a remote revocation.
+            // In particular, cancelling the relay offer after a direct pairing
+            // must not revoke the newly created direct link with the same id.
+            if !inner.consume_unpair_ack(pairing_id) {
+                let _ = inner.revocations.send(pairing_id.clone());
+            }
         }
+        Response::Error {
+            pairing_id: Some(pairing_id),
+            ..
+        } => inner.clear_unpair(pairing_id),
+        _ => {}
     }
     let send = |pairing_id: &str, response: Result<Response, Failure>| {
         let mut routes = inner
@@ -407,7 +437,7 @@ pub(super) fn start_shared_relay(
         out,
         revocations,
         routes: StdMutex::new(HashMap::new()),
-        unpair_requests: StdMutex::new(HashSet::new()),
+        unpair_requests: StdMutex::new(HashMap::new()),
         waiter: StdMutex::new(None),
         control: AsyncMutex::new(()),
         alive: AtomicBool::new(true),
@@ -557,5 +587,158 @@ pub async fn ensure_relay_token(
             Ok(auth.token)
         }
         Err(error) => Err(error),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::transport::ErrorCode;
+
+    fn test_relay() -> (SharedRelay, mpsc::Receiver<Request>) {
+        let (out, out_rx) = mpsc::channel(8);
+        let (revocations, _) = broadcast::channel(8);
+        let inner = Arc::new(SharedRelayInner {
+            url: "ws://127.0.0.1:1/v2/ws".into(),
+            token: "token".into(),
+            push: false,
+            out,
+            revocations,
+            routes: StdMutex::new(HashMap::new()),
+            unpair_requests: StdMutex::new(HashMap::new()),
+            waiter: StdMutex::new(None),
+            control: AsyncMutex::new(()),
+            alive: AtomicBool::new(true),
+            next_route: AtomicU64::new(1),
+        });
+        (SharedRelay { inner }, out_rx)
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn own_unpair_ack_does_not_revoke_but_remote_unpair_does() {
+        let (relay, _out_rx) = test_relay();
+        let mut revocations = relay.subscribe_revocations();
+        relay
+            .send_frame(Request::Unpair {
+                pairing_id: "pair_1".into(),
+            })
+            .await
+            .unwrap();
+
+        dispatch_relay_response(
+            &relay.inner,
+            Response::Unpaired {
+                pairing_id: "pair_1".into(),
+            },
+        );
+        assert!(revocations.try_recv().is_err());
+
+        // Entries are consumed once, so a later remote notification still revokes.
+        dispatch_relay_response(
+            &relay.inner,
+            Response::Unpaired {
+                pairing_id: "pair_1".into(),
+            },
+        );
+        assert_eq!(revocations.try_recv().unwrap(), "pair_1");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn own_unpair_error_clears_pending_ack() {
+        let (relay, _out_rx) = test_relay();
+        let mut revocations = relay.subscribe_revocations();
+        relay
+            .send_frame(Request::Unpair {
+                pairing_id: "pair_1".into(),
+            })
+            .await
+            .unwrap();
+
+        dispatch_relay_response(
+            &relay.inner,
+            Response::Error {
+                error: ErrorCode::InvalidPairing,
+                pairing_id: Some("pair_1".into()),
+            },
+        );
+        dispatch_relay_response(
+            &relay.inner,
+            Response::Unpaired {
+                pairing_id: "pair_1".into(),
+            },
+        );
+        assert_eq!(revocations.try_recv().unwrap(), "pair_1");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn overlapping_requested_and_queued_unpairs_stay_suppressed() {
+        let (relay, mut out_rx) = test_relay();
+        let mut revocations = relay.subscribe_revocations();
+        let requested = {
+            let relay = relay.clone();
+            tokio::spawn(async move {
+                relay.unpair("pair_1").await;
+            })
+        };
+        relay
+            .send_frame(Request::Unpair {
+                pairing_id: "pair_1".into(),
+            })
+            .await
+            .unwrap();
+        for _ in 0..2 {
+            let request = timeout(Duration::from_secs(1), out_rx.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(matches!(request, Request::Unpair { .. }));
+        }
+        for _ in 0..2 {
+            dispatch_relay_response(
+                &relay.inner,
+                Response::Unpaired {
+                    pairing_id: "pair_1".into(),
+                },
+            );
+        }
+        requested.await.unwrap();
+        assert!(revocations.try_recv().is_err());
+        dispatch_relay_response(
+            &relay.inner,
+            Response::Unpaired {
+                pairing_id: "pair_1".into(),
+            },
+        );
+        assert_eq!(revocations.try_recv().unwrap(), "pair_1");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn overlapping_own_unpairs_consume_both_acknowledgements() {
+        let (relay, _out_rx) = test_relay();
+        let mut revocations = relay.subscribe_revocations();
+        for _ in 0..2 {
+            relay
+                .send_frame(Request::Unpair {
+                    pairing_id: "pair_1".into(),
+                })
+                .await
+                .unwrap();
+        }
+        for _ in 0..2 {
+            dispatch_relay_response(
+                &relay.inner,
+                Response::Unpaired {
+                    pairing_id: "pair_1".into(),
+                },
+            );
+        }
+        assert!(revocations.try_recv().is_err());
+        dispatch_relay_response(
+            &relay.inner,
+            Response::Unpaired {
+                pairing_id: "pair_1".into(),
+            },
+        );
+        assert_eq!(revocations.try_recv().unwrap(), "pair_1");
     }
 }
