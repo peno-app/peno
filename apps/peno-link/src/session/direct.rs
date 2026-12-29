@@ -235,12 +235,15 @@ pub(super) async fn prepare_direct_pair_candidates(
     Err(last)
 }
 
-pub(super) async fn finish_direct_phone_pair(
+pub(super) async fn finish_direct_phone_pair<V>(
     prepared: PreparedPhonePair,
-    verify: impl FnOnce(String, oneshot::Sender<()>),
-) -> Result<(Phone, Credentials), Failure> {
+    verify: &mut Option<V>,
+) -> Result<(Phone, Credentials), Failure>
+where
+    V: FnOnce(String, oneshot::Sender<()>),
+{
     let (tx, rx) = oneshot::channel();
-    verify(prepared.sas, tx);
+    verify.take().ok_or(Failure::Cancelled)?(prepared.sas, tx);
     let approved = timeout(PAIR, rx)
         .await
         .map_err(|_| Failure::Timeout)?

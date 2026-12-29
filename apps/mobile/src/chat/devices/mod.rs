@@ -163,6 +163,17 @@ impl Devices {
         true
     }
 
+    pub(super) fn adopt_identity_from_credentials(&mut self, credentials: &Credentials) {
+        let candidate = probe::Identity {
+            device_id: credentials.device_id.clone(),
+            public_key: credentials.public_key.clone(),
+            private_key: credentials.private_key.clone(),
+        };
+        if candidate.validate().is_ok() && self.identity.as_ref() != Some(&candidate) {
+            self.identity = Some(candidate);
+        }
+    }
+
     fn add(&mut self, credentials: Credentials) {
         if !credentials.token.is_empty() {
             self.relay_tokens

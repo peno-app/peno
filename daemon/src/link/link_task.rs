@@ -87,6 +87,7 @@ pub(super) async fn link_task(
         last_pushed: None,
     };
     let mut revoked_rx = pool.subscribe_revocations();
+    let mut relay_activity = pool.subscribe_activity();
     loop {
         let mut link = match initial.take() {
             Some(link) => link,
@@ -259,6 +260,17 @@ pub(super) async fn link_task(
                     Some(LinkCommand::Retry) => {}
                     None => return,
                 },
+                activity = relay_activity.recv() => match activity {
+                    Ok(pairing_id)
+                        if pairing_id == credentials.pairing_id
+                            && link.transport() == Transport::Direct =>
+                    {
+                        // The phone only starts a relay handshake after its direct path failed.
+                        break LinkEnd::Failed(Failure::PeerOffline);
+                    }
+                    Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
+                    Err(broadcast::error::RecvError::Closed) => {}
+                },
                 event = direct_events.recv() => match event {
                     Some(DirectEvent::Verify { reply, .. }) => {
                         let _ = reply.send(false);
@@ -334,6 +346,7 @@ pub(super) async fn link_task(
                                 notify(LinkEvent::Latency { link_id, rtt_ms });
                             }
                         }
+                        peno_protocol::app::HostFrame::Phone(PhoneFrame::PairingStatus { .. }) => {}
                         peno_protocol::app::HostFrame::Query(query) => {
                             if query.id <= last_phone_id {
                                 break LinkEnd::Failed(Failure::Protocol);

@@ -105,18 +105,31 @@ impl LinkRequests {
 
 impl Chat {
     pub(super) fn observe_lifecycle(self) {
-        use nsh_core::platform::Lifecycle;
+        use nsh_core::platform::{Lifecycle, NetworkKind};
         let background = stored(false);
-        effect(move || match lifecycle() {
-            Lifecycle::Background => {
-                background.replace(true);
-                self.flush_offline_cache_writes();
+        let last_network = stored(None::<NetworkKind>);
+        effect(move || {
+            let network = network();
+            let kind = network.kind;
+            let changed = last_network.with(|previous| {
+                let changed = previous.is_some_and(|old| old != kind);
+                *previous = Some(kind);
+                changed
+            });
+            match lifecycle() {
+                Lifecycle::Background => {
+                    background.replace(true);
+                    self.flush_offline_cache_writes();
+                }
+                Lifecycle::Active if background.replace(false) => {
+                    self.check_permission(false);
+                    self.sync_now();
+                }
+                _ => {}
             }
-            Lifecycle::Active if background.replace(false) => {
-                self.check_permission(false);
-                self.sync_now();
+            if changed && network.online() && self.phase.get_untracked() == Phase::Reconnecting {
+                self.retry_wake.with(|wake| wake.notify_one());
             }
-            _ => {}
         });
     }
 
@@ -533,7 +546,11 @@ impl Chat {
                             self.finish_stopped(Some(&credentials)).await;
                             return;
                         }
-                        result = probe::phone_resume(&credentials) => result,
+                        result = probe::phone_resume_with_hint(
+                            &credentials,
+                            network().kind
+                                != nsh_core::platform::NetworkKind::Cellular,
+                        ) => result,
                     };
                     match result {
                         Ok(link) => link,
@@ -576,7 +593,7 @@ impl Chat {
             attempt = 0;
             self.reconnect.set(None);
             self.note_link(&mut credentials, &link);
-            let end = self.serve_link(&mut link, stop).await;
+            let end = self.serve_link(&mut link, &mut credentials, stop).await;
             self.sending.set(false);
             self.upload.set(None);
             self.push_tx.replace(None);
@@ -696,6 +713,7 @@ impl Chat {
     async fn serve_link(
         self,
         link: &mut probe::Phone,
+        credentials: &mut Credentials,
         stop: &mut oneshot::Receiver<()>,
     ) -> ServeEnd {
         self.latency.set(None);
@@ -739,6 +757,14 @@ impl Chat {
         let mut requests = LinkRequests::default();
         let mut deadline = tokio::time::Instant::now() + REQUEST_TIMEOUT;
         let mut probe = latency::Probe::new(tokio::time::Instant::now());
+        let has_direct = credentials.last_direct.is_some() || !credentials.direct.is_empty();
+        let mut next_direct_probe =
+            if link.transport() == probe::link::Transport::Relay && has_direct {
+                tokio::time::Instant::now() + Duration::from_millis(1500)
+            } else {
+                tokio::time::Instant::now() + Duration::from_secs(3600)
+            };
+        let mut network_kind = network().kind;
         loop {
             let wake = probe.next_wake(tokio::time::Instant::now());
             tokio::select! {
@@ -881,6 +907,9 @@ impl Chat {
                                     return link_failure_end(err);
                                 }
                             }
+                            latency::ProbeAction::TimedOut => {
+                                return link_failure_end(Failure::Transport);
+                            }
                             latency::ProbeAction::Clear => self.latency.set(None),
                         }
                     }
@@ -897,6 +926,55 @@ impl Chat {
                     });
                     self.refresh.replace(true);
                     self.flush_navigation();
+                }
+                _ = tokio::time::sleep(Duration::from_millis(500)) => {
+                    let kind = network().kind;
+                    if kind != network_kind {
+                        network_kind = kind;
+                        if kind == nsh_core::platform::NetworkKind::Cellular
+                            && link.transport() == probe::link::Transport::Direct
+                        {
+                            // Leaving Wi-Fi invalidates the LAN socket immediately.
+                            return link_failure_end(Failure::Transport);
+                        }
+                        if kind != nsh_core::platform::NetworkKind::Cellular
+                            && link.transport() == probe::link::Transport::Relay
+                            && has_direct
+                        {
+                            next_direct_probe = tokio::time::Instant::now();
+                        }
+                    }
+                }
+                _ = tokio::time::sleep_until(next_direct_probe),
+                    if link.transport() == probe::link::Transport::Relay
+                        && has_direct
+                        && !requests.in_flight()
+                        && lifecycle()
+                            == nsh_core::platform::Lifecycle::Active =>
+                {
+                    // A live relay session is upgraded to the direct LAN route without dropping
+                    // the logical view: the host swaps its link on DirectEvent::Resumed and the
+                    // phone re-requests the visible snapshot on the newly authenticated channel.
+                    match tokio::time::timeout(
+                        Duration::from_millis(800),
+                        probe::phone_resume_direct(credentials),
+                    )
+                    .await
+                    {
+                        Ok(Ok(direct)) => {
+                            *link = direct;
+                            self.note_link(credentials, link);
+                            requests = LinkRequests::default();
+                            self.refresh.replace(true);
+                            self.flush_navigation();
+                            next_direct_probe =
+                                tokio::time::Instant::now() + Duration::from_secs(3600);
+                        }
+                        _ => {
+                            next_direct_probe =
+                                tokio::time::Instant::now() + Duration::from_secs(15);
+                        }
+                    }
                 }
             }
         }

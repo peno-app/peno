@@ -4,8 +4,8 @@ use std::collections::VecDeque;
 use std::time::Duration;
 use tokio::time::Instant;
 
-use peno_chat_presentation::latency::LATENCY_STALE_MS;
 use crate::probe::app::MAX_LATENCY_MS;
+use peno_chat_presentation::latency::LATENCY_STALE_MS;
 
 pub(super) const PING_FIRST_DELAY: Duration = Duration::from_millis(500);
 pub(super) const PING_INTERVAL: Duration = Duration::from_secs(5);
@@ -16,6 +16,7 @@ const IDLE_WAKE: Duration = Duration::from_secs(3600);
 
 pub(super) enum ProbeAction {
     SendPing(u64),
+    TimedOut,
     Clear,
 }
 
@@ -72,6 +73,7 @@ impl Probe {
             && now.saturating_duration_since(started) >= PING_TIMEOUT
         {
             self.pending = None;
+            actions.push(ProbeAction::TimedOut);
         }
         if let Some(last) = self.last_sample
             && now.saturating_duration_since(last) >= STALE
@@ -81,10 +83,7 @@ impl Probe {
             self.reported = None;
             actions.push(ProbeAction::Clear);
         }
-        if self.enabled
-            && self.pending.is_none()
-            && now >= self.next_ping
-        {
+        if self.enabled && self.pending.is_none() && now >= self.next_ping {
             self.next_id = self.next_id.wrapping_add(1).max(1);
             self.pending = Some((self.next_id, now));
             self.next_ping = now + PING_INTERVAL;
@@ -142,6 +141,10 @@ mod tests {
         probe.enable(base + Duration::from_millis(100));
         let actions = probe.tick(base + Duration::from_millis(100));
         assert!(matches!(actions.as_slice(), [ProbeAction::SendPing(1)]));
+        assert_eq!(
+            probe.on_pong(1, base + Duration::from_millis(150)),
+            Some(50)
+        );
         assert!(probe.tick(base + Duration::from_millis(200)).is_empty());
         let actions = probe.tick(base + PING_INTERVAL + Duration::from_millis(100));
         assert!(matches!(actions.as_slice(), [ProbeAction::SendPing(2)]));
@@ -174,7 +177,10 @@ mod tests {
         assert_eq!(last_report, Some(80));
         let first_id = send(&mut probe, now);
         assert_eq!(probe.on_pong(first_id + 7, now), None);
-        assert_eq!(probe.on_pong(first_id, now + Duration::from_millis(80)), None);
+        assert_eq!(
+            probe.on_pong(first_id, now + Duration::from_millis(80)),
+            None
+        );
     }
 
     #[test]
@@ -189,8 +195,7 @@ mod tests {
         let id = *id;
         let after_timeout = base + PING_TIMEOUT;
         let actions = probe.tick(after_timeout);
-        // The previous ping is dropped, and the next interval ping becomes due later.
-        assert!(actions.is_empty());
+        assert!(matches!(actions.as_slice(), [ProbeAction::TimedOut]));
         assert_eq!(probe.on_pong(id, after_timeout), None);
         let next = after_timeout + PING_INTERVAL;
         let actions = probe.tick(next);

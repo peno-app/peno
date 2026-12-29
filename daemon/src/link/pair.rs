@@ -84,6 +84,7 @@ pub(super) async fn pair_task(
     let mut direct_pending = true;
     let confirm: ConfirmSlot = Arc::new(Mutex::new(None));
     let published = Arc::new(AtomicBool::new(false));
+    let direct_approved = Arc::new(AtomicBool::new(false));
     let (relay_tx, mut relay_rx) =
         mpsc::unbounded_channel::<Result<(Host, Credentials), Failure>>();
     let mut relay_active = false;
@@ -100,6 +101,7 @@ pub(super) async fn pair_task(
         let publish_events = events.clone();
         let verify_events = events.clone();
         let relay_conn_clone = relay_conn.clone();
+        let direct_approved_flag = direct_approved.clone();
         relay_handle = Some(tokio::spawn(async move {
             let outcome = session::host_pair_relay_shared(
                 &relay_conn_clone,
@@ -114,14 +116,18 @@ pub(super) async fn pair_task(
                     });
                 },
                 move |code, tx| {
-                    *confirm_slot
-                        .lock()
-                        .unwrap_or_else(|error| error.into_inner()) =
-                        Some(ConfirmTarget::Relay(tx));
-                    let _ = verify_events.send(TaskEvent::Pair {
-                        task_id,
-                        event: PairTaskEvent::Verify { code },
-                    });
+                    if direct_approved_flag.load(Ordering::SeqCst) {
+                        let _ = tx.send(());
+                    } else {
+                        *confirm_slot
+                            .lock()
+                            .unwrap_or_else(|error| error.into_inner()) =
+                            Some(ConfirmTarget::Relay(tx));
+                        let _ = verify_events.send(TaskEvent::Pair {
+                            task_id,
+                            event: PairTaskEvent::Verify { code },
+                        });
+                    }
                 },
                 cancel_rx,
             )
@@ -145,8 +151,14 @@ pub(super) async fn pair_task(
         }
     }
 
+    const SECONDARY_RELAY_SIGNAL_WAIT: Duration = Duration::from_secs(18);
     let expiry = tokio::time::sleep_until(Instant::now() + remaining_until(offer.expires_at));
     tokio::pin!(expiry);
+    let (direct_done_tx, mut direct_done_rx) =
+        mpsc::unbounded_channel::<(Host, Credentials, bool)>();
+    let mut direct_awaiting_signal = false;
+    let mut direct_ready: Option<(Host, Credentials)> = None;
+    let mut relay_result: Option<Result<(Host, Credentials), Failure>> = None;
     let result: Result<(Host, Credentials), Failure> = loop {
         tokio::select! {
             biased;
@@ -160,12 +172,55 @@ pub(super) async fn pair_task(
                 });
                 return;
             }
+            Some((link, credentials, relay_bound)) = direct_done_rx.recv(), if direct_awaiting_signal => {
+                direct_awaiting_signal = false;
+                if !relay_bound {
+                    direct.remove_pending(&offer.pairing_id);
+                    stop_relay(&mut cancel_tx, &mut relay_handle).await;
+                    clear_confirm(&confirm, false);
+                    if let Some(Err(_)) = relay_result.take() {
+                        // Relay already failed; nothing else to clean up.
+                    }
+                    break Ok((link, credentials));
+                }
+                direct_ready = Some((link, credentials));
+                if let Some(result) = relay_result.take() {
+                    let (direct_link, mut direct_credentials) = direct_ready.take().expect("direct_ready set");
+                    match result {
+                        Ok((relay_link, relay_credentials)) => {
+                            direct_credentials.url = relay_credentials.url;
+                            direct_credentials.token = relay_credentials.token;
+                            drop(relay_link);
+                        }
+                        Err(_) => {}
+                    }
+                    direct.remove_pending(&offer.pairing_id);
+                    clear_confirm(&confirm, true);
+                    break Ok((direct_link, direct_credentials));
+                }
+                // Wait for relay_rx to finish; direct_ready stays for merging there.
+            }
             outcome = relay_rx.recv(), if relay_active => {
                 relay_active = false;
                 if let Some(handle) = relay_handle.take() {
                     let _ = timeout(RELAY_CANCEL_WAIT, handle).await;
                 }
-                match outcome.unwrap_or(Err(Failure::Transport)) {
+                let outcome = outcome.unwrap_or(Err(Failure::Transport));
+                if let Some((direct_link, mut direct_credentials)) = direct_ready.take() {
+                    if let Ok((relay_link, relay_credentials)) = outcome {
+                        direct_credentials.url = relay_credentials.url;
+                        direct_credentials.token = relay_credentials.token;
+                        drop(relay_link);
+                    }
+                    direct.remove_pending(&offer.pairing_id);
+                    clear_confirm(&confirm, true);
+                    break Ok((direct_link, direct_credentials));
+                }
+                if direct_awaiting_signal {
+                    relay_result = Some(outcome);
+                    continue;
+                }
+                match outcome {
                     Ok((link, credentials)) => {
                         direct.remove_pending(&offer.pairing_id);
                         clear_confirm(&confirm, true);
@@ -197,18 +252,43 @@ pub(super) async fn pair_task(
                 Some(DirectEvent::Paired { pairing_id, link, credentials }) => {
                     if pairing_id == offer.pairing_id && direct_pending {
                         direct.remove_pending(&offer.pairing_id);
-                        stop_relay(&mut cancel_tx, &mut relay_handle).await;
-                        clear_confirm(&confirm, false);
-                        break Ok((*link, credentials));
+                        direct_pending = false;
+                        clear_confirm(&confirm, true);
+                        if relay_handle.is_some() && relay_active {
+                            let mut link = *link;
+                            let credentials = credentials;
+                            let sender = direct_done_tx.clone();
+                            tokio::spawn(async move {
+                                let relay_bound = timeout(SECONDARY_RELAY_SIGNAL_WAIT, async {
+                                    loop {
+                                        match link.recv().await {
+                                            Ok(peno_protocol::app::HostFrame::Phone(
+                                                peno_protocol::app::PhoneFrame::PairingStatus { relay_bound },
+                                            )) => return relay_bound,
+                                            Ok(_) => continue,
+                                            Err(_) => return false,
+                                        }
+                                    }
+                                })
+                                .await
+                                .unwrap_or(false);
+                                let _ = sender.send((link, credentials, relay_bound));
+                            });
+                            direct_awaiting_signal = true;
+                        } else {
+                            clear_confirm(&confirm, false);
+                            break Ok((*link, credentials));
+                        }
+                    } else {
+                        drop(link);
                     }
-                    drop(link);
                 }
                 Some(DirectEvent::PairFailed { pairing_id, failure }) => {
                     if pairing_id == offer.pairing_id {
                         direct.remove_pending(&offer.pairing_id);
                         direct_pending = false;
                         clear_confirm(&confirm, true);
-                        if relay_handle.is_none() {
+                        if relay_handle.is_none() || !relay_active {
                             emit(PairTaskEvent::Completed {
                                 outcome: PairOutcome::Failed(failure),
                             });
@@ -220,7 +300,7 @@ pub(super) async fn pair_task(
                     direct.remove_pending(&offer.pairing_id);
                     direct_pending = false;
                     clear_confirm(&confirm, true);
-                    if relay_handle.is_none() {
+                    if relay_handle.is_none() || !relay_active {
                         emit(PairTaskEvent::Completed {
                             outcome: PairOutcome::Failed(Failure::Address),
                         });
@@ -238,6 +318,7 @@ pub(super) async fn pair_task(
                             let _ = tx.send(());
                         }
                         Some(ConfirmTarget::Direct(reply)) => {
+                            direct_approved.store(true, Ordering::SeqCst);
                             let _ = reply.send(true);
                         }
                         None => {}

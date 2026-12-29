@@ -72,6 +72,7 @@ async fn shared_handshake(
                     }
                 }
                 Response::PairHandshake(_) => return Err(Failure::Mismatch),
+                Response::SpliceStatus { pairing_id: id, .. } if id == pairing_id => continue,
                 Response::Unpaired { .. } => return Err(Failure::Invitation),
                 _ => return Err(Failure::Protocol),
             }
@@ -275,7 +276,11 @@ pub async fn host_resume_shared(
         false,
     )?;
     timeout(RESUME, async {
-        shared_splice(&mut route, relay, &credentials.pairing_id).await?;
+        relay
+            .send_frame(Request::Splice {
+                pairing_id: credentials.pairing_id.clone(),
+            })
+            .await?;
         shared_handshake(relay, &mut route, &credentials.pairing_id, &mut noise).await
     })
     .await

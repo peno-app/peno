@@ -128,7 +128,7 @@ jobs:
             if (exec 3<>/dev/tcp/127.0.0.1/8080) 2>/dev/null; then break; fi
             sleep 0.2
           done
-          cargo test --manifest-path daemon/Cargo.toml --locked --test local -- --ignored --test-threads=1 --skip direct_candidate_wins_over_relay_and_cancels_offer
+          cargo test --manifest-path daemon/Cargo.toml --locked --test local -- --ignored --test-threads=1
 
   windows:
     name: Windows platform contracts

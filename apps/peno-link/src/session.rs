@@ -34,7 +34,7 @@ mod direct;
 mod host;
 mod phone;
 pub use host::{host_pair_relay_shared, host_push_shared, host_resume_shared};
-pub use phone::{phone_pair, phone_resume, unpair};
+pub use phone::{phone_pair, phone_resume, phone_resume_direct, phone_resume_with_hint, unpair};
 mod relay_pool;
 #[cfg(test)]
 use direct::direct_candidates;
@@ -44,7 +44,9 @@ use direct::{
 };
 
 use relay_pool::*;
-pub use relay_pool::{SharedRelay, connect_host_relay, ensure_relay_token};
+pub use relay_pool::{
+    SharedRelay, connect_host_relay, ensure_phone_relay_token, ensure_relay_token,
+};
 
 pub const NOISE_PARAMS: &str = "Noise_KKpsk0_25519_ChaChaPoly_SHA256";
 pub const MAX_HANDSHAKE_BYTES: usize = 256;
@@ -524,6 +526,7 @@ pub(crate) async fn handshake(
                     }
                 }
                 Response::PairHandshake(_) => return Err(Failure::Mismatch),
+                Response::SpliceStatus { pairing_id: id, .. } if id == pairing_id => continue,
                 Response::Unpaired { .. } => return Err(Failure::Invitation),
                 _ => return Err(Failure::Protocol),
             }

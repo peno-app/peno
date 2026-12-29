@@ -49,6 +49,8 @@ pub(super) struct SharedRelayInner {
     pub(super) out: mpsc::Sender<Request>,
     revocations: broadcast::Sender<String>,
     routes: StdMutex<HashMap<String, (u64, RouteSender)>>,
+    pending_handshakes: StdMutex<HashMap<String, Response>>,
+    activity: broadcast::Sender<String>,
     waiter: StdMutex<Option<Waiter>>,
     control: AsyncMutex<()>,
     alive: AtomicBool,
@@ -118,6 +120,11 @@ impl SharedRelay {
         self.inner.revocations.subscribe()
     }
 
+    /// Pairing ids whose peer tried to start a relay handshake on this shared connection.
+    pub fn subscribe_activity(&self) -> broadcast::Receiver<String> {
+        self.inner.activity.subscribe()
+    }
+
     pub(super) fn route(&self, pairing_id: &str) -> RelayRoute {
         let (tx, rx) = mpsc::channel(ROUTE_QUEUE_CAPACITY);
         let id = self.inner.next_route.fetch_add(1, Ordering::SeqCst);
@@ -125,7 +132,16 @@ impl SharedRelay {
             .routes
             .lock()
             .unwrap_or_else(|error| error.into_inner())
-            .insert(pairing_id.to_owned(), (id, tx));
+            .insert(pairing_id.to_owned(), (id, tx.clone()));
+        let pending = self
+            .inner
+            .pending_handshakes
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .remove(pairing_id);
+        if let Some(response) = pending {
+            let _ = tx.try_send(Ok(response));
+        }
         RelayRoute {
             relay: self.clone(),
             pairing_id: pairing_id.to_owned(),
@@ -258,22 +274,23 @@ pub(super) fn dispatch_relay_response(inner: &SharedRelayInner, response: Respon
         // Unpaired response reaching this point is a remote revocation.
         let _ = inner.revocations.send(pairing_id.clone());
     }
-    let send = |pairing_id: &str, response: Result<Response, Failure>| {
+    let send = |pairing_id: &str, response: Result<Response, Failure>| -> bool {
         let mut routes = inner
             .routes
             .lock()
             .unwrap_or_else(|error| error.into_inner());
         let Some((_, tx)) = routes.get(pairing_id) else {
-            return;
+            return false;
         };
         match tx.try_send(response) {
-            Ok(()) => {}
+            Ok(()) => true,
             Err(mpsc::error::TrySendError::Full(_)) => {
                 // Never drop one Noise ciphertext and continue the stream: close
                 // only the overflowing route so its owner reconnects and resyncs.
                 routes.remove(pairing_id);
+                false
             }
-            Err(mpsc::error::TrySendError::Closed(_)) => {}
+            Err(mpsc::error::TrySendError::Closed(_)) => false,
         }
     };
     match response {
@@ -283,7 +300,17 @@ pub(super) fn dispatch_relay_response(inner: &SharedRelayInner, response: Respon
         }
         Response::PairHandshake(message) => {
             let pairing_id = message.pairing_id.clone();
-            send(&pairing_id, Ok(Response::PairHandshake(message)));
+            let _ = inner.activity.send(pairing_id.clone());
+            if !send(&pairing_id, Ok(Response::PairHandshake(message.clone()))) {
+                let mut pending = inner
+                    .pending_handshakes
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner());
+                if pending.len() >= 32 {
+                    pending.clear();
+                }
+                pending.insert(pairing_id, Response::PairHandshake(message));
+            }
         }
         Response::PairStatus(status) => {
             let pairing_id = status.pairing_id.clone();
@@ -291,16 +318,30 @@ pub(super) fn dispatch_relay_response(inner: &SharedRelayInner, response: Respon
         }
         Response::SpliceStatus { pairing_id, online } => {
             let id = pairing_id.clone();
+            if !online {
+                inner
+                    .pending_handshakes
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner())
+                    .remove(&id);
+            }
             send(&id, Ok(Response::SpliceStatus { pairing_id, online }));
         }
         Response::Unpaired { pairing_id } => {
             let id = pairing_id.clone();
+            inner
+                .pending_handshakes
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .remove(&id);
             send(&id, Ok(Response::Unpaired { pairing_id }));
         }
         Response::Error {
             error,
             pairing_id: Some(pairing_id),
-        } => send(&pairing_id, Err(failure_for_error(error))),
+        } => {
+            send(&pairing_id, Err(failure_for_error(error)));
+        }
         _ => {}
     }
 }
@@ -365,6 +406,8 @@ pub(super) fn start_shared_relay(
         out,
         revocations,
         routes: StdMutex::new(HashMap::new()),
+        pending_handshakes: StdMutex::new(HashMap::new()),
+        activity: broadcast::channel(64).0,
         waiter: StdMutex::new(None),
         control: AsyncMutex::new(()),
         alive: AtomicBool::new(true),
@@ -486,6 +529,43 @@ pub(super) async fn authenticate(
     })
 }
 
+/// Ensure this phone identity has a relay bearer token without starting pairing.
+/// A stale token retries registration on a fresh socket; a `device_conflict` rotates the phone
+/// identity before pairing so the direct and relay paths can both use the new identity.
+pub async fn ensure_phone_relay_token(
+    relay: &str,
+    identity: &mut Identity,
+    token: Option<&str>,
+) -> Result<String, Failure> {
+    identity.validate().map_err(|_| Failure::Invitation)?;
+    let relay_url = endpoint::normalize_relay(relay).map_err(|_| Failure::Address)?;
+    if let Some(token) = token.filter(|token| !token.is_empty()) {
+        match authenticate(
+            &relay_url,
+            identity,
+            Role::Mobile,
+            Some(token),
+            "Peno phone",
+        )
+        .await
+        {
+            Ok(auth) => return Ok(auth.token),
+            Err(Failure::Invitation | Failure::Rejected) => {}
+            Err(error) => return Err(error),
+        }
+    }
+    match authenticate(&relay_url, identity, Role::Mobile, None, "Peno phone").await {
+        Ok(auth) => Ok(auth.token),
+        Err(Failure::Rejected | Failure::Invitation) => {
+            let rotated = Identity::generate().map_err(|_| Failure::Transport)?;
+            let auth = authenticate(&relay_url, &rotated, Role::Mobile, None, "Peno phone").await?;
+            *identity = rotated;
+            Ok(auth.token)
+        }
+        Err(error) => Err(error),
+    }
+}
+
 /// Ensure this host identity has a relay bearer token without starting pairing.
 /// A stale token retries registration on a fresh socket; a `device_conflict` on
 /// registration (for example after local state loss on the hosted relay) rotates
@@ -532,6 +612,8 @@ mod tests {
             out,
             revocations,
             routes: StdMutex::new(HashMap::new()),
+            pending_handshakes: StdMutex::new(HashMap::new()),
+            activity: broadcast::channel(64).0,
             waiter: StdMutex::new(None),
             control: AsyncMutex::new(()),
             alive: AtomicBool::new(true),

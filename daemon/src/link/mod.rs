@@ -168,14 +168,17 @@ type SharedRelayMap = Arc<tokio::sync::Mutex<HashMap<(String, String, String), S
 struct RelayPool {
     inner: SharedRelayMap,
     revocations: broadcast::Sender<String>,
+    activity: broadcast::Sender<String>,
 }
 
 impl Default for RelayPool {
     fn default() -> Self {
         let (revocations, _) = broadcast::channel(64);
+        let (activity, _) = broadcast::channel(64);
         Self {
             inner: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
             revocations,
+            activity,
         }
     }
 }
@@ -183,6 +186,10 @@ impl Default for RelayPool {
 impl RelayPool {
     fn subscribe_revocations(&self) -> broadcast::Receiver<String> {
         self.revocations.subscribe()
+    }
+
+    fn subscribe_activity(&self) -> broadcast::Receiver<String> {
+        self.activity.subscribe()
     }
 
     async fn connect(
@@ -216,6 +223,19 @@ impl RelayPool {
                 match revocations.recv().await {
                     Ok(pairing_id) => {
                         let _ = bus.send(pairing_id);
+                    }
+                    Err(broadcast::error::RecvError::Lagged(_)) => {}
+                    Err(broadcast::error::RecvError::Closed) => break,
+                }
+            }
+        });
+        let mut activity = connection.subscribe_activity();
+        let activity_bus = self.activity.clone();
+        tokio::spawn(async move {
+            loop {
+                match activity.recv().await {
+                    Ok(pairing_id) => {
+                        let _ = activity_bus.send(pairing_id);
                     }
                     Err(broadcast::error::RecvError::Lagged(_)) => {}
                     Err(broadcast::error::RecvError::Closed) => break,

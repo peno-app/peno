@@ -185,13 +185,31 @@ LAN direct is off by default. Turn on **LAN access** on the desktop **Remote** p
 the daemon listener on TCP 6769 (set `NSH_PENO_DIRECT_PORT` to override it; `0` selects an
 ephemeral port for tests) and advertise `_peno._tcp` over mDNS while enabled. Invitations include
 the host's private direct endpoints in addition to the selected connection route while LAN access is
-on. The phone tries direct endpoints before the relay. If relay registration fails while LAN access
-is on, the daemon still creates a direct-only invitation so LAN pairing does not depend on the relay
-being reachable; direct-only pairings have no relay fallback or background push until paired again
-through a relay. The packaged apps
+on. The phone tries direct endpoints first and, when direct wins, completes a secondary relay
+enrollment on the same offer without a second SAS so the saved profile keeps relay fallback and push.
+When direct is unavailable, the relay path wins and direct endpoints are saved for later upgrades.
+If relay registration fails while LAN access is on, the daemon still creates a direct-only invitation
+so LAN pairing does not depend on the relay being reachable; direct-only pairings have no relay
+fallback or background push until paired again through a relay. The packaged apps
 declare the local-network usage description and `_peno._tcp` Bonjour service, so iOS and macOS ask
 for local-network permission when LAN direct or discovery is first used; Android targets API 36,
 where `INTERNET` already grants local-network access.
+
+Connectivity regressions are covered at the protocol/daemon level by the local-relay integration
+suite (`cargo test --manifest-path daemon/Cargo.toml --test local -- --ignored --test-threads=1`):
+direct pairing enrolls relay fallback, a cellular hint skips direct candidates and resumes through
+the relay, unreachable direct falls back to relay, unreachable relay falls back to direct pairing,
+and a live relay session upgrades to direct. Because a fast local relay cannot reproduce WAN timing,
+also run the same pairing check against the official relay when network access is available:
+`PENO_TEST_RELAY_URL=wss://relay.peno.app/v2/ws cargo test --manifest-path daemon/Cargo.toml --test local direct_pairing_provisions_relay_fallback -- --ignored`.
+On the iOS simulator, losing the LAN path can be simulated end-to-end by pairing with LAN access on,
+then turning LAN access off on the desktop: the direct connection must fail over to the relay and
+return to direct when LAN access is restored. The daemon loopback IPC method `set_lan_access` toggles
+the direct listener, and a fresh simulator install after `simctl keychain reset` must be used when
+testing first-pair identity registration. Also test re-pairing after an earlier failed attempt so a
+stale relay device registration is exercised. When the production desktop app is running it already
+owns direct port 6769, so launch the simulator test daemon with `NSH_PENO_DIRECT_PORT=0` to give it a
+free ephemeral LAN port.
 
 Session pairing uses the full `peno://pair?v=2` invitation and the
 [Link v2 protocol](../protocol/frames.md); the phone never displays the relay address.

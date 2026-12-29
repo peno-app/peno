@@ -3,7 +3,10 @@ use super::*;
 impl Chat {
     pub(in crate::chat) fn remember(self, credentials: Credentials) {
         self.saved.replace(Some(credentials.clone()));
-        self.devices.update(|devices| devices.add(credentials));
+        self.devices.update(|devices| {
+            devices.adopt_identity_from_credentials(&credentials);
+            devices.add(credentials);
+        });
         self.persist_devices();
     }
 

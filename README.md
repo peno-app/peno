@@ -89,10 +89,11 @@ laptop lid still sleeps). Network drops reconnect automatically without a new pa
 
 **LAN direct:** turn on **LAN access** in Remote to start the daemon's private
 network listener (TCP 6769) and include local endpoints in new pairing codes alongside the selected
-connection route. The phone tries LAN first and falls back to the route; if the route is
-unreachable while LAN access is on, the daemon still creates a direct-only pairing code so LAN pairing
-does not depend on the relay. Direct connections still use the same Noise end-to-end encryption and
-SAS verification.
+connection route. The phone pairs over LAN first when reachable, then enrolls the relay fallback over
+the same one-time code using the already-confirmed SAS. If LAN is unavailable it pairs through the
+relay and saves the direct endpoints for later. If relay registration fails while LAN access is on,
+the daemon still creates a direct-only pairing code so LAN pairing does not depend on the relay.
+Direct connections still use the same Noise end-to-end encryption and SAS verification.
 
 From the phone you can:
 

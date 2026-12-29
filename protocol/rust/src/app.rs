@@ -197,6 +197,9 @@ pub enum PhoneFrame {
     LatencyReport {
         rtt_ms: u32,
     },
+    /// Sent once after direct pairing when the invitation also carried a relay: whether the
+    /// phone completed the secondary relay enrollment and kept relay credentials.
+    PairingStatus { relay_bound: bool },
 }
 
 /// Host-to-phone frames that are not view updates.

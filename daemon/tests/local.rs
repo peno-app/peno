@@ -532,10 +532,7 @@ async fn lan_direct_pair_resume_and_revoke() {
     assert_eq!(identified[0].os_version.as_deref(), Some("18.1"));
 
     use peno_protocol::app::{HostEvent, HostOut, PhoneFrame};
-    paired
-        .send_aux(&PhoneFrame::Ping { id: 1 })
-        .await
-        .unwrap();
+    paired.send_aux(&PhoneFrame::Ping { id: 1 }).await.unwrap();
     timeout(Duration::from_secs(5), async {
         loop {
             match paired.recv_event().await.unwrap() {
@@ -1061,12 +1058,14 @@ async fn wait_verify_and_confirm(desktop: &mut OwnedWriteHalf, lines: &mut Deskt
 
 #[tokio::test]
 #[ignore = "requires local relayd on 127.0.0.1:8080"]
-async fn direct_candidate_wins_over_relay_and_cancels_offer() {
+async fn direct_pairing_provisions_relay_fallback() {
     let _env = env_lock().await;
     unsafe {
         std::env::set_var("NSH_PENO_DIRECT_PORT", "0");
     }
-    let relay = "ws://127.0.0.1:8080/v2/ws";
+    let relay =
+        std::env::var("PENO_TEST_RELAY_URL").unwrap_or_else(|_| "ws://127.0.0.1:8080/v2/ws".into());
+    let relay = relay.as_str();
     let dir = temp_dir("direct-relay-race");
     let (shutdown, server) = start_server(dir.to_path_buf()).await;
     let (mut desktop, mut lines, _) = connect_desktop(&dir).await;
@@ -1097,8 +1096,10 @@ async fn direct_candidate_wins_over_relay_and_cancels_offer() {
         .unwrap()
         .unwrap()
         .unwrap();
-    assert!(credentials.url.is_empty());
-    assert!(credentials.token.is_empty());
+    assert_eq!(paired.transport(), peno_link::link::Transport::Direct);
+    assert_eq!(credentials.url, relay);
+    assert!(!credentials.token.is_empty());
+    assert!(!credentials.direct.is_empty());
     assert!(credentials.last_direct.is_some());
     paired
         .send(&Query {
@@ -1116,7 +1117,6 @@ async fn direct_candidate_wins_over_relay_and_cancels_offer() {
             break;
         }
     }
-    // The cancelled relay offer's response must not revoke this direct pairing.
     sleep(Duration::from_millis(200)).await;
     paired
         .send(&Query {
@@ -1138,10 +1138,61 @@ async fn direct_candidate_wins_over_relay_and_cancels_offer() {
 
     let links = load_links(&dir);
     assert_eq!(links.len(), 1);
-    assert!(links[0].credentials.url.is_empty());
-    assert!(links[0].credentials.token.is_empty());
+    assert_eq!(links[0].credentials.url, relay);
+    assert!(!links[0].credentials.token.is_empty());
+    assert!(!links[0].credentials.direct.is_empty());
 
-    // The invitation is single-use across both transports and the relay offer was cancelled.
+    // Cellular hint skips direct candidates even while LAN is reachable and resumes via relay.
+    let mut cellular = timeout(Duration::from_secs(15), async {
+        let deadline = Instant::now() + Duration::from_secs(8);
+        loop {
+            match peno_link::phone_resume_with_hint(&credentials, false).await {
+                Ok(phone) => break phone,
+                Err(_) if Instant::now() < deadline => sleep(Duration::from_millis(150)).await,
+                Err(error) => panic!("cellular relay resume failed: {error:?}"),
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(cellular.transport(), peno_link::link::Transport::Relay);
+    query_workspaces(&mut cellular, 5).await;
+    drop(cellular);
+    sleep(Duration::from_millis(150)).await;
+
+    // Leaving the LAN (every direct endpoint unreachable) still resumes through the relay.
+    let mut remote = credentials.clone();
+    remote.direct = vec!["ws://127.0.0.1:1/v2/link".into()];
+    remote.last_direct = Some("ws://127.0.0.1:1/v2/link".into());
+    let mut resumed = timeout(Duration::from_secs(15), async {
+        let deadline = Instant::now() + Duration::from_secs(8);
+        loop {
+            match peno_link::phone_resume(&remote).await {
+                Ok(phone) => break phone,
+                Err(_) if Instant::now() < deadline => sleep(Duration::from_millis(150)).await,
+                Err(error) => panic!("relay resume failed without LAN: {error:?}"),
+            }
+        }
+    })
+    .await
+    .unwrap();
+    query_workspaces(&mut resumed, 3).await;
+
+    // A reachable LAN route can replace a live relay session without re-pairing.
+    let mut upgraded = timeout(
+        Duration::from_secs(10),
+        peno_link::phone_resume_direct(&credentials),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(upgraded.transport(), peno_link::link::Transport::Direct);
+    query_workspaces(&mut upgraded, 4).await;
+    drop(upgraded);
+    drop(resumed);
+    sleep(Duration::from_millis(150)).await;
+
+    // The invitation is single-use across both transports.
     let replay = tokio::spawn(async move {
         let identity = Identity::generate().unwrap();
         peno_link::phone_pair(&invitation, &identity, None, |_, tx| {
@@ -1154,6 +1205,73 @@ async fn direct_candidate_wins_over_relay_and_cancels_offer() {
         .unwrap()
         .unwrap();
     assert!(replay.is_err(), "replayed invitation must fail");
+
+    send_line(&mut desktop, &DesktopMessage::Forget)
+        .await
+        .unwrap();
+    loop {
+        match read_desktop(&mut lines).await {
+            ServerMessage::Status {
+                status: peno_daemon::local::HostStatus::Off,
+            } => break,
+            ServerMessage::Status { .. } | ServerMessage::Devices { .. } => {}
+            other => panic!("unexpected daemon message: {other:?}"),
+        }
+    }
+    drop(lines);
+    let _ = desktop.shutdown().await;
+    let _ = shutdown.send(());
+    server.await.unwrap().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+#[ignore = "requires local relayd on 127.0.0.1:8080"]
+async fn unreachable_relay_falls_back_to_direct_pairing() {
+    let _env = env_lock().await;
+    unsafe {
+        std::env::set_var("NSH_PENO_DIRECT_PORT", "0");
+    }
+    let relay = "ws://127.0.0.1:8080/v2/ws";
+    let dir = temp_dir("relay-direct-fallback");
+    let (shutdown, server) = start_server(dir.to_path_buf()).await;
+    let (mut desktop, mut lines, _) = connect_desktop(&dir).await;
+    call_desktop(
+        &mut desktop,
+        &mut lines,
+        1,
+        "set_lan_access",
+        serde_json::json!({ "enabled": true }),
+    )
+    .await;
+    let invitation = begin_lan_with_relay(&mut desktop, &mut lines, relay).await;
+    let mut invite = peno_link::invite::parse(&invitation).unwrap();
+    invite.relay = Some("ws://127.0.0.1:1/v2/ws".into());
+    let fallback = invite.to_url().unwrap();
+
+    let phone = tokio::spawn(async move {
+        let identity = Identity::generate().unwrap();
+        peno_link::phone_pair(&fallback, &identity, None, |_, tx| {
+            let _ = tx.send(());
+        })
+        .await
+    });
+    wait_verify_and_confirm(&mut desktop, &mut lines).await;
+    let (mut paired, credentials) = timeout(Duration::from_secs(15), phone)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert!(credentials.url.is_empty());
+    assert!(credentials.token.is_empty());
+    assert!(credentials.last_direct.is_some());
+    query_workspaces(&mut paired, 1).await;
+    drop(paired);
+
+    let links = load_links(&dir);
+    assert_eq!(links.len(), 1);
+    assert!(links[0].credentials.url.is_empty());
+    assert!(links[0].credentials.token.is_empty());
 
     send_line(&mut desktop, &DesktopMessage::Forget)
         .await

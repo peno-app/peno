@@ -107,8 +107,11 @@ peno://pair?v=2&host=<host_id>&key=<host_public_key>&pairing=<pairing_id>
    relay device connection with `offer_register { pairing_id, code, expires_at }`. The relay
    stores only a hash of the code. An invitation without a relay is direct-only.
 3. The phone validates the invitation and creates or reuses its persistent `phone_id` and
-   keypair. Its candidates are the invitation's direct endpoints, mDNS-discovered endpoints,
-   saved manual endpoints, and the relay when present.
+   keypair. It tries the invitation's direct endpoints and mDNS-discovered endpoints first. If a
+   direct candidate wins and the invitation also has a relay, the phone immediately enrolls the
+   same one-time offer over the relay using the already-approved SAS (no second prompt); the
+   daemon keeps the relay offer alive for this secondary enrollment. If direct cannot complete,
+   the relay path is used and the direct endpoints are saved for later upgrades.
 
 ### First pairing
 
@@ -133,12 +136,16 @@ peno://pair?v=2&host=<host_id>&key=<host_public_key>&pairing=<pairing_id>
   3. Noise handshake bytes travel in `handshake` frames. Both endpoints show the SAS. After local
      confirmation each side sends the encrypted `peno-link-v2:ready`; a rejected SAS sends the
      encrypted `peno-link-v2:reject` and closes. Direct transport has no `pair_confirm` frame.
-- Exactly one candidate attempt wins: the first completed confirmation activates the pairing.
-  The daemon cancels other attempts and sends `unpair` for a relay offer that was registered.
-  Codes are single-use and pending attempts expire. Both sides persist the pairing, bound
-  workspace and candidate endpoints.
-- A direct-only pairing has no relay credentials: it can connect on the LAN but has no relay
-  fallback or push notifications until it is paired again through a relay.
+- One primary candidate activates the pairing connection. When direct wins, the daemon keeps the
+  relay offer available for the phone's secondary enrollment on the same approved SAS, merges the
+  relay route credential into the saved pairing, and drops the extra relay handshake channel. The
+  primary route stays direct. When relay wins, other attempts are cancelled and the saved profile
+  carries the invitation's direct endpoints for later direct upgrades.
+- Codes are single-use across all paths and pending attempts expire. Both sides persist the pairing,
+  bound workspace and candidate endpoints.
+- An invitation without a relay, or a pairing whose secondary relay enrollment fails, is
+  direct-only: it can connect on the LAN but has no relay fallback or push notifications until it is
+  paired again through a relay.
 
 ### Resume
 

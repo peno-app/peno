@@ -930,9 +930,15 @@ paths converge on the same validated invitation flow:
   `connect_add` when scanning from the Add-desktop modal).
 `apps/peno-link` handles both transports with one Noise session: persistent `phone_id` and static keypair, per-host profile
 (pinned host key, pairing id, PSK, relay and direct endpoints) and the invitation-derived PSK.
-The phone tries the last successful direct endpoint, other saved or invitation direct endpoints
-and mDNS candidates before falling back to the relay. Direct pairing carries no relay credentials
-and is LAN-only until paired again through a relay. The iOS client uses the device-only Keychain;
+The phone attempts direct pairing first; when direct wins it completes a secondary relay enrollment
+for the same offer over the authenticated pairing window (no second SAS), so the saved profile carries
+both the LAN endpoints and relay credentials. If direct is unavailable it pairs through the relay and
+saves the direct endpoints for later. When resuming it tries the last successful direct endpoint, other
+saved or invitation direct endpoints and mDNS candidates before falling back to the relay, and a live
+relay session probes and upgrades to a reachable LAN route. Only invitations without a relay, or where
+relay enrollment fails, remain direct-only (LAN only, no relay fallback or push until re-paired).
+Cellular connections skip LAN candidates and dial the relay directly. The iOS client uses the
+device-only Keychain;
 the desktop daemon uses its private state directory and enables its LAN listener (TCP 6769 unless
 `NSH_PENO_DIRECT_PORT` configures another port) only when **LAN access** is on. mDNS advertises
 only host id, port, version and display name while enabled. They reconnect automatically with
