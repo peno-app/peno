@@ -717,8 +717,7 @@ fn assistant_view(
                                 move || !stats.get().is_empty(),
                                 move || {
                                     let stats_test_id = format!("message-stats-{}", slot.key);
-                                    let tooltip_id =
-                                        format!("message-stats-tooltip-{}", slot.key);
+                                    let tooltip_id = format!("message-stats-tooltip-{}", slot.key);
                                     view()
                                         .test_id(&stats_test_id)
                                         .flex_row()
@@ -740,9 +739,7 @@ fn assistant_view(
                                                 .min_w(px(0.0))
                                                 .truncate()
                                                 .text_size(px(12.0))
-                                                .text_color(move || {
-                                                    theme().muted_foreground
-                                                }),
+                                                .text_color(move || theme().muted_foreground),
                                         )
                                 },
                             )),
