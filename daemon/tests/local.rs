@@ -836,6 +836,20 @@ async fn relay_token_persists_immediately_and_survives_unfinished_pairing() {
                             }
                             continue;
                         }
+                        if v["type"] == "unpair" {
+                            let reply = serde_json::json!({
+                                "v": 2, "type": "unpaired",
+                                "pairing_id": v["pairing_id"]
+                            });
+                            if ws
+                                .send(Message::Text(reply.to_string().into()))
+                                .await
+                                .is_err()
+                            {
+                                break;
+                            }
+                            continue;
+                        }
                         if v["type"] != "hello" {
                             continue;
                         }
@@ -1041,6 +1055,24 @@ async fn direct_candidate_wins_over_relay_and_cancels_offer() {
             .unwrap()
             .unwrap();
         if update.reply == 1 {
+            break;
+        }
+    }
+    // The cancelled relay offer's response must not revoke this direct pairing.
+    sleep(Duration::from_millis(200)).await;
+    paired
+        .send(&Query {
+            id: 2,
+            command: Command::Workspaces {},
+        })
+        .await
+        .unwrap();
+    loop {
+        let update = timeout(Duration::from_secs(10), paired.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        if update.reply == 2 {
             break;
         }
     }

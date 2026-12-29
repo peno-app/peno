@@ -234,9 +234,6 @@ impl SharedRelay {
 }
 
 pub(super) fn dispatch_relay_response(inner: &SharedRelayInner, response: Response) {
-    if let Response::Unpaired { pairing_id } = &response {
-        let _ = inner.revocations.send(pairing_id.clone());
-    }
     {
         let mut waiter = inner
             .waiter
@@ -255,6 +252,11 @@ pub(super) fn dispatch_relay_response(inner: &SharedRelayInner, response: Respon
             let _ = waiting.reply.send(result);
             return;
         }
+    }
+    if let Response::Unpaired { pairing_id } = &response {
+        // Own unpair acknowledgements are consumed by the waiter above; an
+        // Unpaired response reaching this point is a remote revocation.
+        let _ = inner.revocations.send(pairing_id.clone());
     }
     let send = |pairing_id: &str, response: Result<Response, Failure>| {
         let mut routes = inner
@@ -512,5 +514,123 @@ pub async fn ensure_relay_token(
             Ok(auth.token)
         }
         Err(error) => Err(error),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::transport::ErrorCode;
+
+    fn test_relay() -> (SharedRelay, mpsc::Receiver<Request>) {
+        let (out, out_rx) = mpsc::channel(8);
+        let (revocations, _) = broadcast::channel(8);
+        let inner = Arc::new(SharedRelayInner {
+            url: "ws://127.0.0.1:1/v2/ws".into(),
+            token: "token".into(),
+            push: false,
+            out,
+            revocations,
+            routes: StdMutex::new(HashMap::new()),
+            waiter: StdMutex::new(None),
+            control: AsyncMutex::new(()),
+            alive: AtomicBool::new(true),
+            next_route: AtomicU64::new(1),
+        });
+        (SharedRelay { inner }, out_rx)
+    }
+
+    async fn next_unpair(out_rx: &mut mpsc::Receiver<Request>) {
+        let request = timeout(Duration::from_secs(1), out_rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(matches!(request, Request::Unpair { .. }));
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn own_unpair_ack_does_not_revoke_but_remote_unpair_does() {
+        let (relay, mut out_rx) = test_relay();
+        let mut revocations = relay.subscribe_revocations();
+        let unpair = {
+            let relay = relay.clone();
+            tokio::spawn(async move { relay.unpair("pair_1").await })
+        };
+        next_unpair(&mut out_rx).await;
+        dispatch_relay_response(
+            &relay.inner,
+            Response::Unpaired {
+                pairing_id: "pair_1".into(),
+            },
+        );
+        unpair.await.unwrap();
+        assert!(revocations.try_recv().is_err());
+
+        dispatch_relay_response(
+            &relay.inner,
+            Response::Unpaired {
+                pairing_id: "pair_1".into(),
+            },
+        );
+        assert_eq!(revocations.try_recv().unwrap(), "pair_1");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn own_unpair_error_does_not_revoke() {
+        let (relay, mut out_rx) = test_relay();
+        let mut revocations = relay.subscribe_revocations();
+        let unpair = {
+            let relay = relay.clone();
+            tokio::spawn(async move { relay.unpair("pair_1").await })
+        };
+        next_unpair(&mut out_rx).await;
+        dispatch_relay_response(
+            &relay.inner,
+            Response::Error {
+                error: ErrorCode::InvalidPairing,
+                pairing_id: Some("pair_1".into()),
+            },
+        );
+        unpair.await.unwrap();
+        assert!(revocations.try_recv().is_err());
+
+        dispatch_relay_response(
+            &relay.inner,
+            Response::Unpaired {
+                pairing_id: "pair_1".into(),
+            },
+        );
+        assert_eq!(revocations.try_recv().unwrap(), "pair_1");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn overlapping_unpairs_serialize_without_revoking() {
+        let (relay, mut out_rx) = test_relay();
+        let mut revocations = relay.subscribe_revocations();
+        let first = {
+            let relay = relay.clone();
+            tokio::spawn(async move { relay.unpair("pair_1").await })
+        };
+        let second = {
+            let relay = relay.clone();
+            tokio::spawn(async move { relay.unpair("pair_1").await })
+        };
+        next_unpair(&mut out_rx).await;
+        dispatch_relay_response(
+            &relay.inner,
+            Response::Unpaired {
+                pairing_id: "pair_1".into(),
+            },
+        );
+        first.await.unwrap();
+        next_unpair(&mut out_rx).await;
+        dispatch_relay_response(
+            &relay.inner,
+            Response::Unpaired {
+                pairing_id: "pair_1".into(),
+            },
+        );
+        second.await.unwrap();
+        assert!(revocations.try_recv().is_err());
     }
 }
