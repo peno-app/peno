@@ -214,10 +214,7 @@ mod tests {
 
     #[test]
     fn lists_only_main_transcripts_newest_first() {
-        let dir =
-            std::env::temp_dir().join(format!("nsh-commandcode-history-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::test_support::temp_dir("commandcode-history");
         let old = dir.join("11111111-1111-4111-8111-111111111111.jsonl");
         let new = dir.join("22222222-2222-4222-8222-222222222222.jsonl");
         std::fs::write(&old, "").unwrap();

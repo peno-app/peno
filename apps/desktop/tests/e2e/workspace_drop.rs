@@ -9,7 +9,7 @@ use nsh_core::platform::Os;
 use nsh_core::prelude::*;
 use nsh_engine::EngineConfig;
 
-fn start_drop_app(tag: &str, persist: bool) -> (Headless, PathBuf, PathBuf) {
+fn start_drop_app(tag: &str, persist: bool) -> (Headless, PathBuf, TestTemp) {
     start_drop_app_with_clock(tag, persist, false)
 }
 
@@ -17,15 +17,12 @@ fn start_drop_app_with_clock(
     tag: &str,
     persist: bool,
     manual_clock: bool,
-) -> (Headless, PathBuf, PathBuf) {
+) -> (Headless, PathBuf, TestTemp) {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .as_nanos();
-    let root = std::env::temp_dir().join(format!(
-        "nsh-peno-drop-{tag}-{}-{nanos}",
-        std::process::id()
-    ));
+    let root = temp_dir(&format!("drop-{tag}-{nanos}"));
     let data_dir = root.join("state");
     std::fs::create_dir_all(&data_dir).unwrap();
     let log = root.join("fake-claude.log");
@@ -72,7 +69,7 @@ fn start_drop_app_with_clock(
         width: px(1180.0),
         height: px(780.0),
     };
-    config.data_dir = Some(data_dir.clone());
+    config.data_dir = Some(data_dir.to_path_buf());
     config.environment.os = Os::MacOs;
     if manual_clock {
         config.clock = nsh_engine::Clock::manual(SystemTime::UNIX_EPOCH);

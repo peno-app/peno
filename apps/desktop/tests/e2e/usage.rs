@@ -253,7 +253,7 @@ fn usage_page_loads_command_code_quota_and_refreshes() {
     app.press("Open Folder").unwrap();
     app.wait_for("New Session").unwrap();
 
-    let dir = std::env::temp_dir().join(format!("nsh-peno-usage-fixture-{}", std::process::id()));
+    let dir = temp_dir("usage-fixture");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let auth = write_auth(&dir);
@@ -354,10 +354,7 @@ fn usage_page_shows_multiple_provider_cards() {
     app.press("Open Folder").unwrap();
     app.wait_for("New Session").unwrap();
 
-    let dir = std::env::temp_dir().join(format!(
-        "nsh-peno-usage-multi-fixture-{}",
-        std::process::id()
-    ));
+    let dir = temp_dir("usage-multi-fixture");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let auth = write_auth(&dir);
@@ -580,10 +577,7 @@ fn usage_provider_selection_follows_enabled_agents_and_filters_cards() {
     app.press("Open Folder").unwrap();
     app.wait_for("New Session").unwrap();
 
-    let dir = std::env::temp_dir().join(format!(
-        "nsh-peno-usage-filter-fixture-{}",
-        std::process::id()
-    ));
+    let dir = temp_dir("usage-filter-fixture");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let auth = write_auth(&dir);

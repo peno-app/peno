@@ -257,7 +257,6 @@ fn api_base() -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
 
     use serde_json::json;
 
@@ -267,12 +266,9 @@ mod tests {
 
     const NOW: u64 = 1_795_000_000_000;
 
-    fn temp_auth(tag: &str, value: Value) -> PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("peno-opencode-quota-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("auth.json");
+    fn temp_auth(tag: &str, value: Value) -> crate::test_support::TestPath {
+        let dir = crate::test_support::temp_dir(&format!("opencode-quota-{tag}"));
+        let path = dir.child("auth.json");
         std::fs::write(&path, value.to_string()).unwrap();
         path
     }
@@ -375,10 +371,7 @@ mod tests {
 
     #[test]
     fn missing_auth_is_signed_out() {
-        let missing = std::env::temp_dir().join(format!(
-            "peno-opencode-quota-missing-{}",
-            std::process::id()
-        ));
+        let missing = crate::test_support::temp_dir("opencode-quota-missing").child("auth.json");
         let quota = fetch_from("http://127.0.0.1:9", &missing, NOW);
         assert_eq!(quota.error, Some(QuotaError::NotSignedIn));
     }

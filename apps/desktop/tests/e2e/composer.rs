@@ -1,7 +1,5 @@
 //! Composer, attachments, timeline rendering and image viewer end-to-end tests.
 
-use std::path::PathBuf;
-
 use super::support::*;
 use nsh_app_peno::App;
 use nsh_core::prelude::*;
@@ -1240,14 +1238,13 @@ fn model_effort_click_fallback_picks_model_and_level_together() {
 #[test]
 fn model_effort_levels_are_remembered_per_model_across_restarts() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let data_dir =
-        std::env::temp_dir().join(format!("nsh-peno-effort-data-{}", std::process::id()));
+    let data_dir = temp_dir("effort-data");
     let _ = std::fs::remove_dir_all(&data_dir);
     std::fs::create_dir_all(&data_dir).unwrap();
     let project = data_dir.join("project");
     std::fs::create_dir_all(&project).unwrap();
-    let log1 = std::env::temp_dir().join(format!("nsh-peno-effort-r1-{}.log", std::process::id()));
-    let log2 = std::env::temp_dir().join(format!("nsh-peno-effort-r2-{}.log", std::process::id()));
+    let log1 = temp_log("effort-r1");
+    let log2 = temp_log("effort-r2");
     let _ = std::fs::remove_file(&log1);
     let _ = std::fs::remove_file(&log2);
     // SAFETY: tests run serially (ENV_LOCK); no other thread reads the environment.
@@ -1256,7 +1253,7 @@ fn model_effort_levels_are_remembered_per_model_across_restarts() {
         std::env::remove_var("NSH_PENO_NO_STATE");
         std::env::set_var("NSH_FAKE_CLAUDE_LOG", &log1);
     }
-    let start = |log: &PathBuf| {
+    let start = |log: &std::path::Path| {
         unsafe {
             std::env::set_var("NSH_FAKE_CLAUDE_LOG", log);
         }
@@ -1265,7 +1262,7 @@ fn model_effort_levels_are_remembered_per_model_across_restarts() {
             width: px(1180.0),
             height: px(780.0),
         };
-        config.data_dir = Some(data_dir.clone());
+        config.data_dir = Some(data_dir.to_path_buf());
         prepare_desktop_engine_config(&mut config);
         Headless::start(config).expect("start headless app")
     };

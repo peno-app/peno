@@ -561,12 +561,8 @@ mod tests {
     use crate::agent::reducer::{Item, ToolStatus};
     use std::io::Write;
 
-    fn temp_home(tag: &str) -> PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("nsh-dsh-history-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+    fn temp_home(tag: &str) -> crate::test_support::TestTemp {
+        crate::test_support::temp_dir(&format!("dsh-history-{tag}"))
     }
 
     fn write_session_in(home: &Path, cwd: &Path, session_id: &str, name: &str, text: &str) {

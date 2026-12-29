@@ -5,17 +5,15 @@ use nsh_app_peno::App;
 use nsh_core::prelude::*;
 use nsh_engine::EngineConfig;
 use nsh_testing::DialogAnswer;
-use std::path::PathBuf;
 
 static CODEX_THREAD_ID: &str = "33333333-4444-4555-8666-777777777777";
 
-fn codex_log(tag: &str) -> PathBuf {
-    let path = std::env::temp_dir().join(format!("nsh-peno-{tag}-{}.log", std::process::id()));
-    let _ = std::fs::remove_file(&path);
+fn codex_log(tag: &str) -> TestLog {
+    let log = temp_log(tag);
     unsafe {
-        std::env::set_var("NSH_FAKE_CODEX_LOG", &path);
+        std::env::set_var("NSH_FAKE_CODEX_LOG", &log);
     }
-    path
+    log
 }
 
 #[test]
@@ -239,13 +237,13 @@ fn codex_async_questions_render_options_and_reply_as_message() {
 #[test]
 fn codex_session_persists_and_resumes_with_thread_resume() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let data_dir = std::env::temp_dir().join(format!("nsh-peno-codex-data-{}", std::process::id()));
+    let data_dir = temp_dir("codex-data");
     let _ = std::fs::remove_dir_all(&data_dir);
     std::fs::create_dir_all(&data_dir).unwrap();
     let project = data_dir.join("project");
     std::fs::create_dir_all(&project).unwrap();
-    let log1 = std::env::temp_dir().join(format!("nsh-peno-codex-r1-{}.log", std::process::id()));
-    let log2 = std::env::temp_dir().join(format!("nsh-peno-codex-r2-{}.log", std::process::id()));
+    let log1 = temp_log("codex-r1");
+    let log2 = temp_log("codex-r2");
     let _ = std::fs::remove_file(&log1);
     let _ = std::fs::remove_file(&log2);
     unsafe {
@@ -262,7 +260,7 @@ fn codex_session_persists_and_resumes_with_thread_resume() {
         std::env::remove_var("NSH_FAKE_CLAUDE_LOG");
         std::env::remove_var("NSH_FAKE_PI_LOG");
     }
-    let start = |log: &PathBuf| {
+    let start = |log: &std::path::Path| {
         unsafe {
             std::env::set_var("NSH_FAKE_CODEX_LOG", log);
         }
@@ -271,7 +269,7 @@ fn codex_session_persists_and_resumes_with_thread_resume() {
             width: px(1180.0),
             height: px(780.0),
         };
-        config.data_dir = Some(data_dir.clone());
+        config.data_dir = Some(data_dir.to_path_buf());
         prepare_desktop_engine_config(&mut config);
         Headless::start(config).expect("start headless app")
     };

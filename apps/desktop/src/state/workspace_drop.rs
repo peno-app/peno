@@ -192,19 +192,11 @@ pub(crate) fn handle_folder_drop(store: Store, kind: FolderDropKind) {
 #[cfg(test)]
 mod tests {
     use std::fs;
-    use std::time::{SystemTime, UNIX_EPOCH};
 
     use super::*;
 
-    fn temp_dir(tag: &str) -> PathBuf {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let dir = std::env::temp_dir().join(format!(
-            "peno-workspace-drop-{tag}-{}-{nanos}",
-            std::process::id()
-        ));
+    fn temp_dir(tag: &str) -> crate::test_support::TestTemp {
+        let dir = crate::test_support::temp_dir(&format!("workspace-drop-{tag}"));
         fs::create_dir_all(&dir).unwrap();
         dir
     }

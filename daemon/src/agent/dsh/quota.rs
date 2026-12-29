@@ -188,7 +188,6 @@ fn api_base() -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
 
     use serde_json::json;
 
@@ -198,11 +197,9 @@ mod tests {
 
     const NOW: u64 = 1_795_000_000_000;
 
-    fn temp_credentials(tag: &str, text: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("peno-dsh-quota-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join(".credentials.yaml");
+    fn temp_credentials(tag: &str, text: &str) -> crate::test_support::TestPath {
+        let dir = crate::test_support::temp_dir(&format!("dsh-quota-{tag}"));
+        let path = dir.child(".credentials.yaml");
         std::fs::write(&path, text).unwrap();
         path
     }
@@ -250,8 +247,7 @@ mod tests {
         assert_eq!(quota.error, Some(QuotaError::NotSignedIn));
         let _ = std::fs::remove_dir_all(auth.parent().unwrap());
 
-        let missing =
-            std::env::temp_dir().join(format!("peno-dsh-quota-missing-{}", std::process::id()));
+        let missing = crate::test_support::temp_dir("dsh-quota-missing").child(".credentials.yaml");
         let quota = fetch_from("http://127.0.0.1:9", &missing, NOW);
         assert_eq!(quota.error, Some(QuotaError::NotSignedIn));
     }

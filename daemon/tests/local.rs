@@ -1,3 +1,5 @@
+mod common;
+
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -11,10 +13,8 @@ use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::sync::oneshot;
 use tokio::time::{Instant, sleep, timeout};
 
-fn temp_dir(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("nsh-daemon-{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    dir
+fn temp_dir(tag: &str) -> common::TestTemp {
+    common::temp_dir(&format!("daemon-{tag}"))
 }
 
 // Tests in this file run on current-thread tokio runtimes and may hold this
@@ -78,9 +78,12 @@ async fn local_bridge_authenticates_and_reports_saved_address() {
     let dir = temp_dir("bridge");
     save_links(&dir, &[sample_link()]).unwrap();
     let (shutdown_tx, shutdown_rx) = oneshot::channel();
-    let server = tokio::spawn(peno_daemon::server::serve_until(dir.clone(), async move {
-        let _ = shutdown_rx.await;
-    }));
+    let server = tokio::spawn(peno_daemon::server::serve_until(
+        dir.to_path_buf(),
+        async move {
+            let _ = shutdown_rx.await;
+        },
+    ));
     let mut endpoint = None;
     for _ in 0..100 {
         if let Some(found) = read_endpoint(&dir) {
@@ -163,9 +166,12 @@ async fn local_bridge_authenticates_and_reports_saved_address() {
 async fn second_daemon_for_same_dir_leaves_the_endpoint_alone() {
     let dir = temp_dir("single-instance");
     let (shutdown_tx, shutdown_rx) = oneshot::channel();
-    let first = tokio::spawn(peno_daemon::server::serve_until(dir.clone(), async move {
-        let _ = shutdown_rx.await;
-    }));
+    let first = tokio::spawn(peno_daemon::server::serve_until(
+        dir.to_path_buf(),
+        async move {
+            let _ = shutdown_rx.await;
+        },
+    ));
     let mut endpoint = None;
     for _ in 0..100 {
         if let Some(found) = read_endpoint(&dir) {
@@ -178,7 +184,7 @@ async fn second_daemon_for_same_dir_leaves_the_endpoint_alone() {
 
     tokio::time::timeout(
         Duration::from_secs(4),
-        peno_daemon::server::serve_until(dir.clone(), std::future::pending::<()>()),
+        peno_daemon::server::serve_until(dir.to_path_buf(), std::future::pending::<()>()),
     )
     .await
     .expect("second daemon exits")
@@ -250,7 +256,7 @@ async fn read_desktop(lines: &mut DesktopLines) -> ServerMessage {
 async fn daemon_auto_resumes_saved_link_after_restart() {
     let dir = temp_dir("restart-link");
     let relay = "ws://127.0.0.1:8080/v2/ws";
-    let (shutdown, server) = start_server(dir.clone()).await;
+    let (shutdown, server) = start_server(dir.to_path_buf()).await;
     let (mut desktop, mut lines, _) = connect_desktop(&dir).await;
     send_line(
         &mut desktop,
@@ -323,7 +329,7 @@ async fn daemon_auto_resumes_saved_link_after_restart() {
     server.await.unwrap().unwrap();
     sleep(Duration::from_millis(100)).await;
 
-    let (shutdown, server) = start_server(dir.clone()).await;
+    let (shutdown, server) = start_server(dir.to_path_buf()).await;
     let (mut desktop, lines, welcome) = connect_desktop(&dir).await;
     match welcome {
         ServerMessage::Welcome {
@@ -416,7 +422,7 @@ async fn lan_direct_pair_resume_and_revoke() {
         std::env::set_var("NSH_PENO_DIRECT_PORT", "0");
     }
     let dir = temp_dir("lan-direct");
-    let (shutdown, server) = start_server(dir.clone()).await;
+    let (shutdown, server) = start_server(dir.to_path_buf()).await;
     let (mut desktop, mut lines, _) = connect_desktop(&dir).await;
 
     let snapshot = call_desktop(
@@ -702,7 +708,7 @@ async fn lan_direct_phone_unpair_removes_desktop_link() {
         std::env::set_var("NSH_PENO_DIRECT_PORT", "0");
     }
     let dir = temp_dir("lan-direct-unpair");
-    let (shutdown, server) = start_server(dir.clone()).await;
+    let (shutdown, server) = start_server(dir.to_path_buf()).await;
     let (mut desktop, mut lines, _) = connect_desktop(&dir).await;
     let snapshot = call_desktop(
         &mut desktop,
@@ -879,7 +885,7 @@ async fn relay_token_persists_immediately_and_survives_unfinished_pairing() {
     )
     .unwrap();
 
-    let (shutdown, server) = start_server(dir.clone()).await;
+    let (shutdown, server) = start_server(dir.to_path_buf()).await;
     for _ in 0..100 {
         if peno_daemon::local::read_endpoint(&dir).is_some() {
             break;
@@ -990,7 +996,7 @@ async fn direct_candidate_wins_over_relay_and_cancels_offer() {
     }
     let relay = "ws://127.0.0.1:8080/v2/ws";
     let dir = temp_dir("direct-relay-race");
-    let (shutdown, server) = start_server(dir.clone()).await;
+    let (shutdown, server) = start_server(dir.to_path_buf()).await;
     let (mut desktop, mut lines, _) = connect_desktop(&dir).await;
     call_desktop(
         &mut desktop,
@@ -1087,7 +1093,7 @@ async fn unreachable_direct_candidate_falls_back_to_relay() {
     }
     let relay = "ws://127.0.0.1:8080/v2/ws";
     let dir = temp_dir("direct-relay-fallback");
-    let (shutdown, server) = start_server(dir.clone()).await;
+    let (shutdown, server) = start_server(dir.to_path_buf()).await;
     let (mut desktop, mut lines, _) = connect_desktop(&dir).await;
     call_desktop(
         &mut desktop,
@@ -1166,7 +1172,7 @@ async fn lan_direct_falls_back_when_relay_unavailable() {
         std::env::set_var("NSH_PENO_DIRECT_PORT", "0");
     }
     let dir = temp_dir("lan-direct-relay-fallback");
-    let (shutdown, server) = start_server(dir.clone()).await;
+    let (shutdown, server) = start_server(dir.to_path_buf()).await;
     let (mut desktop, mut lines, _) = connect_desktop(&dir).await;
     let snapshot = call_desktop(
         &mut desktop,
@@ -1302,7 +1308,7 @@ async fn query_workspaces(link: &mut peno_link::Phone, id: u64) {
 async fn relay_phone_unpair_removes_desktop_link() {
     let dir = temp_dir("relay-unpair");
     let relay = "ws://127.0.0.1:8080/v2/ws";
-    let (shutdown, server) = start_server(dir.clone()).await;
+    let (shutdown, server) = start_server(dir.to_path_buf()).await;
     let (mut desktop, mut lines, _) = connect_desktop(&dir).await;
     send_line(
         &mut desktop,
@@ -1386,7 +1392,7 @@ async fn relay_phone_unpair_removes_desktop_link() {
 async fn multiple_relay_phones_connect_concurrently_and_disconnect_individually() {
     let dir = temp_dir("multi-relay");
     let relay = "ws://127.0.0.1:8080/v2/ws";
-    let (shutdown, server) = start_server(dir.clone()).await;
+    let (shutdown, server) = start_server(dir.to_path_buf()).await;
     let (mut desktop, mut lines, _) = connect_desktop(&dir).await;
 
     send_line(
@@ -1529,7 +1535,7 @@ async fn environment_ipc_does_not_mutate_daemon_process_env() {
     };
 
     let dir = temp_dir("env-ipc");
-    let (shutdown, server) = start_server(dir.clone()).await;
+    let (shutdown, server) = start_server(dir.to_path_buf()).await;
     let (mut desktop, mut lines, _) = connect_desktop(&dir).await;
 
     let mut vars: HashMap<String, String> = std::env::vars().collect();
@@ -1587,7 +1593,7 @@ async fn local_tcp_disconnects_oversized_lines_before_and_after_auth() {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     let dir = temp_dir("oversized-line");
-    let (shutdown, server) = start_server(dir.clone()).await;
+    let (shutdown, server) = start_server(dir.to_path_buf()).await;
     let deadline = Instant::now() + Duration::from_secs(5);
     let endpoint = loop {
         if let Some(endpoint) = read_endpoint(&dir) {

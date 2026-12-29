@@ -2,6 +2,8 @@
 
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 
+mod common;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -30,14 +32,8 @@ fn fixture() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/fake-keep-awake.py")
 }
 
-fn temp_dir(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "nsh-daemon-keep-awake-{tag}-{}",
-        std::process::id()
-    ));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+fn temp_dir(tag: &str) -> common::TestTemp {
+    common::temp_dir(&format!("daemon-keep-awake-{tag}"))
 }
 
 async fn configure_helper(log: &Path) -> HelperEnv {
@@ -130,7 +126,7 @@ async fn prevent_sleep_toggles_helper_and_persists() {
     let dir = temp_dir("toggle");
     let log = dir.join("keep-awake.log");
     let _env = configure_helper(&log).await;
-    let engine = EngineHandle::spawn(dir.clone()).unwrap();
+    let engine = EngineHandle::spawn(dir.to_path_buf()).unwrap();
 
     let initial = engine.latest().await.expect("initial snapshot");
     assert_eq!(prevent_sleep_value(&initial), json!(false));
@@ -185,7 +181,7 @@ async fn prevent_sleep_restores_helper_after_daemon_restart() {
     let _env = configure_helper(&log).await;
 
     {
-        let engine = EngineHandle::spawn(dir.clone()).unwrap();
+        let engine = EngineHandle::spawn(dir.to_path_buf()).unwrap();
         engine
             .call("set_prevent_sleep".into(), json!({ "enabled": true }))
             .await
@@ -199,7 +195,7 @@ async fn prevent_sleep_restores_helper_after_daemon_restart() {
         wait_for_exit(pid).await;
     }
 
-    let engine = EngineHandle::spawn(dir.clone()).unwrap();
+    let engine = EngineHandle::spawn(dir.to_path_buf()).unwrap();
     let snapshot = engine.latest().await.expect("restarted snapshot");
     assert_eq!(prevent_sleep_value(&snapshot), json!(true));
     let starts = wait_for_helpers(&log, 2).await;
@@ -226,7 +222,7 @@ async fn prevent_sleep_restarts_helper_after_unexpected_exit() {
     let dir = temp_dir("restart-exit");
     let log = dir.join("keep-awake.log");
     let _env = configure_helper(&log).await;
-    let engine = EngineHandle::spawn(dir.clone()).unwrap();
+    let engine = EngineHandle::spawn(dir.to_path_buf()).unwrap();
     engine
         .call("set_prevent_sleep".into(), json!({ "enabled": true }))
         .await

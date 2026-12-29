@@ -11,8 +11,8 @@ use nsh_testing::DialogAnswer;
 
 use super::support::*;
 
-fn start_bot_app(tag: &str) -> (Headless, PathBuf, PathBuf, PathBuf) {
-    let data_dir = std::env::temp_dir().join(format!("nsh-peno-bots-{tag}-{}", std::process::id()));
+fn start_bot_app(tag: &str) -> (Headless, TestTemp, PathBuf, PathBuf) {
+    let data_dir = temp_dir(&format!("bots-{tag}"));
     let log = data_dir.join("fake-claude.log");
     let project = data_dir.join("project");
     std::fs::remove_dir_all(&data_dir).unwrap_or_default();
@@ -1042,8 +1042,7 @@ impl Drop for HomeGuard {
 #[test]
 fn reloaded_bot_history_hides_the_preamble() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let fake_home =
-        std::env::temp_dir().join(format!("nsh-peno-bots-history-home-{}", std::process::id()));
+    let fake_home = temp_dir("bots-history-home");
     let _ = std::fs::remove_dir_all(&fake_home);
     std::fs::create_dir_all(&fake_home).unwrap();
     let _home_guard = HomeGuard(std::env::var_os("HOME"));

@@ -1,6 +1,8 @@
 //! Daemon-owned runtime integration tests: a turn keeps running without any
 //! desktop client, and phone commands dispatch against the daemon directly.
 
+mod common;
+
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -11,11 +13,8 @@ use serde_json::json;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::net::TcpStream;
 
-fn temp_dir(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("nsh-daemon-engine-{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+fn temp_dir(tag: &str) -> common::TestTemp {
+    common::temp_dir(&format!("daemon-engine-{tag}"))
 }
 
 fn fixture(name: &str) -> PathBuf {
@@ -101,7 +100,7 @@ async fn daemon_keeps_working_after_local_clients_disconnect() {
     std::fs::create_dir_all(&project).unwrap();
     let log = dir.join("fake.log");
     let _env = configure_fakes(&dir, &log).await;
-    let daemon = peno_daemon::local::spawn_background(dir.clone()).unwrap();
+    let daemon = peno_daemon::local::spawn_background(dir.to_path_buf()).unwrap();
     let endpoint = wait_endpoint(&dir).await;
 
     let (mut lines, mut writer) = connect(&endpoint).await;
@@ -242,7 +241,7 @@ async fn daemon_keeps_working_after_local_clients_disconnect() {
 async fn workspace_directory_contains_all_session_pages_across_reconnects() {
     let dir = temp_dir("workspace-index");
     let _env = configure_fakes(&dir, &dir.join("fake.log")).await;
-    let engine = EngineHandle::spawn(dir.clone()).unwrap();
+    let engine = EngineHandle::spawn(dir.to_path_buf()).unwrap();
     for name in ["first", "second"] {
         let path = dir.join(name);
         std::fs::create_dir_all(&path).unwrap();
@@ -359,7 +358,7 @@ async fn mobile_commands_dispatch_against_daemon_without_desktop() {
     std::fs::create_dir_all(&project).unwrap();
     let log = dir.join("fake.log");
     let _env = configure_fakes(&dir, &log).await;
-    let engine = EngineHandle::spawn(dir.clone()).unwrap();
+    let engine = EngineHandle::spawn(dir.to_path_buf()).unwrap();
 
     let reply = engine
         .call(
@@ -573,7 +572,7 @@ async fn mobile_previews_unopened_history_without_populating_the_desktop_timelin
         {"id": "saved", "provider": "dsh"}
     ]}]});
     std::fs::write(dir.join("state.json"), state.to_string()).unwrap();
-    let engine = EngineHandle::spawn(dir.clone()).unwrap();
+    let engine = EngineHandle::spawn(dir.to_path_buf()).unwrap();
     engine.mobile_subscribe(1).await.unwrap();
     assert!(matches!(
         engine
@@ -611,7 +610,7 @@ async fn daemon_persists_sessions_and_restores_them_after_restart() {
     let log = dir.join("fake.log");
     let _env = configure_fakes(&dir, &log).await;
     {
-        let engine = EngineHandle::spawn(dir.clone()).unwrap();
+        let engine = EngineHandle::spawn(dir.to_path_buf()).unwrap();
         let reply = engine
             .call(
                 "add_workspace".into(),
@@ -668,7 +667,7 @@ async fn daemon_persists_sessions_and_restores_them_after_restart() {
         "finished turns persist a lightweight list preview: {state}"
     );
 
-    let restarted = EngineHandle::spawn(dir.clone()).unwrap();
+    let restarted = EngineHandle::spawn(dir.to_path_buf()).unwrap();
     let snapshot = restarted.latest().await.expect("restarted snapshot");
     assert!(
         snapshot.workspaces.iter().any(|workspace| {
@@ -690,7 +689,7 @@ async fn remove_workspace_drops_it_from_state_but_keeps_the_folder() {
     }
     let _env = configure_fakes(&dir, &dir.join("fake.log")).await;
     {
-        let engine = EngineHandle::spawn(dir.clone()).unwrap();
+        let engine = EngineHandle::spawn(dir.to_path_buf()).unwrap();
         for project in [&alpha, &beta, &gamma] {
             engine
                 .call(
@@ -752,7 +751,7 @@ async fn remove_workspace_drops_it_from_state_but_keeps_the_folder() {
         "{state}"
     );
     assert!(parsed["active_workspace"].is_null(), "{state}");
-    let restarted = EngineHandle::spawn(dir.clone()).unwrap();
+    let restarted = EngineHandle::spawn(dir.to_path_buf()).unwrap();
     let snapshot = restarted.latest().await.unwrap();
     assert!(
         snapshot.workspaces.is_empty(),
@@ -880,7 +879,7 @@ async fn queued_follow_ups_withdraw_remove_and_drain() {
     unsafe {
         std::env::set_var("NSH_FAKE_CLAUDE_SLOW", "0.03");
     }
-    let engine = peno_daemon::local::spawn_background(dir.clone()).unwrap();
+    let engine = peno_daemon::local::spawn_background(dir.to_path_buf()).unwrap();
     let endpoint = wait_endpoint(&dir).await;
     let (_, session_id) = open_session(&endpoint, &project, None).await;
 
@@ -976,7 +975,7 @@ async fn stop_pauses_queue_and_resume_sends_it() {
     unsafe {
         std::env::set_var("NSH_FAKE_CLAUDE_SLOW", "0.03");
     }
-    let engine = peno_daemon::local::spawn_background(dir.clone()).unwrap();
+    let engine = peno_daemon::local::spawn_background(dir.to_path_buf()).unwrap();
     let endpoint = wait_endpoint(&dir).await;
     let (_, session_id) = open_session(&endpoint, &project, None).await;
 
@@ -1057,7 +1056,7 @@ async fn claude_steer_injects_into_running_turn() {
     unsafe {
         std::env::set_var("NSH_FAKE_CLAUDE_SLOW", "0.03");
     }
-    let engine = peno_daemon::local::spawn_background(dir.clone()).unwrap();
+    let engine = peno_daemon::local::spawn_background(dir.to_path_buf()).unwrap();
     let endpoint = wait_endpoint(&dir).await;
     let (_, session_id) = open_session(&endpoint, &project, None).await;
 
@@ -1124,7 +1123,7 @@ async fn claude_promote_queued_steer_removes_queue_entry() {
     unsafe {
         std::env::set_var("NSH_FAKE_CLAUDE_SLOW", "0.03");
     }
-    let engine = peno_daemon::local::spawn_background(dir.clone()).unwrap();
+    let engine = peno_daemon::local::spawn_background(dir.to_path_buf()).unwrap();
     let endpoint = wait_endpoint(&dir).await;
     let (_, session_id) = open_session(&endpoint, &project, None).await;
 
@@ -1193,7 +1192,7 @@ async fn codex_steer_ack_and_unsupported_fallback() {
     unsafe {
         std::env::set_var("NSH_FAKE_CODEX_STEER_UNSUPPORTED", "1");
     }
-    let engine = peno_daemon::local::spawn_background(dir.clone()).unwrap();
+    let engine = peno_daemon::local::spawn_background(dir.to_path_buf()).unwrap();
     let endpoint = wait_endpoint(&dir).await;
     let (_, session_id) = open_session(&endpoint, &project, Some("codex")).await;
 
@@ -1253,7 +1252,7 @@ async fn engine_flushes_pending_state_when_handle_drops() {
     let log = dir.join("fake.log");
     let _env = configure_fakes(&dir, &log).await;
     {
-        let engine = EngineHandle::spawn(dir.clone()).unwrap();
+        let engine = EngineHandle::spawn(dir.to_path_buf()).unwrap();
         engine
             .call(
                 "add_workspace".into(),
@@ -1286,7 +1285,7 @@ async fn engine_change_feed_wakes_remote_subscribers_after_mutations() {
     let dir = temp_dir("change-feed");
     let log = dir.join("fake.log");
     let _env = configure_fakes(&dir, &log).await;
-    let engine = EngineHandle::spawn(dir.clone()).unwrap();
+    let engine = EngineHandle::spawn(dir.to_path_buf()).unwrap();
     let mut changes = engine.subscribe_changes();
     engine
         .call("set_sidebar_width".into(), json!({ "width": 333.0 }))

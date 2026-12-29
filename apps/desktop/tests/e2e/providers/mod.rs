@@ -1,6 +1,6 @@
 //! Provider end-to-end tests: Claude, Pi, Codex, Qoder, CodeBuddy, Antigravity, Command Code, OpenCode, DeepSeek Harness and fx.
 
-use std::path::PathBuf;
+use super::support::{TestLog, temp_log};
 
 mod antigravity;
 mod claude;
@@ -14,11 +14,10 @@ mod pi;
 mod qoder;
 mod shared;
 
-fn acp_log(tag: &str) -> PathBuf {
-    let path = std::env::temp_dir().join(format!("nsh-peno-{tag}-{}.log", std::process::id()));
-    let _ = std::fs::remove_file(&path);
+fn acp_log(tag: &str) -> TestLog {
+    let log = temp_log(tag);
     unsafe {
-        std::env::set_var("NSH_FAKE_ACP_LOG", &path);
+        std::env::set_var("NSH_FAKE_ACP_LOG", &log);
     }
-    path
+    log
 }

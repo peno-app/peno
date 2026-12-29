@@ -407,10 +407,7 @@ mod tests {
     fn fetches_report_from_cli_program() {
         use std::os::unix::fs::PermissionsExt;
 
-        let dir =
-            std::env::temp_dir().join(format!("peno-antigravity-quota-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::test_support::temp_dir("antigravity-quota");
         let script = dir.join("fake-agy");
         std::fs::write(
             &script,

@@ -354,12 +354,8 @@ fn contains_separator(program: &str) -> bool {
 mod tests {
     use super::*;
 
-    fn temp_dir(tag: &str) -> PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("nsh-agent-detect-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+    fn temp_dir(tag: &str) -> crate::test_support::TestTemp {
+        crate::test_support::temp_dir(&format!("agent-detect-{tag}"))
     }
 
     #[cfg(unix)]
@@ -438,7 +434,7 @@ mod tests {
             std::fs::write(dir.join("not-runnable"), "ok").unwrap();
         }
 
-        let paths = vec![dir.clone(), temp_dir("other")];
+        let paths = vec![dir.to_path_buf(), temp_dir("other").to_path_buf()];
         assert_eq!(find_in_paths("fake-agent", &paths), Some(dir.join(&name)));
         assert_eq!(find_in_paths("missing", &paths), None);
         #[cfg(unix)]
@@ -505,7 +501,7 @@ mod tests {
             )
             .unwrap();
         }
-        let paths = vec![dir.clone()];
+        let paths = vec![dir.to_path_buf()];
         for kind in super::super::provider::ALL_PROVIDERS {
             assert!(
                 find_in_paths(kind.command(), &paths).is_some(),

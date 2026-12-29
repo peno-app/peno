@@ -299,7 +299,6 @@ fn api_base() -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
 
     use serde_json::json;
 
@@ -309,12 +308,9 @@ mod tests {
 
     const NOW: u64 = 1_795_000_000_000;
 
-    fn temp_auth(tag: &str, value: Value) -> PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("peno-codex-quota-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("auth.json");
+    fn temp_auth(tag: &str, value: Value) -> crate::test_support::TestPath {
+        let dir = crate::test_support::temp_dir(&format!("codex-quota-{tag}"));
+        let path = dir.child("auth.json");
         std::fs::write(&path, value.to_string()).unwrap();
         path
     }

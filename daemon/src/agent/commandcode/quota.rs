@@ -502,14 +502,10 @@ mod tests {
         })
     }
 
-    fn temp_auth(tag: &str, api_key: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "peno-commandcode-quota-{tag}-{}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
+    fn temp_auth(tag: &str, api_key: &str) -> crate::test_support::TestPath {
+        let dir = crate::test_support::temp_dir(&format!("commandcode-quota-{tag}"));
         std::fs::create_dir_all(dir.join(".commandcode")).unwrap();
-        let path = dir.join(".commandcode/auth.json");
+        let path = dir.child(".commandcode/auth.json");
         std::fs::write(
             &path,
             json!({
@@ -785,11 +781,7 @@ mod tests {
 
     #[test]
     fn fetch_without_auth_is_signed_out() {
-        let dir = std::env::temp_dir().join(format!(
-            "peno-commandcode-quota-missing-{}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::test_support::temp_dir("commandcode-quota-missing");
         let quota = fetch_from("http://127.0.0.1:9", &dir.join("auth.json"), NOW);
         assert_eq!(quota.status, QuotaStatus::Error);
         assert_eq!(quota.error, Some(QuotaError::NotSignedIn));
