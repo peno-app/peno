@@ -304,7 +304,7 @@ fn opencode_session_resumes_with_acp_session_load() {
         app.wait_for("Hello, I'm fake opencode.").unwrap();
         app.wait_for("Idle · $0.012").unwrap();
     }
-    let state = read_state_pretty(&data_dir);
+    let state = wait_for_state_text(&data_dir, OPENCODE_SESSION_ID);
     assert!(state.contains(OPENCODE_SESSION_ID), "{state}");
     assert!(state.contains("\"provider\": \"opencode\""), "{state}");
     assert!(state.contains("\"title\": \"Hello\""), "{state}");

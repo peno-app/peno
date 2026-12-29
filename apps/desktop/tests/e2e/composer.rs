@@ -1308,7 +1308,7 @@ fn model_effort_levels_are_remembered_per_model_across_restarts() {
         wait_for_picker(&mut app, "Model: Haiku");
         wait_for_picker(&mut app, "Thinking: Low");
     }
-    let state = read_state_pretty(&data_dir);
+    let state = wait_for_state_text(&data_dir, "\"claude:haiku\": \"low\"");
     assert!(
         state.contains("\"claude:sonnet\": \"high\""),
         "sonnet effort should persist per model: {state}"
@@ -1339,7 +1339,7 @@ fn model_effort_levels_are_remembered_per_model_across_restarts() {
     // A remembered level the model no longer offers falls back to Default
     // instead of being sent.
     peno_daemon::local::shutdown_blocking(&data_dir);
-    let state = read_state_pretty(&data_dir);
+    let state = wait_for_state_text(&data_dir, "\"claude:sonnet\": \"high\"");
     let invalid = state.replace(
         "\"claude:sonnet\": \"high\"",
         "\"claude:sonnet\": \"ultra\"",

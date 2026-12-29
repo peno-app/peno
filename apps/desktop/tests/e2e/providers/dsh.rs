@@ -272,7 +272,7 @@ fn dsh_restored_session_resumes_with_acp_session_resume() {
         app.submit(input_selector()).unwrap();
         app.wait_for("Hello, I'm fake dsh.").unwrap();
     }
-    let state = read_state_pretty(&data_dir);
+    let state = wait_for_state_text(&data_dir, DSH_SESSION_ID);
     assert!(state.contains(DSH_SESSION_ID), "{state}");
     assert!(state.contains("\"provider\": \"dsh\""), "{state}");
 

@@ -109,7 +109,12 @@ fn sidebar_width_can_be_dragged_clamped_and_persists() {
             width(&app)
         );
     }
-    let state = read_state_pretty(&data_dir);
+    let state = wait_for_state_where(&data_dir, "saved sidebar width", |state| {
+        serde_json::from_str::<serde_json::Value>(state)
+            .ok()
+            .and_then(|value| value["sidebar_width"].as_f64())
+            .is_some_and(|saved| (saved - 376.0).abs() < 2.0)
+    });
     let parsed: serde_json::Value = serde_json::from_str(&state).expect("valid state json");
     let saved = parsed["sidebar_width"]
         .as_f64()
@@ -180,7 +185,7 @@ fn workspace_more_menu_renames_and_collapses() {
         .unwrap();
     app.press("Save").unwrap();
     app.wait_for("Demo Project").unwrap();
-    let state = read_state_pretty(&data_dir);
+    let state = wait_for_state_text(&data_dir, "\"name\": \"Demo Project\"");
     assert!(
         state.contains("\"name\": \"Demo Project\""),
         "name saved: {state}"
@@ -467,7 +472,22 @@ fn draft_sessions_are_not_persisted_across_restarts() {
         app.wait_for("New Session").unwrap();
         app.type_text(input_selector(), "unsent draft").unwrap();
         app.wait_for("Unsent draft").unwrap();
-        let state = read_state_pretty(&data_dir);
+        let state = wait_for_state_where(
+            &data_dir,
+            "workspace saved without draft session",
+            |state| {
+                serde_json::from_str::<serde_json::Value>(state)
+                    .ok()
+                    .is_some_and(|value| {
+                        value["workspaces"].as_array().is_some_and(|workspaces| {
+                            workspaces.len() == 1
+                                && workspaces[0]["sessions"]
+                                    .as_array()
+                                    .is_some_and(Vec::is_empty)
+                        })
+                    })
+            },
+        );
         let parsed: serde_json::Value = serde_json::from_str(&state).expect("valid state json");
         assert!(
             parsed["workspaces"][0]["sessions"]

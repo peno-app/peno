@@ -237,7 +237,7 @@ fn pi_session_persists_and_resumes_with_session_flag() {
         app.wait_for("Hello, I'm fake pi.").unwrap();
         app.wait_for("Idle · $0.001").unwrap();
     }
-    let state = read_state_pretty(&data_dir);
+    let state = wait_for_state_text(&data_dir, PI_SESSION_ID);
     assert!(state.contains(PI_SESSION_ID), "{state}");
     assert!(state.contains("\"provider\": \"pi\""), "{state}");
     assert!(state.contains("\"title\": \"Hello\""), "{state}");

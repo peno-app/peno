@@ -334,7 +334,7 @@ fn persists_workspace_and_resumes_with_resume_flag() {
         app.wait_for("Hello, I'm fake claude.").unwrap();
         app.wait_for("Idle · $0.001").unwrap();
     }
-    let state = read_state_pretty(&data_dir);
+    let state = wait_for_state_text(&data_dir, "11111111-2222-4333-8444-555555555555");
     assert!(
         state.contains("11111111-2222-4333-8444-555555555555"),
         "{state}"

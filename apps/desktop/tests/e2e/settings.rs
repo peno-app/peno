@@ -830,7 +830,7 @@ fn agent_launch_overrides_persist_and_apply_to_sessions() {
     app.submit(input_selector()).unwrap();
     app.wait_for("Hello, I'm fake claude.").unwrap();
 
-    let state = read_state_pretty(&data_dir);
+    let state = wait_for_state_text(&data_dir, "--custom-flag");
     assert!(state.contains("\"agent_launch\""), "{state}");
     assert!(state.contains("--custom-flag"), "{state}");
     assert!(state.contains("--custom-arg extra"), "{state}");
@@ -887,7 +887,15 @@ fn disabled_agent_persists_across_restarts() {
         app.press("id:agent-toggle-pi").unwrap();
         app.wait_for("Disabled").unwrap();
     }
-    let state = read_state_pretty(&data_dir);
+    let state = wait_for_state_where(&data_dir, "pi disabled", |state| {
+        serde_json::from_str::<serde_json::Value>(state)
+            .ok()
+            .is_some_and(|value| {
+                value["disabled_agents"]
+                    .as_array()
+                    .is_some_and(|agents| agents.iter().any(|agent| agent == "pi"))
+            })
+    });
     assert!(state.contains("\"disabled_agents\""), "{state}");
     assert!(state.contains("\"pi\""), "{state}");
 
@@ -951,7 +959,7 @@ fn default_agent_for_new_sessions_can_be_set_and_persists() {
         app.press("id:workspace-new-session-0").unwrap();
         wait_for_picker(&mut app, "Agent: Pi");
     }
-    let state = read_state_pretty(&data_dir);
+    let state = wait_for_state_text(&data_dir, "\"default_agent\": \"pi\"");
     assert!(state.contains("\"default_agent\": \"pi\""), "{state}");
 
     {
@@ -1048,7 +1056,7 @@ fn default_model_for_new_sessions_follows_agent_and_persists() {
         app.wait_for("Hello, I'm fake pi.").unwrap();
         app.wait_for("Idle · $0.001").unwrap();
     }
-    let state = read_state_pretty(&data_dir);
+    let state = wait_for_state_text(&data_dir, "fake-pi-two");
     assert!(state.contains("\"default_models\""), "{state}");
     assert!(state.contains("\"default_agent\": \"pi\""), "{state}");
     assert!(state.contains("fake-pi-two"), "{state}");
@@ -1145,7 +1153,7 @@ fn default_thinking_and_permission_for_new_sessions_persist() {
         app.submit(input_selector()).unwrap();
         app.wait_for("Hello, I'm fake claude.").unwrap();
     }
-    let state = read_state_pretty(&data_dir);
+    let state = wait_for_state_text(&data_dir, "\"full-access\"");
     assert!(state.contains("\"default_permission_modes\""), "{state}");
     assert!(state.contains("\"full-access\""), "{state}");
     assert!(state.contains("\"effort\": \"high\""), "{state}");
@@ -1388,7 +1396,15 @@ fn model_catalog_is_shared_across_sessions_and_persisted() {
             "second session reuses the shared catalog without probing"
         );
     }
-    let state = read_state_pretty(&data_dir);
+    let state = wait_for_state_where(&data_dir, "agent model catalog saved", |state| {
+        serde_json::from_str::<serde_json::Value>(state)
+            .ok()
+            .is_some_and(|value| {
+                value["agent_model_catalogs"]
+                    .as_object()
+                    .is_some_and(|catalogs| !catalogs.is_empty())
+            })
+    });
     assert!(state.contains("\"agent_model_catalogs\""), "{state}");
     assert!(state.contains("sonnet"), "{state}");
 

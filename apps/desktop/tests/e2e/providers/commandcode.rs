@@ -331,7 +331,7 @@ fn command_code_session_resumes_with_acp_session_load() {
         app.wait_for("Hello, I'm fake command code.").unwrap();
         app.wait_for("Idle").unwrap();
     }
-    let state = read_state_pretty(&data_dir);
+    let state = wait_for_state_text(&data_dir, COMMAND_CODE_SESSION_ID);
     assert!(state.contains(COMMAND_CODE_SESSION_ID), "{state}");
     assert!(state.contains("\"provider\": \"commandcode\""), "{state}");
     assert!(state.contains("\"title\": \"Hello\""), "{state}");

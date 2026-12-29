@@ -392,7 +392,7 @@ fn fx_restores_history_through_session_load_and_cli_json() {
         app.press("Allow Once").unwrap();
         app.wait_for("Created note.txt.").unwrap();
     }
-    let state = read_state_pretty(&data_dir);
+    let state = wait_for_state_text(&data_dir, FX_SESSION_ID);
     assert!(state.contains(FX_SESSION_ID), "{state}");
     assert!(state.contains("\"provider\": \"fx\""), "{state}");
     assert!(state.contains("\"title\": \"Hello\""), "{state}");

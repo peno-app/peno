@@ -367,7 +367,10 @@ fn bot_preamble_is_hidden_and_survives_restart_and_delete() {
         "{third}"
     );
 
-    let state = read_state_pretty(&data_dir);
+    let state = wait_for_state_where(&data_dir, "one bot home session", |state| {
+        state.matches("\"bot_id\": 1").count() == 1
+            && state.matches("\"bot_home\": true").count() == 1
+    });
     assert_eq!(
         state.matches("\"bot_id\": 1").count(),
         1,
@@ -389,7 +392,7 @@ fn bot_preamble_is_hidden_and_survives_restart_and_delete() {
     assert!(!data_dir.join("bots/1").exists());
     let bots_json = std::fs::read_to_string(data_dir.join("bots.json")).unwrap();
     assert!(bots_json.contains("\"bots\": []"), "{bots_json}");
-    let state = read_state_pretty(&data_dir);
+    let state = wait_for_state_without(&data_dir, "\"bot_id\": 1");
     assert!(!state.contains("\"bot_id\": 1"), "{state}");
 
     let _ = std::fs::remove_dir_all(&data_dir);
@@ -504,7 +507,11 @@ fn standalone_bot_runs_in_its_home_without_a_workspace() {
         bots_json.contains("\"workspace_path\": \"\""),
         "{bots_json}"
     );
-    let state = read_state_pretty(&data_dir);
+    let state = wait_for_state_where(&data_dir, "one bound bot home session", |state| {
+        state.matches("\"bot_owner\": 1").count() == 1
+            && state.matches("\"bot_id\": 1").count() == 1
+            && state.matches("\"bot_home\": true").count() == 1
+    });
     assert_eq!(state.matches("\"bot_owner\": 1").count(), 1, "{state}");
     assert_eq!(state.matches("\"bot_id\": 1").count(), 1, "{state}");
     assert_eq!(state.matches("\"bot_home\": true").count(), 1, "{state}");
@@ -551,7 +558,11 @@ fn binding_a_workspace_retargets_the_single_home_chat() {
         bots_json.contains(&project_path.to_string_lossy().to_string()),
         "{bots_json}"
     );
-    let state = read_state_pretty(&data_dir);
+    let state = wait_for_state_where(&data_dir, "binding keeps one bot home session", |state| {
+        state.matches("\"bot_owner\": 1").count() == 1
+            && state.matches("\"bot_id\": 1").count() == 1
+            && state.matches("\"bot_home\": true").count() == 1
+    });
     assert_eq!(state.matches("\"bot_owner\": 1").count(), 1, "{state}");
     assert_eq!(
         state.matches("\"bot_id\": 1").count(),
@@ -835,7 +846,15 @@ fn deleting_active_bot_does_not_activate_another_hidden_bot_workspace() {
     app.wait_for_gone("id:bot-row-2", Duration::from_secs(3))
         .unwrap();
 
-    let state = read_state_pretty(&data_dir);
+    let state = wait_for_state_where(
+        &data_dir,
+        "deleting active bot clears active workspace",
+        |state| {
+            state.contains("\"active_workspace\": null")
+                && state.contains("\"bot_owner\": 1")
+                && !state.contains("\"bot_owner\": 2")
+        },
+    );
     assert!(
         state.contains("\"active_workspace\": null"),
         "no hidden bot workspace becomes active: {state}"
