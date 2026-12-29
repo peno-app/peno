@@ -836,6 +836,20 @@ async fn relay_token_persists_immediately_and_survives_unfinished_pairing() {
                             }
                             continue;
                         }
+                        if v["type"] == "unpair" {
+                            let reply = serde_json::json!({
+                                "v": 2, "type": "unpaired",
+                                "pairing_id": v["pairing_id"]
+                            });
+                            if ws
+                                .send(Message::Text(reply.to_string().into()))
+                                .await
+                                .is_err()
+                            {
+                                break;
+                            }
+                            continue;
+                        }
                         if v["type"] != "hello" {
                             continue;
                         }
