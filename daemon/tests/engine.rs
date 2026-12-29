@@ -353,6 +353,139 @@ async fn workspace_directory_contains_all_session_pages_across_reconnects() {
 }
 
 #[tokio::test]
+async fn mobile_workspace_settings_update_and_remove() {
+    let dir = temp_dir("workspace-settings");
+    let _env = configure_fakes(&dir, &dir.join("fake.log")).await;
+    let engine = EngineHandle::spawn(dir.to_path_buf()).unwrap();
+    for name in ["first", "second"] {
+        let path = dir.join(name);
+        std::fs::create_dir_all(&path).unwrap();
+        engine
+            .call("add_workspace".into(), json!({ "path": path }))
+            .await
+            .unwrap()
+            .result
+            .unwrap();
+    }
+    let desktop = engine.latest().await.unwrap();
+    let first = desktop.workspaces[0].id;
+    let second = desktop.workspaces[1].id;
+
+    let renamed = engine
+        .mobile_command(
+            1,
+            PhoneCommand::RenameWorkspace {
+                workspace: first,
+                name: Some("  Renamed  ".into()),
+            },
+        )
+        .await
+        .unwrap();
+    let View::Workspaces {
+        active, workspaces, ..
+    } = renamed.view
+    else {
+        panic!("expected workspace directory");
+    };
+    assert_eq!(active, first);
+    assert_eq!(workspaces[0].name, "Renamed");
+    assert_eq!(workspaces[0].icon, None);
+
+    let icon = engine
+        .mobile_command(
+            1,
+            PhoneCommand::SetWorkspaceIcon {
+                workspace: first,
+                icon: Some("rocket".into()),
+            },
+        )
+        .await
+        .unwrap();
+    let View::Workspaces { workspaces, .. } = icon.view else {
+        panic!("expected workspace directory");
+    };
+    assert_eq!(workspaces[0].icon.as_deref(), Some("rocket"));
+    let desktop = engine.latest().await.unwrap();
+    assert_eq!(desktop.workspaces[0].name.as_deref(), Some("Renamed"));
+    assert_eq!(
+        desktop.workspaces[0].icon.as_deref(),
+        Some("builtin:rocket")
+    );
+
+    let invalid = engine
+        .mobile_command(
+            1,
+            PhoneCommand::SetWorkspaceIcon {
+                workspace: first,
+                icon: Some("unknown".into()),
+            },
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        invalid.view,
+        View::Error {
+            reason: peno_protocol::app::Problem::Unavailable
+        }
+    ));
+
+    let cleared = engine
+        .mobile_command(
+            1,
+            PhoneCommand::SetWorkspaceIcon {
+                workspace: first,
+                icon: None,
+            },
+        )
+        .await
+        .unwrap();
+    let View::Workspaces { workspaces, .. } = cleared.view else {
+        panic!("expected workspace directory");
+    };
+    assert_eq!(workspaces[0].icon, None);
+
+    let reset = engine
+        .mobile_command(
+            1,
+            PhoneCommand::RenameWorkspace {
+                workspace: first,
+                name: Some("  ".into()),
+            },
+        )
+        .await
+        .unwrap();
+    let View::Workspaces { workspaces, .. } = reset.view else {
+        panic!("expected workspace directory");
+    };
+    assert_eq!(workspaces[0].name, "first");
+
+    let removed = engine
+        .mobile_command(1, PhoneCommand::RemoveWorkspace { workspace: second })
+        .await
+        .unwrap();
+    let View::Workspaces { workspaces, .. } = removed.view else {
+        panic!("expected workspace directory");
+    };
+    assert_eq!(workspaces.len(), 1);
+    assert_eq!(workspaces[0].id, first);
+    assert!(dir.join("second").is_dir());
+    let desktop = engine.latest().await.unwrap();
+    assert!(!desktop.workspaces.iter().any(|row| row.id == second));
+
+    let missing = engine
+        .mobile_command(1, PhoneCommand::RemoveWorkspace { workspace: 999 })
+        .await
+        .unwrap();
+    assert!(matches!(
+        missing.view,
+        View::Error {
+            reason: peno_protocol::app::Problem::Missing
+        }
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
 async fn mobile_commands_dispatch_against_daemon_without_desktop() {
     let dir = temp_dir("mobile");
     let project = dir.join("project");

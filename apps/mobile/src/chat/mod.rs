@@ -40,6 +40,7 @@ mod skills;
 mod state;
 mod usage;
 mod voice;
+mod workspace_settings;
 
 #[cfg(test)]
 mod contrast_tests;
@@ -195,6 +196,7 @@ pub(super) struct Chat {
     active_workspace: Signal<u64>,
     workspace_expanded: Signal<HashSet<u64>>,
     workspace_state_initialized: Stored<bool>,
+    workspace_settings: Signal<Option<u64>>,
     workspace_target: Stored<Option<(u64, u64)>>,
     agent: Signal<Option<String>>,
     current: Signal<Option<Session>>,
@@ -312,6 +314,7 @@ impl Chat {
             active_workspace: signal(0),
             workspace_expanded: signal(HashSet::new()),
             workspace_state_initialized: stored(false),
+            workspace_settings: signal(None),
             workspace_target: stored(None),
             agent: signal(None),
             current,

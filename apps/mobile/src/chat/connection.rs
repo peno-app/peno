@@ -875,6 +875,7 @@ mod tests {
                     .map(|id| Workspace {
                         id: *id,
                         name: format!("ws-{id}"),
+                        icon: None,
                         sessions: vec![],
                         truncated: false,
                     })

@@ -34,6 +34,58 @@ impl SharedWorkspace {
             self.incoming.borrow_mut().clear();
             return self.directory(store);
         }
+        match &command {
+            Command::RenameWorkspace {
+                workspace: id,
+                name,
+            } => {
+                let Some(target) = store
+                    .workspace_by_id(*id)
+                    .filter(|workspace| workspace.bot_owner.is_none())
+                else {
+                    return MISSING;
+                };
+                store.rename_workspace(target.id, name.clone());
+                return self.directory(store);
+            }
+            Command::SetWorkspaceIcon {
+                workspace: id,
+                icon,
+            } => {
+                let Some(target) = store
+                    .workspace_by_id(*id)
+                    .filter(|workspace| workspace.bot_owner.is_none())
+                else {
+                    return MISSING;
+                };
+                match icon.as_deref() {
+                    Some(icon) if crate::state::BUILTIN_WORKSPACE_ICONS.contains(&icon) => {
+                        store.set_workspace_icon_builtin(target.id, icon);
+                    }
+                    Some(_) => {
+                        return View::Error {
+                            reason: Problem::Unavailable,
+                        };
+                    }
+                    None => store.clear_workspace_icon(target.id),
+                }
+                return self.directory(store);
+            }
+            Command::RemoveWorkspace { workspace: id } => {
+                let Some(target) = store
+                    .workspace_by_id(*id)
+                    .filter(|workspace| workspace.bot_owner.is_none())
+                else {
+                    return MISSING;
+                };
+                if self.id == target.id {
+                    self.open = None;
+                }
+                store.remove_workspace(target.id);
+                return self.directory(store);
+            }
+            _ => {}
+        }
         if let Command::SelectWorkspace { workspace: id } = &command {
             if self.open.is_some()
                 || !self
@@ -64,6 +116,9 @@ impl SharedWorkspace {
         match command {
             Command::Workspaces {}
             | Command::SelectWorkspace { .. }
+            | Command::RenameWorkspace { .. }
+            | Command::SetWorkspaceIcon { .. }
+            | Command::RemoveWorkspace { .. }
             | Command::Quotas {}
             | Command::RefreshQuotas { .. } => {
                 unreachable!("workspace commands are handled before session commands")

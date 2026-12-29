@@ -399,7 +399,7 @@ impl Store {
             return;
         };
         let next: Option<SharedString> = name
-            .map(|name| name.trim().to_owned())
+            .map(|name| name.trim().chars().take(80).collect::<String>())
             .filter(|name| !name.is_empty())
             .map(SharedString::from);
         if workspace.name.with_untracked(|current| current == &next) {

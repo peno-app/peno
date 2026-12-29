@@ -4,7 +4,7 @@ use nsh_testing::Headless;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 // Bump together with view_reset_fields! when adding resettable view state.
-const EXPECTED_VIEW_RESET_FIELD_COUNT: usize = 33;
+const EXPECTED_VIEW_RESET_FIELD_COUNT: usize = 34;
 
 static RESET_TEST_OUTCOME: std::sync::Mutex<Option<Result<(), String>>> =
     std::sync::Mutex::new(None);
@@ -58,12 +58,14 @@ fn populate_dirty_view_state(chat: Chat) {
     chat.query.set(Some("filter".into()));
     chat.workspace_state_initialized.replace(true);
     chat.workspace_expanded.set(HashSet::from([3]));
+    chat.workspace_settings.set(Some(3));
 
     // Also covered by reset_index() and set_conversation_route(None).
     chat.workspace_target.replace(Some((3, 70)));
     chat.workspaces.set(vec![probe::app::Workspace {
         id: 3,
         name: "Dirty folder".into(),
+        icon: None,
         sessions: Vec::new(),
         truncated: true,
     }]);
@@ -161,6 +163,7 @@ fn reset_view_restores_declared_view_defaults() {
             assert_eq!(chat.query.get_untracked(), Some("filter".into()));
             assert!(chat.workspace_state_initialized.get());
             assert!(chat.workspace_expanded.get_untracked().contains(&3));
+            assert_eq!(chat.workspace_settings.get_untracked(), Some(3));
             assert!(chat.pending_open.get().is_some());
             assert!(chat.opening_new.get());
             assert!(chat.refresh.get());
@@ -215,6 +218,7 @@ fn reset_view_restores_declared_view_defaults() {
         assert_eq!(chat.query.get_untracked(), None);
         assert!(!chat.workspace_state_initialized.get());
         assert!(chat.workspace_expanded.get_untracked().is_empty());
+        assert_eq!(chat.workspace_settings.get_untracked(), None);
         assert_eq!(chat.current.get_untracked(), None);
         assert!(chat.messages.get_untracked().is_empty());
         assert!(chat.expanded.get_untracked() == rows::Disclosures::default());
@@ -264,6 +268,7 @@ fn reset_view_restores_declared_view_defaults() {
             "query",
             "workspace_state_initialized",
             "workspace_expanded",
+            "workspace_settings",
             "current",
             "messages",
             "expanded",

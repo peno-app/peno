@@ -6,6 +6,7 @@ impl Chat {
         self.workspace_target.replace(None);
         self.pending_open.replace(None);
         self.pending_usage.set(Vec::new());
+        self.workspace_settings.set(None);
         self.workspaces.set(Vec::new());
         self.active_workspace.set(0);
         self.workspace.set(String::new());
@@ -188,6 +189,12 @@ impl Chat {
         } else {
             self.workspace_expanded
                 .update(|expanded| expanded.retain(|id| ids.contains(id)));
+        }
+        if self
+            .workspace_settings
+            .with_untracked(|id| id.is_some_and(|id| !ids.contains(&id)))
+        {
+            self.workspace_settings.set(None);
         }
         let previous_active = self.active_workspace.get_untracked();
         self.workspaces.with_untracked(|previous| {

@@ -29,6 +29,19 @@ pub enum Command {
     SelectWorkspace {
         workspace: u64,
     },
+    RenameWorkspace {
+        workspace: u64,
+        #[serde(default)]
+        name: Option<String>,
+    },
+    SetWorkspaceIcon {
+        workspace: u64,
+        #[serde(default)]
+        icon: Option<String>,
+    },
+    RemoveWorkspace {
+        workspace: u64,
+    },
     Open {
         session: u64,
     },
@@ -370,6 +383,9 @@ pub struct AgentOption {
 pub struct Workspace {
     pub id: u64,
     pub name: String,
+    /// Built-in workspace icon id, or absent for the default folder icon.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
     /// Ordered session summaries. A large workspace may span consecutive frames.
     pub sessions: Vec<Session>,
     pub truncated: bool,

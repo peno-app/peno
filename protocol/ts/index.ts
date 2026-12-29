@@ -128,6 +128,9 @@ export type Command =
   | { type: "list" }
   | { type: "workspaces" }
   | { type: "select_workspace"; workspace: number }
+  | { type: "rename_workspace"; workspace: number; name?: string | null }
+  | { type: "set_workspace_icon"; workspace: number; icon?: string | null }
+  | { type: "remove_workspace"; workspace: number }
   | { type: "open"; session: number }
   | { type: "new"; agent?: string | null }
   | { type: "send"; session: number; text: string; picked_skill?: string | null }
@@ -255,6 +258,7 @@ export type Capabilities = {
 export type Workspace = {
   id: number;
   name: string;
+  icon?: string;
   sessions: Session[];
   truncated: boolean;
 };

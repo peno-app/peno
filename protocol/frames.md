@@ -290,7 +290,13 @@ the desktop and the workspace currently selected on the link. Pairing does not b
 `active` is the first open workspace until the phone selects another, or 0 when none is open. On
 first load the phone expands only the active workspace; disclosure state is local to the phone,
 and later snapshots preserve local disclosure choices. The `workspaces` request subscribes to the
-full directory, including empty groups. Each entry has `id`, `name`, `sessions` and `truncated`.
+full directory, including empty groups. Each entry has `id`, `name`, optional built-in `icon`
+(`folder`, `terminal`, `rocket`, `star`, `bolt`, `book`, `cube` or `heart`), `sessions` and
+`truncated`. `rename_workspace { workspace, name }` sets the display name; a null or blank name
+restores the folder name, and names are trimmed to 80 characters. `set_workspace_icon { workspace,
+icon }` selects a built-in icon; null restores the default folder icon. `remove_workspace
+{ workspace }` removes a non-bot workspace from the list without deleting its folder or session
+histories. Workspace changes return the refreshed `workspaces` view.
 Include every non-archived, non-bot session, pinned first and then newest first. There is no
 per-group row cap. The first frame carries `agent` and `agents` (every selectable agent, even
 without a session). If necessary, split a snapshot across consecutive reliable frames of at most

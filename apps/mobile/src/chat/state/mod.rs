@@ -86,6 +86,7 @@ view_reset_fields! {
     signal query => None,
     stored workspace_state_initialized => false,
     signal workspace_expanded => HashSet::new(),
+    signal workspace_settings => None,
     signal current => None,
     signal messages => Vec::new(),
     signal expanded => Default::default(),

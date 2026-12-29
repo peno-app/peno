@@ -1,6 +1,6 @@
 {"id":1,"command":{"type":"list"}}
 {"id":25,"command":{"type":"workspaces"}}
-{"reply":25,"view":{"type":"workspaces","active":1,"workspaces":[{"id":1,"name":"Test","sessions":[],"truncated":false},{"id":2,"name":"kiroTest","sessions":[{"id":12,"title":"Check build","agent":"Codex","agent_id":"codex","status":"idle","writable":true,"pinned":false}],"truncated":false}],"agent":"Codex","agents":[{"id":"codex","name":"Codex"},{"id":"pi","name":"Pi"}],"capabilities":{"stop":true,"approvals":true,"allow_always":true,"queue":true,"controls":true,"manage":true,"quotas":true},"more":true}}
+{"reply":25,"view":{"type":"workspaces","active":1,"workspaces":[{"id":1,"name":"Test","sessions":[],"truncated":false,"icon":"rocket"},{"id":2,"name":"kiroTest","sessions":[{"id":12,"title":"Check build","agent":"Codex","agent_id":"codex","status":"idle","writable":true,"pinned":false}],"truncated":false}],"agent":"Codex","agents":[{"id":"codex","name":"Codex"},{"id":"pi","name":"Pi"}],"capabilities":{"stop":true,"approvals":true,"allow_always":true,"queue":true,"controls":true,"manage":true,"quotas":true},"more":true}}
 {"reply":25,"view":{"type":"workspaces","active":1,"workspaces":[{"id":2,"name":"kiroTest","sessions":[{"id":13,"title":"Deploy","agent":"Codex","agent_id":"codex","status":"running","writable":true,"pinned":false}],"truncated":false}],"agent":null,"agents":[],"capabilities":{"stop":true,"approvals":true,"allow_always":true,"queue":true,"controls":true,"manage":true,"quotas":true},"more":false}}
 {"id":26,"command":{"type":"select_workspace","workspace":2}}
 {"reply":26,"view":{"type":"sessions","workspace":"kiroTest","workspace_count":2,"agent":null,"agents":[],"sessions":[],"truncated":false,"capabilities":{"stop":true,"approvals":true,"allow_always":true,"queue":true,"controls":true,"manage":true,"quotas":true}}}
@@ -67,3 +67,8 @@
 {"type":"device_info","name":"iPhone"}
 {"type":"device_info","name":"Work iPhone","model":"iPhone","os":"iOS","os_version":"18.1"}
 {"type":"unpair"}
+{"id":32,"command":{"type":"rename_workspace","workspace":1,"name":"Renamed"}}
+{"id":33,"command":{"type":"rename_workspace","workspace":1,"name":null}}
+{"id":34,"command":{"type":"set_workspace_icon","workspace":1,"icon":"rocket"}}
+{"id":35,"command":{"type":"set_workspace_icon","workspace":1,"icon":null}}
+{"id":36,"command":{"type":"remove_workspace","workspace":1}}

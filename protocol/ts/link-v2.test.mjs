@@ -117,6 +117,14 @@ test("app v2 fixtures satisfy the wire types and round-trip", async () => {
     // @ts-expect-error A row in another group must be selected by workspace ID.
     const selectIncomplete: Wire.Query = { id: 1, command: { type: "select_workspace" } };
     const selectWorkspace: Wire.Query = { id: 2, command: { type: "select_workspace", workspace: 2 } };
+    // @ts-expect-error Workspace rename requires a workspace id.
+    const renameWorkspaceIncomplete: Wire.Query = { id: 3, command: { type: "rename_workspace", name: "Renamed" } };
+    const renameWorkspace: Wire.Query = { id: 3, command: { type: "rename_workspace", workspace: 2, name: null } };
+    // @ts-expect-error Built-in workspace icon ids are strings or null.
+    const workspaceIconBad: Wire.Query = { id: 4, command: { type: "set_workspace_icon", workspace: 2, icon: 5 } };
+    const clearWorkspaceIcon: Wire.Query = { id: 4, command: { type: "set_workspace_icon", workspace: 2, icon: null } };
+    // @ts-expect-error Remove workspace requires a workspace id.
+    const removeWorkspaceIncomplete: Wire.Query = { id: 5, command: { type: "remove_workspace" } };
     // @ts-expect-error Send requires text.
     const incomplete: Wire.Query = { id: 1, command: { type: "send", session: 7 } };
     // @ts-expect-error Respond requires a decision.

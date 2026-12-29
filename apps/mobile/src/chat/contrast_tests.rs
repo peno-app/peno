@@ -144,6 +144,7 @@ fn build_ui(
     chat.workspaces.set(vec![probe::app::Workspace {
         id: 1,
         name: "native-agent-ide".into(),
+        icon: None,
         sessions: if empty {
             vec![]
         } else {
@@ -280,12 +281,14 @@ fn CollapsedWorkspaceCase() -> impl IntoElement {
         probe::app::Workspace {
             id: 1,
             name: "Studio Project".into(),
+            icon: None,
             sessions: vec![],
             truncated: false,
         },
         probe::app::Workspace {
             id: 2,
             name: "Another Workspace".into(),
+            icon: None,
             sessions: vec![],
             truncated: false,
         },

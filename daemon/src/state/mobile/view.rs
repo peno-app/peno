@@ -13,7 +13,9 @@ use peno_link::app::{
 };
 
 use crate::compat::{blocking, spawn};
-use crate::state::{ItemData, ProviderKind, SessionModel, Store, WorkspaceModel, skills};
+use crate::state::{
+    ItemData, ProviderKind, SessionModel, Store, WorkspaceIcon, WorkspaceModel, skills,
+};
 
 /// Keep the catalog out of streaming snapshots. Charge escaped JSON bytes per
 /// option, leaving room for the array, envelope and maximum-width numeric IDs.
@@ -317,12 +319,17 @@ impl SharedWorkspace {
                     for row in &mut sessions {
                         row.last_message = last_message(store, row.id);
                     }
+                    let icon = match workspace.icon.get_untracked() {
+                        WorkspaceIcon::BuiltIn(id) => Some(id),
+                        WorkspaceIcon::None | WorkspaceIcon::Image(_) => None,
+                    };
                     Workspace {
                         id: workspace.id,
                         name: workspace_name(workspace)
                             .chars()
                             .take(MAX_LABEL_CHARS)
                             .collect(),
+                        icon,
                         sessions,
                         truncated: false,
                     }
