@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use serde_json::Value;
 
-use crate::agent::events::{AgentEvent, EffortOption, ModelInfo, ToolImage, Usage, tool_images_of};
+use crate::agent::events::{AgentEvent, EffortOption, ModelInfo, ToolImage, Usage};
 
 fn string_field<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
     value.get(key).and_then(Value::as_str)
@@ -97,52 +97,76 @@ pub(super) fn tool_name_and_input(tool_call: &Value) -> (String, Value) {
     (name, input)
 }
 
-/// Inline images returned in a tool call's content array.
-pub(super) fn content_images(update: &Value) -> Vec<ToolImage> {
-    let Some(items) = update.get("content").and_then(Value::as_array) else {
-        return Vec::new();
-    };
-    let mut images = Vec::new();
-    for item in items {
-        if let Some(inner) = item.get("content") {
-            match inner {
-                Value::Array(blocks) => images.extend(tool_images_of(blocks)),
-                Value::Object(_) => images.extend(tool_images_of(std::slice::from_ref(inner))),
-                _ => {}
-            }
-        }
-        images.extend(tool_images_of(std::slice::from_ref(item)));
+fn push_image(images: &mut Vec<ToolImage>, image: ToolImage) {
+    if !images.contains(&image) {
+        images.push(image);
     }
-    images
 }
 
-pub(super) fn content_text(update: &Value) -> String {
+fn push_text(parts: &mut Vec<String>, images: &mut Vec<ToolImage>, text: String) {
+    if text.is_empty() {
+        return;
+    }
+    let (plain, embedded) = crate::agent::events::split_embedded_content(&text);
+    if !plain.is_empty() {
+        parts.push(plain);
+    }
+    for image in embedded {
+        push_image(images, image);
+    }
+}
+
+/// Tool result display text and inline images. Handles ACP content blocks as
+/// well as embedded JSON array strings (CodeBuddy ViewImage) so base64 image
+/// payloads are extracted as images instead of rendered as text.
+pub(super) fn tool_result_parts(update: &Value) -> (String, Vec<ToolImage>) {
     let mut parts = Vec::new();
+    let mut images = Vec::new();
     if let Some(items) = update.get("content").and_then(Value::as_array) {
         for item in items {
+            if let Some(inner) = item.get("content") {
+                match inner {
+                    Value::Array(blocks) => {
+                        for block in blocks {
+                            if let Some(image) = crate::agent::events::tool_image_of(block) {
+                                push_image(&mut images, image);
+                            }
+                        }
+                    }
+                    Value::Object(_) => {
+                        if let Some(image) = crate::agent::events::tool_image_of(inner) {
+                            push_image(&mut images, image);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if let Some(image) = crate::agent::events::tool_image_of(item) {
+                push_image(&mut images, image);
+            }
             let kind = item.get("type").and_then(Value::as_str).unwrap_or("");
             match kind {
                 "content" => {
                     if let Some(text) = block_text(item.get("content")) {
-                        parts.push(text);
+                        push_text(&mut parts, &mut images, text);
                     } else if let Some(text) = item.get("content").and_then(Value::as_str) {
-                        parts.push(text.to_owned());
+                        push_text(&mut parts, &mut images, text.to_owned());
                     }
                 }
                 "diff" => {
                     let path = item.get("path").and_then(Value::as_str).unwrap_or("");
                     let old = item.get("oldText").and_then(Value::as_str).unwrap_or("");
                     let new = item.get("newText").and_then(Value::as_str).unwrap_or("");
-                    parts.push(format!("{path}\n-{old}\n+{new}"));
+                    push_text(&mut parts, &mut images, format!("{path}\n-{old}\n+{new}"));
                 }
                 "terminal" => {
                     if let Some(text) = item.get("text").and_then(Value::as_str) {
-                        parts.push(text.to_owned());
+                        push_text(&mut parts, &mut images, text.to_owned());
                     }
                 }
                 _ => {
                     if let Some(text) = item.get("text").and_then(Value::as_str) {
-                        parts.push(text.to_owned());
+                        push_text(&mut parts, &mut images, text.to_owned());
                     }
                 }
             }
@@ -150,12 +174,12 @@ pub(super) fn content_text(update: &Value) -> String {
     }
     if parts.is_empty() {
         match update.get("rawOutput") {
-            Some(Value::String(text)) => parts.push(text.clone()),
+            Some(Value::String(text)) => push_text(&mut parts, &mut images, text.clone()),
             Some(other) if !other.is_null() => {
                 if let Some(text) = block_text(Some(other)) {
-                    parts.push(text);
+                    push_text(&mut parts, &mut images, text);
                 } else {
-                    parts.push(other.to_string());
+                    push_text(&mut parts, &mut images, other.to_string());
                 }
             }
             _ => {}
@@ -164,9 +188,9 @@ pub(super) fn content_text(update: &Value) -> String {
     if parts.is_empty()
         && let Some(text) = update.get("output").and_then(Value::as_str)
     {
-        parts.push(text.to_owned());
+        push_text(&mut parts, &mut images, text.to_owned());
     }
-    parts.join("\n")
+    (parts.join("\n"), images)
 }
 
 pub(super) fn is_auth_error(message: &str) -> bool {

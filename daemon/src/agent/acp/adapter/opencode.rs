@@ -87,10 +87,11 @@ impl AcpAdapter {
 
     fn opencode_tool_result(&self, update: &Value, tool_use_id: &str) -> AgentEvent {
         let normalized = self.normalized_update(update);
+        let (content, images) = tool_result_parts(&normalized);
         AgentEvent::ToolResult {
             tool_use_id: tool_use_id.to_owned(),
-            content: content_text(&normalized),
-            images: content_images(&normalized),
+            content,
+            images,
             is_error: status_of(update) == Some("failed"),
         }
     }

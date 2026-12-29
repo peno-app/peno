@@ -5,7 +5,9 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
-use crate::agent::events::{AgentEvent, image_attachment, tool_image_of, tool_images_of};
+use crate::agent::events::{
+    AgentEvent, image_attachment, split_embedded_content, tool_image_of, tool_images_of,
+};
 use crate::agent::provider::{HistoryUsage, LoadedHistory};
 use crate::agent::reducer::{self, Item, Reducer};
 use crate::agent::timestamps;
@@ -347,12 +349,21 @@ fn function_call_result_event(value: &Value, events: &mut Vec<AgentEvent>) {
     let status = value.get("status").and_then(Value::as_str).unwrap_or("");
     let is_error = matches!(status, "failed" | "error" | "cancelled" | "denied");
     let output = value.get("output");
-    let content = output_text(output);
-    let images = match output {
+    let mut content = output_text(output);
+    let mut images = match output {
         Some(Value::Array(items)) => tool_images_of(items),
         Some(item @ Value::Object(_)) => tool_image_of(item).into_iter().collect(),
         _ => Vec::new(),
     };
+    let (plain, embedded) = split_embedded_content(&content);
+    if !embedded.is_empty() {
+        content = plain;
+        for image in embedded {
+            if !images.contains(&image) {
+                images.push(image);
+            }
+        }
+    }
     events.push(AgentEvent::ToolResult {
         tool_use_id: call_id.to_owned(),
         content,
@@ -565,6 +576,35 @@ mod tests {
                     && tool.images.len() == 1
                     && tool.images[0].data == "BBBB"
         ));
+    }
+
+    #[test]
+    fn view_image_output_does_not_replay_base64_as_text() {
+        let output = serde_json::to_string(&json!([
+            {"type":"image_url","image_url":{"url":"data:image/png;base64,AAAA"}}
+        ]))
+        .unwrap();
+        let lines = [
+            r#"{"type":"function_call","callId":"c1","name":"ViewImage","arguments":"{}"}"#
+                .to_owned(),
+            serde_json::to_string(&json!({
+                "type":"function_call_result",
+                "callId":"c1",
+                "status":"completed",
+                "output":{"type":"text","text":output}
+            }))
+            .unwrap(),
+        ]
+        .join("\n");
+        let items = replay_transcript(&lines).1;
+        assert!(
+            matches!(
+                &items[0],
+                Item::Tool { tool, .. }
+                    if tool.result.as_deref() == Some("") && tool.images.len() == 1
+            ),
+            "{items:#?}"
+        );
     }
 
     #[test]

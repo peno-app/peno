@@ -109,11 +109,18 @@ impl ToolImage {
 /// by ACP, Pi and MCP results.
 pub fn tool_image_of(block: &Value) -> Option<ToolImage> {
     let kind = block.get("type").and_then(Value::as_str)?;
-    if kind == "input_image" || kind == "inputImage" {
+    if matches!(
+        kind,
+        "input_image" | "inputImage" | "image_url" | "imageUrl"
+    ) {
         let url = block
             .get("image_url")
             .or_else(|| block.get("imageUrl"))
-            .and_then(Value::as_str)?;
+            .and_then(|value| match value {
+                Value::String(url) => Some(url.as_str()),
+                Value::Object(map) => map.get("url").and_then(Value::as_str),
+                _ => None,
+            })?;
         return tool_image_from_data_uri(url);
     }
     if kind != "image" {
@@ -145,6 +152,38 @@ pub fn tool_image_of(block: &Value) -> Option<ToolImage> {
 /// Collect inline images from an array of content blocks.
 pub fn tool_images_of(blocks: &[Value]) -> Vec<ToolImage> {
     blocks.iter().filter_map(tool_image_of).collect()
+}
+
+/// Some providers (CodeBuddy's ViewImage) wrap their tool result as a JSON
+/// array string containing `image_url` data URIs and text blocks. Split that
+/// into display text and images so base64 payloads never render as output.
+pub fn split_embedded_content(text: &str) -> (String, Vec<ToolImage>) {
+    let trimmed = text.trim();
+    if !trimmed.starts_with('[') {
+        return (text.to_owned(), Vec::new());
+    }
+    let Ok(Value::Array(items)) = serde_json::from_str::<Value>(trimmed) else {
+        return (text.to_owned(), Vec::new());
+    };
+    let images: Vec<ToolImage> = items.iter().filter_map(tool_image_of).collect();
+    if images.is_empty() {
+        return (text.to_owned(), Vec::new());
+    }
+    let mut parts = Vec::new();
+    for item in &items {
+        if tool_image_of(item).is_some() {
+            continue;
+        }
+        if let Some(part) = item
+            .get("text")
+            .and_then(Value::as_str)
+            .or_else(|| item.as_str())
+            .filter(|part| !part.is_empty())
+        {
+            parts.push(part.to_owned());
+        }
+    }
+    (parts.join("\n"), images)
 }
 
 /// Parse a base64 `data:image/...;base64,...` URI into a [`ToolImage`].
@@ -522,6 +561,28 @@ mod tests {
             cache_creation_input_tokens: 200,
         };
         assert_eq!(usage.context_tokens(), Some(1325));
+    }
+
+    #[test]
+    fn splits_embedded_image_url_content_out_of_tool_text() {
+        let raw = r#"[{"type":"image_url","image_url":{"url":"data:image/png;base64,AAAA"}},{"type":"text","text":"seen"}]"#;
+        let (text, images) = split_embedded_content(raw);
+        assert_eq!(text, "seen");
+        assert_eq!(images.len(), 1);
+        assert_eq!(images[0].data, "AAAA");
+        let plain = "not [json]";
+        assert_eq!(
+            split_embedded_content(plain),
+            (plain.to_owned(), Vec::new())
+        );
+        let image = serde_json::json!({
+            "type": "image_url",
+            "image_url": { "url": "data:image/png;base64,BBBB" }
+        });
+        assert_eq!(
+            tool_image_of(&image).map(|image| image.data).as_deref(),
+            Some("BBBB")
+        );
     }
 
     #[test]
