@@ -297,7 +297,7 @@ fn codex_session_persists_and_resumes_with_thread_resume() {
         app.wait_for("Hello, I'm fake codex.").unwrap();
         app.wait_for("Idle").unwrap();
     }
-    let state = read_state_pretty(&data_dir);
+    let state = wait_for_state_text(&data_dir, CODEX_THREAD_ID);
     assert!(state.contains(CODEX_THREAD_ID), "{state}");
     assert!(state.contains("\"provider\": \"codex\""), "{state}");
     assert!(state.contains("\"title\": \"Hello\""), "{state}");

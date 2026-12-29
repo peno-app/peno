@@ -58,7 +58,7 @@ fn manual_regenerate_title_uses_provider_and_persists() {
         app.wait_for("Regenerate title").unwrap();
         app.press("id:session-menu-regenerate-1").unwrap();
         app.wait_for("Refined fake claude title").unwrap();
-        let state = read_state_pretty(&data_dir);
+        let state = wait_for_state_text(&data_dir, "\"title\": \"Refined fake claude title\"");
         let value: serde_json::Value = serde_json::from_str(&state).unwrap();
         let session = value["workspaces"][0]["sessions"][0].clone();
         assert_eq!(
@@ -205,7 +205,7 @@ fn auto_title_refinement_is_off_by_default_and_can_be_enabled() {
         app.wait_for("Hello, I'm fake claude.").unwrap();
         app.wait_for("Idle · $0.001").unwrap();
 
-        let state = read_state_pretty(&data_dir);
+        let state = wait_for_state_text(&data_dir, "\"title\": \"Hello\"");
         assert!(state.contains("\"title\": \"Hello\""), "{state}");
         assert!(state.contains("\"title_stage\": \"seed\""), "{state}");
         assert!(state.contains("\"auto_title_summary\": false"), "{state}");
@@ -232,7 +232,7 @@ fn auto_title_refinement_is_off_by_default_and_can_be_enabled() {
         app.wait_for("Hello, I'm fake claude.").unwrap();
         app.wait_for("Idle · $0.001").unwrap();
         app.wait_for("Refined fake claude title").unwrap();
-        let state = read_state_pretty(&data_dir);
+        let state = wait_for_state_text(&data_dir, "\"title\": \"Refined fake claude title\"");
         assert!(
             state.contains("\"title\": \"Refined fake claude title\""),
             "{state}"
@@ -336,7 +336,7 @@ fn session_rename_from_menu_persists() {
             .unwrap();
         app.press("id:session-rename-save-1").unwrap();
         app.wait_for("My Chat").unwrap();
-        let state = read_state_pretty(&data_dir);
+        let state = wait_for_state_text(&data_dir, "\"title\": \"My Chat\"");
         assert!(
             state.contains("\"title\": \"My Chat\""),
             "title saved: {state}"

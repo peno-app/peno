@@ -721,6 +721,7 @@ async fn engine_routes_quota_requests_through_configured_http_proxy() {
         .expect("bypass reply");
     reply.result.expect("set_http_proxy_bypass");
     assert_eq!(reply.snapshot.http_proxy_bypass, "*.internal,localhost");
+    engine.flush_save().await;
     let saved = std::fs::read_to_string(dir.join("state.json")).unwrap();
     assert!(saved.contains("*.internal,localhost"), "{saved}");
 

@@ -97,20 +97,38 @@ pub(super) fn read_state_pretty(data_dir: &Path) -> String {
     }
 }
 
-/// Polls until persisted `state.json` contains `needle`, returning pretty JSON.
-pub(super) fn wait_for_state_text(data_dir: &Path, needle: &str) -> String {
+/// Polls until persisted `state.json` satisfies a predicate, returning pretty JSON.
+pub(super) fn wait_for_state_where(
+    data_dir: &Path,
+    description: &str,
+    ready: impl Fn(&str) -> bool,
+) -> String {
     let deadline = std::time::Instant::now() + E2E_WAIT;
     loop {
         let state = read_state_pretty(data_dir);
-        if state.contains(needle) {
+        if ready(&state) {
             return state;
         }
         assert!(
             std::time::Instant::now() < deadline,
-            "state missing {needle}: {state}"
+            "state never matched {description}: {state}"
         );
         std::thread::sleep(std::time::Duration::from_millis(30));
     }
+}
+
+/// Polls until persisted `state.json` contains `needle`, returning pretty JSON.
+pub(super) fn wait_for_state_text(data_dir: &Path, needle: &str) -> String {
+    wait_for_state_where(data_dir, &format!("contains {needle}"), |state| {
+        state.contains(needle)
+    })
+}
+
+/// Polls until persisted `state.json` no longer contains `needle`, returning pretty JSON.
+pub(super) fn wait_for_state_without(data_dir: &Path, needle: &str) -> String {
+    wait_for_state_where(data_dir, &format!("excludes {needle}"), |state| {
+        !state.contains(needle)
+    })
 }
 
 pub(super) fn fake_claude() -> PathBuf {

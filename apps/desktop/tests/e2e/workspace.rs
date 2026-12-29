@@ -110,7 +110,7 @@ fn workspace_builtin_icon_persists_across_restarts() {
         )
         .unwrap();
     }
-    let state = read_state_pretty(&data_dir);
+    let state = wait_for_state_text(&data_dir, "\"icon\": \"builtin:rocket\"");
     assert!(state.contains("\"icon\": \"builtin:rocket\""), "{state}");
 
     {
@@ -194,7 +194,7 @@ fn workspace_icon_uploads_a_local_image() {
     .unwrap();
     let copied = data_dir.join("workspace-icons/workspace-1.png");
     assert!(copied.is_file(), "uploaded icon copied: {copied:?}");
-    let state = read_state_pretty(&data_dir);
+    let state = wait_for_state_text(&data_dir, "workspace-icons/workspace-1.png");
     assert!(
         state.contains("workspace-icons/workspace-1.png"),
         "icon path saved: {state}"
@@ -280,7 +280,7 @@ fn restored_history_loads_in_background() {
         "restored user message: {:?}",
         app.screen().texts()
     );
-    let saved = read_state_pretty(&data_dir);
+    let saved = wait_for_state_text(&data_dir, "\"context_tokens\": 12000");
     assert!(
         saved.contains("\"context_tokens\": 12000") && saved.contains("\"context_window\": 200000"),
         "context usage saved: {saved}"
@@ -500,7 +500,7 @@ fn workspace_delete_confirms_removes_from_sidebar_and_keeps_folder() {
         app.answer_dialog(DialogAnswer::Press("Cancel".into()))
             .unwrap();
         app.wait_for("id:workspace-more-1").unwrap();
-        let state = read_state_pretty(&data_dir);
+        let state = wait_for_state_text(&data_dir, "beta");
         assert!(
             state.contains("beta"),
             "cancel keeps the workspace: {state}"
@@ -519,7 +519,18 @@ fn workspace_delete_confirms_removes_from_sidebar_and_keeps_folder() {
             .unwrap();
         assert!(beta.exists(), "beta folder stays on disk");
         app.wait_for("New Session").unwrap();
-        let state = read_state_pretty(&data_dir);
+        let state = wait_for_state_where(&data_dir, "beta workspace removed", |state| {
+            serde_json::from_str::<serde_json::Value>(state)
+                .ok()
+                .is_some_and(|value| {
+                    value["workspaces"].as_array().is_some_and(|workspaces| {
+                        workspaces.len() == 1
+                            && workspaces[0]["path"]
+                                .as_str()
+                                .is_some_and(|path| path.contains("alpha"))
+                    }) && value["active_workspace"] == 0
+                })
+        });
         let parsed: serde_json::Value = serde_json::from_str(&state).unwrap();
         let saved = parsed["workspaces"].as_array().unwrap();
         assert_eq!(saved.len(), 1, "{state}");
@@ -562,7 +573,14 @@ fn workspace_delete_confirms_removes_from_sidebar_and_keeps_folder() {
             .unwrap();
         assert!(app.screen().enabled("id:welcome-open-folder").unwrap());
         assert!(alpha.exists(), "alpha folder stays on disk");
-        let state = read_state_pretty(&data_dir);
+        let state = wait_for_state_where(&data_dir, "all workspaces removed", |state| {
+            serde_json::from_str::<serde_json::Value>(state)
+                .ok()
+                .is_some_and(|value| {
+                    value["workspaces"].as_array().is_some_and(Vec::is_empty)
+                        && value["active_workspace"].is_null()
+                })
+        });
         let parsed: serde_json::Value = serde_json::from_str(&state).unwrap();
         assert!(
             parsed["workspaces"].as_array().unwrap().is_empty(),
