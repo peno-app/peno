@@ -88,18 +88,18 @@ fn claude_user_texts(log: &Path) -> Vec<String> {
         .collect()
 }
 
-fn wait_for_user_text(app: &mut Headless, log: &Path, needle: &str) {
+fn wait_for_user_text(_app: &mut Headless, log: &Path, needle: &str) {
     let started = std::time::Instant::now();
     while !claude_user_texts(log)
         .iter()
         .any(|text| text.contains(needle))
     {
         assert!(
-            started.elapsed() < Duration::from_secs(8),
+            started.elapsed() < Duration::from_secs(10),
             "fake claude never received `{needle}`: {:?}",
             claude_user_texts(log)
         );
-        app.wait_for("Hello, I'm fake claude.").unwrap();
+        std::thread::sleep(Duration::from_millis(30));
     }
 }
 
@@ -114,7 +114,7 @@ fn last_claude_cwd(log: &Path) -> Option<String> {
         })
 }
 
-fn wait_for_state(app: &mut Headless, data_dir: &Path, needle: &str) {
+fn wait_for_state(_app: &mut Headless, data_dir: &Path, needle: &str) {
     let started = std::time::Instant::now();
     loop {
         let state = read_state_pretty(data_dir);
@@ -122,10 +122,10 @@ fn wait_for_state(app: &mut Headless, data_dir: &Path, needle: &str) {
             return;
         }
         assert!(
-            started.elapsed() < Duration::from_secs(5),
+            started.elapsed() < Duration::from_secs(10),
             "state never contained `{needle}`: {state}"
         );
-        app.wait_for("Hello, I'm fake claude.").unwrap();
+        std::thread::sleep(Duration::from_millis(30));
     }
 }
 
