@@ -509,7 +509,7 @@ fn agent_row(store: Store, status: ReadSignal<AgentStatus>) -> impl IntoElement 
         _ if custom() => tr("Custom", "自定义"),
         _ => tr("Detected", "已检测"),
     };
-    let open = signal(config.with_untracked(LaunchConfig::is_configured));
+    let open = signal(false);
     effect(move || {
         if open.get() && available() {
             store.ensure_agent_models_loaded(kind);
