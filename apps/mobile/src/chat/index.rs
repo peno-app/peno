@@ -195,11 +195,21 @@ impl Chat {
                         } else {
                             page.sessions.len()
                         };
+                        let icon = match &page.icon {
+                            Some(probe::app::WorkspaceIcon::Builtin { id }) => {
+                                Some(folders::WorkspaceIconView::Builtin(id.clone()))
+                            }
+                            Some(probe::app::WorkspaceIcon::Image { hash }) => self
+                                .workspace_icon_cache
+                                .with(|cache| cache.get(hash).cloned())
+                                .map(folders::WorkspaceIconView::Image),
+                            None => None,
+                        };
                         (!searching || !rows.is_empty()).then(|| Matches {
                             group: folders::Group {
                                 id: page.id,
                                 name: page.name.clone(),
-                                icon: page.icon.clone(),
+                                icon,
                                 count,
                                 truncated: page.truncated,
                             },

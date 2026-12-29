@@ -136,10 +136,16 @@ pub(crate) fn workspace_icon_label(id: &str) -> (&'static str, &'static str) {
 }
 
 #[derive(Clone, PartialEq)]
+pub(crate) enum WorkspaceIconView {
+    Builtin(String),
+    Image(SharedString),
+}
+
+#[derive(Clone, PartialEq)]
 pub(crate) struct Group {
     pub id: u64,
     pub name: String,
-    pub icon: Option<String>,
+    pub icon: Option<WorkspaceIconView>,
     pub count: usize,
     pub truncated: bool,
 }
@@ -157,8 +163,22 @@ pub(crate) fn workspace(
     let stacked = move || font_scale() > 1.3 || group.with(|g| g.truncated);
     let icon_id = computed(move || group.with(|g| g.icon.clone()));
     let leading = dynamic(move || {
-        if let Some(markup) = icon_id.get().as_deref().and_then(workspace_icon_markup) {
-            return icon(markup, 20., MUTED).into_element();
+        match icon_id.get() {
+            Some(WorkspaceIconView::Builtin(id)) => {
+                if let Some(markup) = workspace_icon_markup(&id) {
+                    return icon(markup, 20., MUTED).into_element();
+                }
+            }
+            Some(WorkspaceIconView::Image(src)) => {
+                return view()
+                    .flex_none()
+                    .size(px(20.))
+                    .rounded(px(5.))
+                    .overflow_hidden()
+                    .child(image(src).w(px(20.)).h(px(20.)))
+                    .into_element();
+            }
+            None => {}
         }
         if expanded.get() {
             icon(ICON_FOLDER_OPEN, 20., MUTED).into_element()

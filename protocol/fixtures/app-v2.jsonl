@@ -1,6 +1,6 @@
 {"id":1,"command":{"type":"list"}}
 {"id":25,"command":{"type":"workspaces"}}
-{"reply":25,"view":{"type":"workspaces","active":1,"workspaces":[{"id":1,"name":"Test","sessions":[],"truncated":false,"icon":"rocket"},{"id":2,"name":"kiroTest","sessions":[{"id":12,"title":"Check build","agent":"Codex","agent_id":"codex","status":"idle","writable":true,"pinned":false}],"truncated":false}],"agent":"Codex","agents":[{"id":"codex","name":"Codex"},{"id":"pi","name":"Pi"}],"capabilities":{"stop":true,"approvals":true,"allow_always":true,"queue":true,"controls":true,"manage":true,"quotas":true},"more":true}}
+{"reply":25,"view":{"type":"workspaces","active":1,"workspaces":[{"id":1,"name":"Test","sessions":[],"truncated":false,"icon":{"kind":"builtin","id":"rocket"}},{"id":2,"name":"kiroTest","sessions":[{"id":12,"title":"Check build","agent":"Codex","agent_id":"codex","status":"idle","writable":true,"pinned":false}],"truncated":false}],"agent":"Codex","agents":[{"id":"codex","name":"Codex"},{"id":"pi","name":"Pi"}],"capabilities":{"stop":true,"approvals":true,"allow_always":true,"queue":true,"controls":true,"manage":true,"quotas":true},"more":true}}
 {"reply":25,"view":{"type":"workspaces","active":1,"workspaces":[{"id":2,"name":"kiroTest","sessions":[{"id":13,"title":"Deploy","agent":"Codex","agent_id":"codex","status":"running","writable":true,"pinned":false}],"truncated":false}],"agent":null,"agents":[],"capabilities":{"stop":true,"approvals":true,"allow_always":true,"queue":true,"controls":true,"manage":true,"quotas":true},"more":false}}
 {"id":26,"command":{"type":"select_workspace","workspace":2}}
 {"reply":26,"view":{"type":"sessions","workspace":"kiroTest","workspace_count":2,"agent":null,"agents":[],"sessions":[],"truncated":false,"capabilities":{"stop":true,"approvals":true,"allow_always":true,"queue":true,"controls":true,"manage":true,"quotas":true}}}
@@ -72,3 +72,7 @@
 {"id":34,"command":{"type":"set_workspace_icon","workspace":1,"icon":"rocket"}}
 {"id":35,"command":{"type":"set_workspace_icon","workspace":1,"icon":null}}
 {"id":36,"command":{"type":"remove_workspace","workspace":1}}
+{"id":37,"command":{"type":"set_workspace_icon_image","workspace":1,"attachment":{"id":1,"name":"icon.png","mime":"image/png","size":68,"sha256":"0000000000000000000000000000000000000000000000000000000000000000"}}}
+{"id":38,"command":{"type":"refresh_workspace_icon","workspace":1}}
+{"id":39,"command":{"type":"load_workspace_icon","workspace":1,"hash":"0000000000000000000000000000000000000000000000000000000000000000"}}
+{"reply":39,"view":{"type":"workspace_icon","workspace":1,"hash":"0000000000000000000000000000000000000000000000000000000000000000","mime":"image/png","data":"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="}}

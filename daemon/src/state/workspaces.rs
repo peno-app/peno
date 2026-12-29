@@ -2,6 +2,69 @@
 
 use super::*;
 
+pub(crate) fn fetch_github_avatar(
+    owner: &str,
+    proxy: Option<crate::proxy::ProxyConfig>,
+) -> Result<Vec<u8>, String> {
+    let url = format!("https://github.com/{owner}.png?size=128");
+    let agent = crate::quota::http_agent(proxy.as_ref(), &url);
+    let mut response = agent
+        .get(&url)
+        .header("Accept", "image/*")
+        .call()
+        .map_err(|error| {
+            if crate::i18n::chinese() {
+                format!("无法获取仓库图标：{error}")
+            } else {
+                format!("Couldn't fetch the repository icon: {error}")
+            }
+        })?;
+    let status = response.status().as_u16();
+    if !(200..300).contains(&status) {
+        return Err(if crate::i18n::chinese() {
+            format!("GitHub 返回 HTTP {status}")
+        } else {
+            format!("GitHub returned HTTP {status}")
+        });
+    }
+    if let Some(mime) = response.body().mime_type()
+        && !mime.starts_with("image/")
+    {
+        return Err(tr(
+            "GitHub did not return an image.",
+            "GitHub 返回的内容不是图片。",
+        )
+        .to_owned());
+    }
+    let bytes = response
+        .body_mut()
+        .with_config()
+        .limit(2 * 1024 * 1024)
+        .read_to_vec()
+        .map_err(|error| {
+            if crate::i18n::chinese() {
+                format!("无法读取仓库图标：{error}")
+            } else {
+                format!("Couldn't read the repository icon: {error}")
+            }
+        })?;
+    if bytes.is_empty() {
+        return Err(tr("The repository icon was empty.", "仓库图标为空。").to_owned());
+    }
+    Ok(bytes)
+}
+
+pub(crate) fn workspace_image_extension(bytes: &[u8]) -> Option<&'static str> {
+    use image::ImageFormat;
+    match image::guess_format(bytes).ok()? {
+        ImageFormat::Png => Some("png"),
+        ImageFormat::Jpeg => Some("jpg"),
+        ImageFormat::WebP => Some("webp"),
+        ImageFormat::Gif => Some("gif"),
+        _ => None,
+    }
+}
+
 impl Store {
     /// Cached file list for a workspace, walking it on first use.
     pub fn workspace_files(&self, workspace: WorkspaceModel) -> Vec<String> {
@@ -193,16 +256,19 @@ impl Store {
             .map(|name| name.trim().to_owned())
             .filter(|name| !name.is_empty())
             .map(SharedString::from);
-        let (path, sessions_signal, active, git_branch, icon, name) = self.owner.run(|| {
-            (
-                signal(path_text),
-                signal(sessions),
-                signal(first),
-                signal(checkout),
-                signal(icon),
-                signal(name),
-            )
-        });
+        let icon_thumb = self.build_workspace_thumb(&icon);
+        let (path, sessions_signal, active, git_branch, icon, icon_thumb, name) =
+            self.owner.run(|| {
+                (
+                    signal(path_text),
+                    signal(sessions),
+                    signal(first),
+                    signal(checkout),
+                    signal(icon),
+                    signal(icon_thumb),
+                    signal(name),
+                )
+            });
         let collapsed = self.owner.run(|| signal(collapsed));
         let workspace = WorkspaceModel {
             id,
@@ -212,6 +278,7 @@ impl Store {
             active,
             git: git_branch,
             icon,
+            icon_thumb,
             name,
             collapsed,
         };
@@ -374,10 +441,16 @@ impl Store {
         let Some(workspace) = self.workspace_by_id(id) else {
             return;
         };
-        if workspace.icon.with_untracked(|current| current == &icon) {
+        let thumb = self.build_workspace_thumb(&icon);
+        if workspace.icon.with_untracked(|current| current == &icon)
+            && workspace
+                .icon_thumb
+                .with_untracked(|current| current == &thumb)
+        {
             return;
         }
         workspace.icon.set(icon);
+        workspace.icon_thumb.set(thumb);
         self.save_state();
     }
 
@@ -440,6 +513,57 @@ impl Store {
             }
         });
         self.save_state();
+    }
+
+    fn build_workspace_thumb(&self, icon: &WorkspaceIcon) -> Option<WorkspaceThumb> {
+        let WorkspaceIcon::Image(path) = icon else {
+            return None;
+        };
+        let bytes = std::fs::read(path).ok()?;
+        if bytes.is_empty() || bytes.len() > 2 * 1024 * 1024 {
+            return None;
+        }
+        let image = image::load_from_memory(&bytes).ok()?;
+        if image.width() > 4096 || image.height() > 4096 {
+            return None;
+        }
+        let side = image.width().min(image.height());
+        let x = (image.width() - side) / 2;
+        let y = (image.height() - side) / 2;
+        let cropped = image::imageops::crop_imm(&image, x, y, side, side).to_image();
+        let resized =
+            image::imageops::resize(&cropped, 64, 64, image::imageops::FilterType::Lanczos3);
+        let mut png = Vec::new();
+        image::DynamicImage::ImageRgba8(resized)
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .ok()?;
+        use sha2::Digest;
+        let hash: String = sha2::Sha256::digest(&png)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        let dir = self.workspace_icons_dir().join("thumbs");
+        let _ = std::fs::create_dir_all(&dir);
+        let thumb_path = dir.join(format!("{hash}.png"));
+        if !thumb_path.is_file() && std::fs::write(&thumb_path, &png).is_err() {
+            return None;
+        }
+        Some(WorkspaceThumb {
+            hash,
+            path: thumb_path.to_string_lossy().into_owned(),
+        })
+    }
+
+    pub fn workspace_icon_thumbnail(&self, id: WorkspaceId, hash: &str) -> Option<Vec<u8>> {
+        let workspace = self.workspace_by_id(id)?;
+        if workspace.bot_owner.is_some() {
+            return None;
+        }
+        let thumb = workspace.icon_thumb.get_untracked()?;
+        if thumb.hash != hash {
+            return None;
+        }
+        std::fs::read(thumb.path).ok()
     }
 
     fn workspace_icons_dir(&self) -> PathBuf {
@@ -538,7 +662,34 @@ impl Store {
                 format!("Couldn't read the icon file: {error}")
             }
         })?;
-        let saved = self.store_workspace_icon_bytes(id, &bytes, ext)?;
+        self.set_workspace_icon_from_bytes(id, &bytes, ext)
+    }
+
+    /// Save already-validated image bytes as a workspace icon.
+    pub fn set_workspace_icon_from_bytes(
+        &self,
+        id: WorkspaceId,
+        bytes: &[u8],
+        _ext: &str,
+    ) -> Result<(), String> {
+        let Some(ext) = workspace_image_extension(bytes) else {
+            return Err(tr(
+                "Use a valid PNG, JPEG, WebP or GIF image up to 2 MB.",
+                "请使用不超过 2 MB 的有效 PNG、JPEG、WebP 或 GIF 图片。",
+            )
+            .to_owned());
+        };
+        if bytes.is_empty()
+            || bytes.len() > 2 * 1024 * 1024
+            || image::load_from_memory(bytes).is_err()
+        {
+            return Err(tr(
+                "Use a valid PNG, JPEG, WebP or GIF image up to 2 MB.",
+                "请使用不超过 2 MB 的有效 PNG、JPEG、WebP 或 GIF 图片。",
+            )
+            .to_owned());
+        }
+        let saved = self.store_workspace_icon_bytes(id, bytes, ext)?;
         self.set_workspace_icon(id, WorkspaceIcon::Image(saved));
         Ok(())
     }
@@ -564,9 +715,24 @@ impl Store {
     /// Returns `Ok(false)` when the workspace has no GitHub remote.
     pub async fn refresh_workspace_icon_from_github(
         &self,
-        _id: WorkspaceId,
+        id: WorkspaceId,
     ) -> Result<bool, String> {
-        Ok(false)
+        let Some(workspace) = self.workspace_by_id(id) else {
+            return Err(tr("Workspace not found.", "未找到工作区。").to_owned());
+        };
+        let path = PathBuf::from(workspace.path.get_untracked().as_ref());
+        let proxy = self.proxy_config();
+        let owner = blocking(move || git::read_github_owner(&path))
+            .await
+            .map_err(|error| format!("blocking task failed: {error}"))?;
+        let Some(owner) = owner else {
+            return Ok(false);
+        };
+        let bytes = blocking(move || fetch_github_avatar(&owner, proxy))
+            .await
+            .map_err(|error| format!("blocking task failed: {error}"))??;
+        self.set_workspace_icon_from_bytes(id, &bytes, "png")?;
+        Ok(true)
     }
 
     /// Whether any session in `workspace` is running or waiting for approval.

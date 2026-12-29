@@ -20,7 +20,7 @@ chrono-tz = "0.10"
 croner = "5"
 getrandom = "0.4"
 iana-time-zone = "0.1"
-image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif"] }
 log = "0.4"
 rusqlite = { version = "0.32", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }

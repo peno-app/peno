@@ -7,6 +7,10 @@ impl Chat {
         self.pending_open.replace(None);
         self.pending_usage.set(Vec::new());
         self.workspace_settings.set(None);
+        self.workspace_icon_queue.replace(Vec::new());
+        self.workspace_icon_attempted.replace(HashSet::new());
+        self.workspace_icon_upload.replace(None);
+        self.workspace_icon_pick.replace(None);
         self.workspaces.set(Vec::new());
         self.active_workspace.set(0);
         self.workspace.set(String::new());
@@ -216,6 +220,7 @@ impl Chat {
             self.query.set(None);
         }
         let name = selected.map(|w| w.name.clone()).unwrap_or_default();
+        self.collect_missing_workspace_icons(&workspaces);
         self.active_workspace.set(active);
         self.workspace.set(name);
         self.agent.set(agent);
@@ -499,6 +504,14 @@ impl Chat {
                     self.has_more.set(has_more);
                     self.truncated.set(self.truncated.get() || truncated);
                 }
+            }
+            View::WorkspaceIcon {
+                workspace,
+                hash,
+                mime,
+                data,
+            } => {
+                self.apply_workspace_icon(workspace, hash, mime, data);
             }
             View::Error { reason } => {
                 self.opening_new.replace(false);

@@ -8,7 +8,9 @@ use std::time::Duration;
 
 use peno_daemon::api::engine::EngineHandle;
 use peno_daemon::local::{DesktopMessage, ServerMessage, read_endpoint, send_line};
-use peno_protocol::app::{Command as PhoneCommand, View};
+use peno_protocol::app::{
+    Command as PhoneCommand, PhoneFrame, View, WorkspaceIcon as WireWorkspaceIcon,
+};
 use serde_json::json;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::net::TcpStream;
@@ -404,7 +406,12 @@ async fn mobile_workspace_settings_update_and_remove() {
     let View::Workspaces { workspaces, .. } = icon.view else {
         panic!("expected workspace directory");
     };
-    assert_eq!(workspaces[0].icon.as_deref(), Some("rocket"));
+    assert_eq!(
+        workspaces[0].icon,
+        Some(WireWorkspaceIcon::Builtin {
+            id: "rocket".into()
+        })
+    );
     let desktop = engine.latest().await.unwrap();
     assert_eq!(desktop.workspaces[0].name.as_deref(), Some("Renamed"));
     assert_eq!(
@@ -428,6 +435,128 @@ async fn mobile_workspace_settings_update_and_remove() {
             reason: peno_protocol::app::Problem::Unavailable
         }
     ));
+
+    let cleared = engine
+        .mobile_command(
+            1,
+            PhoneCommand::SetWorkspaceIcon {
+                workspace: first,
+                icon: None,
+            },
+        )
+        .await
+        .unwrap();
+    let View::Workspaces { workspaces, .. } = cleared.view else {
+        panic!("expected workspace directory");
+    };
+    assert_eq!(workspaces[0].icon, None);
+
+    // Phone image upload becomes a content-addressed 64x64 PNG thumbnail.
+    use base64::Engine as _;
+    use sha2::Digest as _;
+    let mut png = Vec::new();
+    image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
+        4,
+        2,
+        image::Rgba([255, 0, 0, 255]),
+    ))
+    .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+    .unwrap();
+    let meta = peno_protocol::app::AttachmentMeta {
+        id: 77,
+        name: "icon.png".into(),
+        mime: "image/png".into(),
+        size: png.len() as u64,
+        sha256: sha2::Sha256::digest(&png)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect(),
+    };
+    engine
+        .mobile_frame(
+            1,
+            PhoneFrame::AttachmentStart {
+                meta: meta.clone(),
+                total: 1,
+            },
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    engine
+        .mobile_frame(
+            1,
+            PhoneFrame::AttachmentChunk {
+                id: meta.id,
+                index: 0,
+                total: 1,
+                data: base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(&png),
+            },
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    let uploaded = engine
+        .mobile_command(
+            1,
+            PhoneCommand::SetWorkspaceIconImage {
+                workspace: first,
+                attachment: meta,
+            },
+        )
+        .await
+        .unwrap();
+    let View::Workspaces { workspaces, .. } = uploaded.view else {
+        panic!("expected workspace directory");
+    };
+    let Some(WireWorkspaceIcon::Image { hash }) = workspaces[0].icon.clone() else {
+        panic!("expected image icon, got {:?}", workspaces[0].icon);
+    };
+    assert_eq!(hash.len(), 64);
+
+    let no_git = engine
+        .mobile_command(1, PhoneCommand::RefreshWorkspaceIcon { workspace: first })
+        .await
+        .unwrap();
+    assert!(matches!(
+        no_git.view,
+        View::Error {
+            reason: peno_protocol::app::Problem::Unavailable
+        }
+    ));
+
+    let loaded = engine
+        .mobile_command(
+            1,
+            PhoneCommand::LoadWorkspaceIcon {
+                workspace: first,
+                hash: hash.clone(),
+            },
+        )
+        .await
+        .unwrap();
+    let View::WorkspaceIcon {
+        workspace,
+        hash: returned_hash,
+        mime,
+        data,
+    } = loaded.view
+    else {
+        panic!("expected workspace icon data");
+    };
+    assert_eq!(workspace, first);
+    assert_eq!(returned_hash, hash);
+    assert_eq!(mime, "image/png");
+    let thumb = base64::engine::general_purpose::STANDARD
+        .decode(data)
+        .unwrap();
+    let thumb_hash: String = sha2::Sha256::digest(&thumb)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    assert_eq!(thumb_hash, hash);
+    let decoded = image::load_from_memory(&thumb).unwrap();
+    assert_eq!((decoded.width(), decoded.height()), (64, 64));
 
     let cleared = engine
         .mobile_command(

@@ -2,6 +2,9 @@
 
 use super::*;
 use crate::ui::{self, ActionStyle, action_button, folders, icon_control, row_control};
+use nsh_core::geometry::DevicePixels;
+use nsh_core::picker::PickRequest;
+use probe::app::WorkspaceIcon as WireWorkspaceIcon;
 
 impl Chat {
     pub(in crate::chat) fn open_workspace_settings(self, id: u64) {
@@ -25,6 +28,68 @@ impl Chat {
         self.request(Command::SetWorkspaceIcon {
             workspace: id,
             icon,
+        });
+    }
+
+    fn refresh_workspace_icon(self, id: u64) {
+        self.request(Command::RefreshWorkspaceIcon { workspace: id });
+    }
+
+    fn choose_workspace_icon(self, id: u64) {
+        if self.pending.get_untracked() || self.picking.get_untracked() {
+            return;
+        }
+        dismiss_keyboard();
+        self.workspace_icon_pick.replace(Some(id));
+        self.picking.set(true);
+        self.workspace_settings.set(None);
+    }
+
+    fn open_workspace_icon_picker(self) {
+        let Some(id) = self.workspace_icon_pick.replace(None) else {
+            return;
+        };
+        let desktop = self.devices.with_untracked(Devices::draft_key);
+        self.owner.run(|| {
+            spawn(async move {
+                next_frame().await;
+                if self.devices.with_untracked(Devices::draft_key) != desktop {
+                    self.picking.set(false);
+                    return;
+                }
+                let mut request = PickRequest::new(true, 1);
+                request.max_dimension = Some(DevicePixels(512));
+                request.quality = Some(Percentage(0.85));
+                let picked = pick_images(request).await;
+                let prepared = blocking(move || {
+                    picked
+                        .into_iter()
+                        .filter_map(DraftAttachment::prepare)
+                        .next()
+                })
+                .await
+                .ok()
+                .flatten();
+                self.picking.set(false);
+                let Some(file) = prepared else {
+                    return;
+                };
+                if self.devices.with_untracked(Devices::draft_key) != desktop
+                    || self.workspace_setting(id).is_none()
+                    || self.pending.get_untracked()
+                {
+                    return;
+                }
+                let attachment = file.meta.clone();
+                self.workspace_icon_upload.replace(Some(file));
+                self.request(Command::SetWorkspaceIconImage {
+                    workspace: id,
+                    attachment,
+                });
+                if !self.pending.get_untracked() {
+                    self.workspace_icon_upload.replace(None);
+                }
+            });
         });
     }
 
@@ -74,6 +139,7 @@ impl Chat {
                     self.workspace_settings.set(None);
                 }
             })
+            .on_close(move || self.open_workspace_icon_picker())
             .close_on_swipe(true)
             .accessibility_label(tr("Workspace settings", "工作区设置"))
             .backdrop_style(|s| s.bg(VIEWER.opacity(0.46)))
@@ -252,6 +318,46 @@ impl Chat {
                                         view()
                                             .w_full()
                                             .flex_row()
+                                            .items_center()
+                                            .gap_3()
+                                            .child(dynamic(move || {
+                                                match current_icon.get() {
+                                                    Some(WireWorkspaceIcon::Builtin { id }) => {
+                                                        let markup = folders::workspace_icon_markup(&id)
+                                                            .unwrap_or(ui::ICON_FOLDER);
+                                                        icon(markup, 28., INK).into_element()
+                                                    }
+                                                    Some(WireWorkspaceIcon::Image { hash }) => {
+                                                        match self
+                                                            .workspace_icon_cache
+                                                            .with(|cache| cache.get(&hash).cloned())
+                                                        {
+                                                            Some(src) => view()
+                                                                .size(px(28.))
+                                                                .rounded(px(6.))
+                                                                .overflow_hidden()
+                                                                .child(
+                                                                    image(src).w(px(28.)).h(px(28.)),
+                                                                )
+                                                                .into_element(),
+                                                            None => icon(ui::ICON_FOLDER, 28., MUTED)
+                                                                .into_element(),
+                                                        }
+                                                    }
+                                                    None => icon(ui::ICON_FOLDER, 28., MUTED)
+                                                        .into_element(),
+                                                }
+                                            }))
+                                            .child(
+                                                text(|| tr("Current icon", "当前图标"))
+                                                    .text_sm()
+                                                    .text_color(MUTED),
+                                            ),
+                                    )
+                                    .child(
+                                        view()
+                                            .w_full()
+                                            .flex_row()
                                             .flex_wrap()
                                             .items_center()
                                             .gap_2()
@@ -271,8 +377,11 @@ impl Chat {
                                                         .rounded_xl()
                                                         .accessibility_label(tr(en, zh))
                                                         .selected(move || {
-                                                            current_icon.get().as_deref()
-                                                                == Some(icon_id)
+                                                            matches!(
+                                                                current_icon.get(),
+                                                                Some(WireWorkspaceIcon::Builtin { id })
+                                                                    if id == icon_id
+                                                            )
                                                         })
                                                         .selected_style(|s| {
                                                             s.bg(ACCENT_TINT)
@@ -290,6 +399,40 @@ impl Chat {
                                                         .into_element()
                                                     },
                                                 ),
+                                            ),
+                                    )
+                                    .child(
+                                        row_control("workspace-icon-upload")
+                                            .w_full()
+                                            .min_h(px(48.))
+                                            .px_2()
+                                            .gap_2()
+                                            .rounded_xl()
+                                            .disabled(move || {
+                                                self.pending.get() || self.picking.get()
+                                            })
+                                            .on_press(move || self.choose_workspace_icon(id))
+                                            .child(icon(ui::ICON_IMAGE_PICK, 19., MUTED))
+                                            .child(
+                                                text(|| tr("Upload image…", "上传图片…"))
+                                                    .text_base()
+                                                    .text_color(INK),
+                                            ),
+                                    )
+                                    .child(
+                                        row_control("workspace-icon-git")
+                                            .w_full()
+                                            .min_h(px(48.))
+                                            .px_2()
+                                            .gap_2()
+                                            .rounded_xl()
+                                            .disabled(move || self.pending.get())
+                                            .on_press(move || self.refresh_workspace_icon(id))
+                                            .child(icon(ui::ICON_LINK, 19., MUTED))
+                                            .child(
+                                                text(|| tr("Use repository icon", "从仓库获取图标"))
+                                                    .text_base()
+                                                    .text_color(INK),
                                             ),
                                     )
                                     .child(

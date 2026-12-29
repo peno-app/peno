@@ -40,6 +40,7 @@ mod skills;
 mod state;
 mod usage;
 mod voice;
+mod workspace_icons;
 mod workspace_settings;
 
 #[cfg(test)]
@@ -197,6 +198,11 @@ pub(super) struct Chat {
     workspace_expanded: Signal<HashSet<u64>>,
     workspace_state_initialized: Stored<bool>,
     workspace_settings: Signal<Option<u64>>,
+    workspace_icon_cache: Signal<HashMap<String, SharedString>>,
+    workspace_icon_queue: Stored<Vec<(u64, String)>>,
+    workspace_icon_attempted: Stored<HashSet<String>>,
+    workspace_icon_upload: Stored<Option<DraftAttachment>>,
+    workspace_icon_pick: Stored<Option<u64>>,
     workspace_target: Stored<Option<(u64, u64)>>,
     agent: Signal<Option<String>>,
     current: Signal<Option<Session>>,
@@ -315,6 +321,11 @@ impl Chat {
             workspace_expanded: signal(HashSet::new()),
             workspace_state_initialized: stored(false),
             workspace_settings: signal(None),
+            workspace_icon_cache: signal(HashMap::new()),
+            workspace_icon_queue: stored(Vec::new()),
+            workspace_icon_attempted: stored(HashSet::new()),
+            workspace_icon_upload: stored(None),
+            workspace_icon_pick: stored(None),
             workspace_target: stored(None),
             agent: signal(None),
             current,

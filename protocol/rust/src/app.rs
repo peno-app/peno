@@ -39,6 +39,17 @@ pub enum Command {
         #[serde(default)]
         icon: Option<String>,
     },
+    SetWorkspaceIconImage {
+        workspace: u64,
+        attachment: AttachmentMeta,
+    },
+    RefreshWorkspaceIcon {
+        workspace: u64,
+    },
+    LoadWorkspaceIcon {
+        workspace: u64,
+        hash: String,
+    },
     RemoveWorkspace {
         workspace: u64,
     },
@@ -240,6 +251,12 @@ pub enum View {
         quotas: Vec<ProviderQuota>,
         capabilities: Capabilities,
     },
+    WorkspaceIcon {
+        workspace: u64,
+        hash: String,
+        mime: String,
+        data: String,
+    },
     Error {
         reason: Problem,
     },
@@ -379,13 +396,20 @@ pub struct AgentOption {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum WorkspaceIcon {
+    Builtin { id: String },
+    Image { hash: String },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Workspace {
     pub id: u64,
     pub name: String,
-    /// Built-in workspace icon id, or absent for the default folder icon.
+    /// Built-in icon or content-addressed image icon, absent for the default folder icon.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub icon: Option<String>,
+    pub icon: Option<WorkspaceIcon>,
     /// Ordered session summaries. A large workspace may span consecutive frames.
     pub sessions: Vec<Session>,
     pub truncated: bool,

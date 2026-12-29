@@ -84,6 +84,11 @@ pub enum BlockingWork {
         path: PathBuf,
         kind: ProviderKind,
     },
+    WorkspaceIconFromGithub {
+        workspace: WorkspaceId,
+        owner: String,
+        proxy: Option<crate::proxy::ProxyConfig>,
+    },
 }
 
 pub enum BlockingResult {
@@ -105,6 +110,10 @@ pub enum BlockingResult {
         path: PathBuf,
         kind: ProviderKind,
         skills: Vec<AgentSkill>,
+    },
+    WorkspaceIconFromGithub {
+        workspace: WorkspaceId,
+        result: Result<Vec<u8>, String>,
     },
     Failed(String),
 }
@@ -192,6 +201,17 @@ pub fn prepare_blocking(store: &Store, method: &str, args: &Value) -> Option<Blo
                 (Err(error), _) | (_, Err(error)) => BlockingPlan::Immediate(Err(error)),
             },
         ),
+        "refresh_workspace_icon_from_github" => Some(match workspace(store, &args) {
+            Ok(workspace) => match store.workspace_github_owner(workspace.id) {
+                Some(owner) => BlockingPlan::Spawn(BlockingWork::WorkspaceIconFromGithub {
+                    workspace: workspace.id,
+                    owner,
+                    proxy: store.proxy_config(),
+                }),
+                None => BlockingPlan::Immediate(to_value(false)),
+            },
+            Err(error) => BlockingPlan::Immediate(Err(error)),
+        }),
         _ => None,
     }
 }
@@ -226,6 +246,14 @@ pub fn run_blocking(work: BlockingWork) -> BlockingResult {
                 skills: found,
             }
         }
+        BlockingWork::WorkspaceIconFromGithub {
+            workspace,
+            owner,
+            proxy,
+        } => BlockingResult::WorkspaceIconFromGithub {
+            workspace,
+            result: crate::state::fetch_github_avatar(&owner, proxy),
+        },
     }
 }
 
@@ -261,6 +289,13 @@ pub fn finish_blocking(store: &Store, result: BlockingResult) -> Result<Value, S
             store.cache_agent_skills_at(path, kind, skills);
             value
         }
+        BlockingResult::WorkspaceIconFromGithub { workspace, result } => match result {
+            Ok(bytes) => {
+                store.set_workspace_icon_from_bytes(workspace, &bytes, "png")?;
+                to_value(true)
+            }
+            Err(error) => Err(error),
+        },
         BlockingResult::Failed(error) => Err(error),
     }
 }
@@ -333,9 +368,13 @@ pub fn dispatch(store: &Store, method: &str, args: Value) -> Result<Value, Strin
         }
         "refresh_workspace_icon_from_github" => {
             let workspace = workspace(store, &args)?;
-            // The notification arrives through the state snapshot.
-            drop(store.refresh_workspace_icon_from_github(workspace.id));
-            to_value(false)
+            let Some(owner) = store.workspace_github_owner(workspace.id) else {
+                return to_value(false);
+            };
+            let proxy = store.proxy_config();
+            let bytes = crate::state::fetch_github_avatar(&owner, proxy)?;
+            store.set_workspace_icon_from_bytes(workspace.id, &bytes, "png")?;
+            to_value(true)
         }
         "workspace_github_owner" => {
             let workspace = workspace(store, &args)?;

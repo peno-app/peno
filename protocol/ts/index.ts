@@ -130,6 +130,9 @@ export type Command =
   | { type: "select_workspace"; workspace: number }
   | { type: "rename_workspace"; workspace: number; name?: string | null }
   | { type: "set_workspace_icon"; workspace: number; icon?: string | null }
+  | { type: "set_workspace_icon_image"; workspace: number; attachment: AttachmentMeta }
+  | { type: "refresh_workspace_icon"; workspace: number }
+  | { type: "load_workspace_icon"; workspace: number; hash: string }
   | { type: "remove_workspace"; workspace: number }
   | { type: "open"; session: number }
   | { type: "new"; agent?: string | null }
@@ -199,6 +202,7 @@ export type View =
       quotas: ProviderQuota[];
       capabilities: Capabilities;
     }
+  | { type: "workspace_icon"; workspace: number; hash: string; mime: string; data: string }
   | { type: "error"; reason: Problem };
 
 export type QuotaStatus = "loading" | "ready" | "error";
@@ -255,10 +259,14 @@ export type Capabilities = {
   quotas?: boolean;
 };
 
+export type WorkspaceIcon =
+  | { kind: "builtin"; id: string }
+  | { kind: "image"; hash: string };
+
 export type Workspace = {
   id: number;
   name: string;
-  icon?: string;
+  icon?: WorkspaceIcon;
   sessions: Session[];
   truncated: boolean;
 };

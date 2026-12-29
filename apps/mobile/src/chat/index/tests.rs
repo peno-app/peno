@@ -1324,7 +1324,7 @@ fn WorkspaceSettingsFlow() -> impl IntoElement {
         Workspace {
             id: 2,
             name: "Studio".into(),
-            icon: Some("star".into()),
+            icon: Some(probe::app::WorkspaceIcon::Builtin { id: "star".into() }),
             sessions: vec![],
             truncated: false,
         },
@@ -1379,7 +1379,7 @@ fn WorkspaceSettingsFlow() -> impl IntoElement {
                         ))
                     });
                     if let Some(row) = workspaces.iter_mut().find(|w| w.id == workspace) {
-                        row.icon = icon;
+                        row.icon = icon.map(|id| probe::app::WorkspaceIcon::Builtin { id });
                     }
                     View::Workspaces {
                         active,
@@ -1388,6 +1388,45 @@ fn WorkspaceSettingsFlow() -> impl IntoElement {
                         agents: vec![],
                         capabilities,
                         more: false,
+                    }
+                }
+                Command::SetWorkspaceIconImage {
+                    workspace,
+                    attachment,
+                } => {
+                    log.update(|l| l.push(format!("upload:{workspace}:{}", attachment.name)));
+                    if let Some(row) = workspaces.iter_mut().find(|w| w.id == workspace) {
+                        row.icon = Some(probe::app::WorkspaceIcon::Image {
+                            hash: attachment.sha256,
+                        });
+                    }
+                    View::Workspaces {
+                        active,
+                        workspaces: workspaces.clone(),
+                        agent: None,
+                        agents: vec![],
+                        capabilities,
+                        more: false,
+                    }
+                }
+                Command::RefreshWorkspaceIcon { workspace } => {
+                    log.update(|l| l.push(format!("git:{workspace}")));
+                    View::Workspaces {
+                        active,
+                        workspaces: workspaces.clone(),
+                        agent: None,
+                        agents: vec![],
+                        capabilities,
+                        more: false,
+                    }
+                }
+                Command::LoadWorkspaceIcon { workspace, hash } => {
+                    log.update(|l| l.push(format!("load:{workspace}:{hash}")));
+                    View::WorkspaceIcon {
+                        workspace,
+                        hash,
+                        mime: "image/png".into(),
+                        data: String::new(),
                     }
                 }
                 Command::RemoveWorkspace { workspace } => {
@@ -1474,9 +1513,13 @@ fn workspace_settings_rename_icon_clear_and_remove() -> Result<(), String> {
     app.wait_for("text:log:rename:1:Renamed|icon:1:rocket|icon:1:|rename:2:")?;
     app.wait_for("id:workspace-2 >> text:Studio")?;
 
-    // Deleting requires confirmation and removes only the workspace row.
+    // Remote repository icon action goes through the daemon.
     app.press("id:workspace-settings-2")?;
     app.wait_for("id:workspace-settings-sheet")?;
+    app.press("id:workspace-icon-git")?;
+    app.wait_for("text:log:rename:1:Renamed|icon:1:rocket|icon:1:|rename:2:|git:2")?;
+
+    // Deleting requires confirmation and removes only the workspace row.
     app.press("id:workspace-delete")?;
     for _ in 0..50 {
         if app.pending_dialog().is_some() {
@@ -1486,8 +1529,144 @@ fn workspace_settings_rename_icon_clear_and_remove() -> Result<(), String> {
     }
     assert!(app.pending_dialog().is_some());
     app.answer_dialog(DialogAnswer::Press("Delete".into()))?;
-    app.wait_for("text:log:rename:1:Renamed|icon:1:rocket|icon:1:|rename:2:|remove:2")?;
+    app.wait_for("text:log:rename:1:Renamed|icon:1:rocket|icon:1:|rename:2:|git:2|remove:2")?;
     app.wait_for_gone("id:workspace-2", Duration::from_secs(2))?;
     app.wait_for("id:workspace-1")?;
+    Ok(())
+}
+
+fn test_workspace_png() -> (Vec<u8>, String) {
+    use sha2::{Digest, Sha256};
+    let mut png = Vec::new();
+    image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
+        3,
+        2,
+        image::Rgba([220, 80, 20, 255]),
+    ))
+    .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+    .unwrap();
+    let hash = Sha256::digest(&png)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    (png, hash)
+}
+
+#[component]
+fn WorkspaceIconFlow() -> impl IntoElement {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let (png, hash) = test_workspace_png();
+    let data = STANDARD.encode(&png);
+    let routes = signal(vec![Route::Home]);
+    let chat = Chat::new(routes);
+    let (tx, mut rx) = mpsc::channel(4);
+    chat.commands.replace(Some(tx));
+    chat.phase.set(Phase::Online);
+    let capabilities = Capabilities {
+        manage: true,
+        ..Default::default()
+    };
+    chat.active_workspace.set(1);
+    chat.apply(
+        View::Workspaces {
+            active: 1,
+            workspaces: vec![Workspace {
+                id: 1,
+                name: "Image workspace".into(),
+                icon: Some(probe::app::WorkspaceIcon::Image { hash: hash.clone() }),
+                sessions: vec![],
+                truncated: false,
+            }],
+            agent: None,
+            agents: vec![],
+            capabilities,
+            more: false,
+        },
+        false,
+    );
+    chat.flush_navigation();
+    spawn(async move {
+        while let Some(command) = rx.recv().await {
+            let reply = match command {
+                Command::LoadWorkspaceIcon {
+                    workspace,
+                    hash: requested,
+                } => {
+                    assert_eq!(requested, hash);
+                    View::WorkspaceIcon {
+                        workspace,
+                        hash: hash.clone(),
+                        mime: "image/png".into(),
+                        data: data.clone(),
+                    }
+                }
+                other => panic!("unexpected command: {other:?}"),
+            };
+            batch(|| {
+                chat.pending.set(false);
+                chat.apply(reply, false);
+                chat.flush_navigation();
+            });
+        }
+    });
+    view()
+        .flex_1()
+        .child(nav_stack().w_full().flex_1().child(chat.home_page(routes)))
+        .child(text(move || {
+            format!(
+                "cache:{}",
+                chat.workspace_icon_cache.with(|cache| cache
+                    .keys()
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join(","))
+            )
+        }))
+}
+
+#[test]
+fn image_workspace_icon_is_fetched_and_cached() -> Result<(), String> {
+    let (_, hash) = test_workspace_png();
+    let mut app = Headless::start(EngineConfig::new(nsh_testing::windowed_root::<
+        WorkspaceIconFlow,
+    >()))
+    .unwrap();
+    app.wait_for(&format!("text:cache:{hash}"))?;
+    assert!(
+        app.screen()
+            .matches("id:workspace-1 >> text:Image workspace")?
+    );
+    Ok(())
+}
+
+struct IconPhotos;
+
+impl nsh_core::picker::PickerBackend for IconPhotos {
+    fn pick_images(&self, request: nsh_core::picker::PickRequest) -> nsh_core::picker::PickFuture {
+        assert_eq!(request.limit, 1);
+        assert_eq!(request.max_dimension.unwrap().0, 512);
+        Box::pin(async {
+            let (png, _) = test_workspace_png();
+            vec![nsh_core::picker::PickedFile::new(
+                "icon.png",
+                "image/png",
+                nsh_core::ImageData::new(png),
+            )]
+        })
+    }
+}
+
+#[test]
+fn workspace_icon_upload_uses_picker_and_sends_attachment_command() -> Result<(), String> {
+    let (_, hash) = test_workspace_png();
+    let mut config = EngineConfig::new(nsh_testing::windowed_root::<WorkspaceSettingsFlow>());
+    config.picker = Some(Arc::new(IconPhotos));
+    let mut app = Headless::start(config).unwrap();
+    app.wait_for("id:workspace-2 >> text:Studio")?;
+    app.press("id:workspace-settings-2")?;
+    app.wait_for("id:workspace-settings-sheet")?;
+    app.press("id:workspace-icon-upload")?;
+    app.wait_for_gone("id:workspace-settings-sheet", Duration::from_secs(2))?;
+    app.wait_for(&format!("text:log:upload:2:icon.png|load:2:{hash}"))?;
     Ok(())
 }

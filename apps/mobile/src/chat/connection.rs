@@ -136,6 +136,7 @@ impl Chat {
         }
         let pending = self.pending_open.replace(None);
         if !self.refresh.replace(false) && pending.is_none() {
+            self.flush_workspace_icons();
             return;
         }
         if pending.is_some() {
@@ -166,6 +167,9 @@ impl Chat {
                     None => Command::Workspaces {},
                 });
             }
+        }
+        if !self.pending.get_untracked() {
+            self.flush_workspace_icons();
         }
     }
 
@@ -759,6 +763,19 @@ impl Chat {
                             continue;
                         }
                         if let Err(err) = self.send_attachments(link, &files).await {
+                            self.commands.replace(None);
+                            self.pending.set(false);
+                            return link_failure_end(err);
+                        }
+                    }
+                    if let Command::SetWorkspaceIconImage { attachment, .. } = &command {
+                        let file = self.workspace_icon_upload.replace(None);
+                        let Some(file) = file.filter(|file| file.meta == *attachment) else {
+                            self.error.set(request_error(Problem::InvalidPrompt).to_owned());
+                            self.pending.set(false);
+                            continue;
+                        };
+                        if let Err(err) = self.send_attachments(link, std::slice::from_ref(&file)).await {
                             self.commands.replace(None);
                             self.pending.set(false);
                             return link_failure_end(err);

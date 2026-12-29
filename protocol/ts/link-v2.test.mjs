@@ -125,6 +125,12 @@ test("app v2 fixtures satisfy the wire types and round-trip", async () => {
     const clearWorkspaceIcon: Wire.Query = { id: 4, command: { type: "set_workspace_icon", workspace: 2, icon: null } };
     // @ts-expect-error Remove workspace requires a workspace id.
     const removeWorkspaceIncomplete: Wire.Query = { id: 5, command: { type: "remove_workspace" } };
+    // @ts-expect-error Workspace icon requires a hash.
+    const loadWorkspaceIconIncomplete: Wire.Query = { id: 6, command: { type: "load_workspace_icon", workspace: 2 } };
+    // @ts-expect-error Workspace image upload requires attachment metadata.
+    const workspaceIconUploadIncomplete: Wire.Query = { id: 7, command: { type: "set_workspace_icon_image", workspace: 2 } };
+    // @ts-expect-error Unknown workspace icon kind.
+    const badWorkspaceIcon: Wire.Workspace = { id: 2, name: "Studio", icon: { kind: "remote", hash: "x" }, sessions: [], truncated: false };
     // @ts-expect-error Send requires text.
     const incomplete: Wire.Query = { id: 1, command: { type: "send", session: 7 } };
     // @ts-expect-error Respond requires a decision.
