@@ -117,6 +117,7 @@ struct Shared {
     link_control: mpsc::UnboundedSender<Control>,
     link_events: broadcast::Sender<ServerMessage>,
     devices: watch::Receiver<Vec<DeviceInfo>>,
+    host_name: watch::Sender<String>,
     shutdown: watch::Sender<bool>,
 }
 
@@ -176,6 +177,7 @@ pub async fn serve_until<S: Future<Output = ()>>(dir: PathBuf, shutdown: S) -> s
         })
         .collect();
     let (devices_tx, devices_rx) = watch::channel(initial_devices);
+    let (host_name_tx, host_name_rx) = watch::channel(crate::host_name::current(&dir));
     let identity = state::load_identity(&dir)
         .map_err(std::io::Error::other)?
         .identity;
@@ -198,6 +200,7 @@ pub async fn serve_until<S: Future<Output = ()>>(dir: PathBuf, shutdown: S) -> s
             direct,
             direct_events: Some(direct_rx),
             devices: devices_tx,
+            host_name: host_name_rx,
         },
     ));
     let shared = Shared {
@@ -207,6 +210,7 @@ pub async fn serve_until<S: Future<Output = ()>>(dir: PathBuf, shutdown: S) -> s
         link_control: link_control_tx,
         link_events: link_events_tx,
         devices: devices_rx,
+        host_name: host_name_tx,
         shutdown: shutdown_tx.clone(),
     };
     let mut shutdown_watch = shutdown_rx.clone();
@@ -416,6 +420,17 @@ async fn handle_connection(
                     }
                     Ok(DesktopMessage::SetAlias { link_id, alias }) => {
                         let _ = shared.link_control.send(Control::SetAlias { link_id, alias });
+                    }
+                    Ok(DesktopMessage::SetHostName { name }) => {
+                        let next = crate::host_name::resolve(name.as_deref());
+                        shared.host_name.send_if_modified(|current| {
+                            if *current == next {
+                                false
+                            } else {
+                                *current = next;
+                                true
+                            }
+                        });
                     }
                     Ok(DesktopMessage::RetryDevice { link_id }) => {
                         let _ = shared.link_control.send(Control::RetryDevice { link_id });

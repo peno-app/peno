@@ -9,6 +9,7 @@ pub mod api;
 pub mod approval;
 pub mod compat;
 pub mod env_overrides;
+pub mod host_name;
 pub mod i18n;
 pub mod link;
 mod link_state;

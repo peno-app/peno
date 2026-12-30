@@ -28,23 +28,7 @@ fn os_label() -> &'static str {
 }
 
 fn computer_name() -> Option<String> {
-    #[cfg(target_os = "macos")]
-    if let Some(name) = command_output("/usr/sbin/scutil", &["--get", "ComputerName"])
-        .as_deref()
-        .and_then(parse_computer_name)
-    {
-        return Some(name);
-    }
-    std::env::var("HOSTNAME")
-        .ok()
-        .as_deref()
-        .and_then(parse_computer_name)
-        .or_else(|| {
-            std::env::var("COMPUTERNAME")
-                .ok()
-                .as_deref()
-                .and_then(parse_computer_name)
-        })
+    peno_daemon::host_name::detected()
 }
 
 fn model_label() -> Option<String> {
@@ -60,8 +44,7 @@ fn model_label() -> Option<String> {
             return Some(name);
         }
         if let Some(model) = command_output("/usr/sbin/sysctl", &["-n", "hw.model"])
-            .as_deref()
-            .and_then(parse_computer_name)
+            .and_then(|raw| peno_daemon::host_name::sanitize(&raw))
         {
             return Some(format_mac_model_identifier(&model).unwrap_or(model));
         }
@@ -100,11 +83,6 @@ fn command_output(program: &str, args: &[&str]) -> Option<String> {
     }
     let text = String::from_utf8_lossy(&output.stdout).trim().to_owned();
     (!text.is_empty()).then_some(text)
-}
-
-fn parse_computer_name(raw: &str) -> Option<String> {
-    let trimmed = raw.trim();
-    (!trimmed.is_empty()).then(|| trimmed.to_owned())
 }
 
 #[cfg(any(target_os = "macos", test))]

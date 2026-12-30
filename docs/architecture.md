@@ -987,7 +987,11 @@ refresh or notification navigation until the reply arrives. It does not replay m
 
 **My desktops** also has a **This phone** section where the phone's own device name can be set or
 cleared; the custom name is stored locally (`device_name_v1` in NSH `Storage`) and synced to the
-connected desktop immediately (or on the next connection when offline). Without a custom name the
+connected desktop immediately (or on the next connection when offline). The daemon pushes the
+desktop's own display name (the Remote page rename when set, otherwise the host computer's system
+name) with a `host_name` host event on every link connection and after a desktop rename; the phone
+stores it with the pairing and uses it as the desktop's default label until a phone-local alias is
+set. Without a custom name the
 phone derives its default identity on the UI thread at startup: iOS uses a non-generic
 `UIDevice.name` when available, otherwise maps the hardware identifier (`hw.machine`) to a
 marketing model name, while Android reads `ro.product.model` / `ro.build.version.release`. The

@@ -83,3 +83,4 @@
 {"type":"latency_report","rtt_ms":12}
 {"type":"pairing_status","relay_bound":true}
 {"type":"pong","id":1}
+{"type":"host_name","name":"Studio Mac"}

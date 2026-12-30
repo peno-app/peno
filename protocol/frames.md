@@ -414,6 +414,16 @@ breaks. Only the row header shortens this text. The action and output both count
 budget. A step that does not fit after newer messages moves intact to the next history page
 instead of losing its beginning.
 
+### Host display name
+
+After a link becomes ready and whenever the desktop's display name changes, the host sends
+`{type: "host_name", name}` as a host-to-phone frame parallel to `Update`, never wrapped in a
+`View`. `name` is trimmed to at most 64 characters and is the name shown on the desktop Remote
+connection page: the user-set desktop name when present, otherwise the computer's system name.
+The phone may store it with the saved pairing and use it as that desktop's default label until
+the user sets a phone-local alias. Older strict clients reject unknown host events, so upgrade
+daemon and mobile together for this frame.
+
 ### Link latency probing
 
 When `capabilities.latency` is true, the phone may send out-of-band reliable frames inside the

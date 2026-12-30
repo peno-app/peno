@@ -72,6 +72,7 @@ pub(super) async fn link_task(
     engine: EngineHandle,
     pool: RelayPool,
     bus: DirectBus,
+    mut host_name: watch::Receiver<String>,
 ) {
     let link_id = info.link_id;
     let credentials = info.credentials.clone();
@@ -217,6 +218,19 @@ pub(super) async fn link_task(
             transport: Some(transport_label(link.transport())),
         });
         retry.delay = Duration::from_millis(500);
+        let initial_host_name = host_name.borrow_and_update().clone();
+        if let Err(err) = link
+            .send_event(&peno_protocol::app::HostEvent::HostName {
+                name: initial_host_name,
+            })
+            .await
+        {
+            notify(LinkEvent::Removed {
+                link_id,
+                failure: Some(err),
+            });
+            return;
+        }
         // Reattach the index subscription from one coherent logical snapshot.
         let subscription = match bind_directory(&engine, link_id).await {
             Ok(view) => view,
@@ -259,6 +273,18 @@ pub(super) async fn link_task(
                     }
                     Some(LinkCommand::Retry) => {}
                     None => return,
+                },
+                changed = host_name.changed() => {
+                    if changed.is_err() {
+                        break LinkEnd::Failed(Failure::Transport);
+                    }
+                    let name = host_name.borrow_and_update().clone();
+                    if let Err(err) = link
+                        .send_event(&peno_protocol::app::HostEvent::HostName { name })
+                        .await
+                    {
+                        break LinkEnd::Failed(err);
+                    }
                 },
                 activity = relay_activity.recv() => match activity {
                     Ok(pairing_id)

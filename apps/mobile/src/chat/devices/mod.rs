@@ -26,6 +26,8 @@ pub(super) struct Device {
     id: u64,
     #[serde(default)]
     alias: String,
+    #[serde(default)]
+    host_name: String,
     credentials: Credentials,
 }
 
@@ -36,11 +38,14 @@ const ICON_UPDATE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 
 impl Device {
     fn label(&self) -> String {
         let alias = self.alias.trim();
-        if alias.is_empty() {
-            i18n::default_desktop_name(self.id)
-        } else {
-            alias.to_owned()
+        if !alias.is_empty() {
+            return alias.to_owned();
         }
+        let host_name = self.host_name.trim();
+        if !host_name.is_empty() {
+            return host_name.to_owned();
+        }
+        i18n::default_desktop_name(self.id)
     }
 }
 
@@ -194,8 +199,25 @@ impl Devices {
         self.entries.push(Device {
             id: self.serial,
             alias: String::new(),
+            host_name: String::new(),
             credentials,
         });
+    }
+
+    pub(super) fn set_active_host_name(&mut self, name: &str) -> bool {
+        let host_name = crate::device_name::sanitize_device_name(name).unwrap_or_default();
+        let Some(entry) = self
+            .entries
+            .iter_mut()
+            .find(|entry| Some(entry.id) == self.active)
+        else {
+            return false;
+        };
+        if entry.host_name == host_name {
+            return false;
+        }
+        entry.host_name = host_name;
+        true
     }
 
     pub(super) fn replace_credentials(&mut self, credentials: &Credentials) {

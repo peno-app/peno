@@ -153,6 +153,12 @@ impl Share {
         if self.device_name.with_untracked(|current| current != &next) {
             self.device_name.set(next);
             self.persist_settings();
+            let name = self.device_name.with_untracked(|name| name.clone());
+            let _ = self.bridge.with(|sender| {
+                sender
+                    .as_ref()
+                    .is_some_and(|sender| sender.send(BridgeCommand::SetHostName { name }).is_ok())
+            });
         }
     }
 
@@ -375,6 +381,14 @@ impl Share {
             return;
         }
         let _ = saved_address;
+        let host_name = self.device_name.with_untracked(|name| name.clone());
+        if send_desktop(&mut writer, DesktopMessage::SetHostName { name: host_name })
+            .await
+            .is_err()
+        {
+            self.bridge_failed();
+            return;
+        }
         loop {
             tokio::select! {
                 biased;
@@ -412,6 +426,14 @@ impl Share {
                     }
                     Some(BridgeCommand::SetAlias { link_id, alias }) => {
                         if send_desktop(&mut writer, DesktopMessage::SetAlias { link_id, alias })
+                            .await
+                            .is_err()
+                        {
+                            break;
+                        }
+                    }
+                    Some(BridgeCommand::SetHostName { name }) => {
+                        if send_desktop(&mut writer, DesktopMessage::SetHostName { name })
                             .await
                             .is_err()
                         {

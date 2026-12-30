@@ -867,6 +867,16 @@ impl Chat {
                             }
                             continue;
                         }
+                        Ok(probe::app::HostOut::Event(probe::app::HostEvent::HostName { name })) => {
+                            let mut changed = false;
+                            self.devices.update(|devices| {
+                                changed = devices.set_active_host_name(&name);
+                            });
+                            if changed {
+                                self.persist_devices();
+                            }
+                            continue;
+                        }
                         Err(err) => {
                             self.commands.replace(None);
                             self.pending.set(false);

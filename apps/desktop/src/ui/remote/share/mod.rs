@@ -46,6 +46,7 @@ enum BridgeCommand {
     Forget,
     ForgetDevice { link_id: u64 },
     SetAlias { link_id: u64, alias: Option<String> },
+    SetHostName { name: Option<String> },
     RetryDevice { link_id: u64 },
 }
 

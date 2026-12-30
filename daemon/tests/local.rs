@@ -17,6 +17,20 @@ fn temp_dir(tag: &str) -> common::TestTemp {
     common::temp_dir(&format!("daemon-{tag}"))
 }
 
+async fn recv_update(phone: &mut peno_link::Phone) -> peno_protocol::app::Update {
+    timeout(Duration::from_secs(10), async {
+        loop {
+            match phone.recv_event().await {
+                Ok(peno_protocol::app::HostOut::Update(update)) => return *update,
+                Ok(peno_protocol::app::HostOut::Event(_)) => continue,
+                Err(err) => panic!("phone link ended while waiting for update: {err:?}"),
+            }
+        }
+    })
+    .await
+    .expect("phone update timed out")
+}
+
 // Tests in this file run on current-thread tokio runtimes and may hold this
 // std mutex guard across `.await` points to serialize process env access.
 async fn env_lock() -> tokio::sync::MutexGuard<'static, ()> {
@@ -313,10 +327,7 @@ async fn daemon_auto_resumes_saved_link_after_restart() {
         .await
         .unwrap();
     let reply = loop {
-        let update = timeout(Duration::from_secs(10), paired.recv())
-            .await
-            .unwrap()
-            .unwrap();
+        let update = recv_update(&mut paired).await;
         if update.reply == 1 {
             break update;
         }
@@ -359,10 +370,7 @@ async fn daemon_auto_resumes_saved_link_after_restart() {
         .await
         .unwrap();
     let reply = loop {
-        let update = timeout(Duration::from_secs(10), resumed.recv())
-            .await
-            .unwrap()
-            .unwrap();
+        let update = recv_update(&mut resumed).await;
         if update.reply == 2 {
             break update;
         }
@@ -438,6 +446,14 @@ async fn lan_direct_pair_resume_and_revoke() {
 
     send_line(
         &mut desktop,
+        &DesktopMessage::SetHostName {
+            name: Some("Studio Mac".into()),
+        },
+    )
+    .await
+    .unwrap();
+    send_line(
+        &mut desktop,
         &DesktopMessage::Begin {
             address: String::new(),
         },
@@ -487,6 +503,20 @@ async fn lan_direct_pair_resume_and_revoke() {
     assert!(credentials.last_direct.is_some());
     assert_eq!(credentials.direct, invite.direct);
 
+    let host_name = timeout(Duration::from_secs(5), async {
+        loop {
+            match paired.recv_event().await.unwrap() {
+                peno_protocol::app::HostOut::Event(peno_protocol::app::HostEvent::HostName {
+                    name,
+                }) => break name,
+                _ => continue,
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(host_name, "Studio Mac");
+
     paired
         .send_aux(&peno_protocol::app::PhoneFrame::DeviceInfo {
             name: "Work iPhone".into(),
@@ -505,10 +535,7 @@ async fn lan_direct_pair_resume_and_revoke() {
         .await
         .unwrap();
     let reply = loop {
-        let update = timeout(Duration::from_secs(10), paired.recv())
-            .await
-            .unwrap()
-            .unwrap();
+        let update = recv_update(&mut paired).await;
         if update.reply == 1 {
             break update;
         }
@@ -532,6 +559,45 @@ async fn lan_direct_pair_resume_and_revoke() {
     assert!(!identified[0].name_custom);
     assert_eq!(identified[0].os.as_deref(), Some("iOS"));
     assert_eq!(identified[0].os_version.as_deref(), Some("18.1"));
+
+    send_line(
+        &mut desktop,
+        &DesktopMessage::SetHostName {
+            name: Some("Renamed Mac".into()),
+        },
+    )
+    .await
+    .unwrap();
+    let renamed = timeout(Duration::from_secs(5), async {
+        loop {
+            match paired.recv_event().await.unwrap() {
+                peno_protocol::app::HostOut::Event(peno_protocol::app::HostEvent::HostName {
+                    name,
+                }) => break name,
+                _ => continue,
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(renamed, "Renamed Mac");
+
+    send_line(&mut desktop, &DesktopMessage::SetHostName { name: None })
+        .await
+        .unwrap();
+    let detected = timeout(Duration::from_secs(5), async {
+        loop {
+            match paired.recv_event().await.unwrap() {
+                peno_protocol::app::HostOut::Event(peno_protocol::app::HostEvent::HostName {
+                    name,
+                }) => break name,
+                _ => continue,
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(detected, peno_daemon::host_name::resolve(None));
 
     use peno_protocol::app::{HostEvent, HostOut, PhoneFrame};
     paired
@@ -732,10 +798,7 @@ async fn lan_direct_pair_resume_and_revoke() {
         .await
         .unwrap();
     let reply = loop {
-        let update = timeout(Duration::from_secs(10), resumed.recv())
-            .await
-            .unwrap()
-            .unwrap();
+        let update = recv_update(&mut resumed).await;
         if update.reply == 2 {
             break update;
         }
@@ -762,7 +825,7 @@ async fn lan_direct_pair_resume_and_revoke() {
         }
         match timeout(
             deadline.saturating_duration_since(Instant::now()),
-            resumed.recv(),
+            resumed.recv_event(),
         )
         .await
         {
@@ -895,7 +958,7 @@ async fn lan_direct_phone_unpair_removes_desktop_link() {
     loop {
         match timeout(
             deadline.saturating_duration_since(Instant::now()),
-            phone.recv(),
+            phone.recv_event(),
         )
         .await
         {
@@ -1181,10 +1244,7 @@ async fn direct_pairing_provisions_relay_fallback() {
         .await
         .unwrap();
     loop {
-        let update = timeout(Duration::from_secs(10), paired.recv())
-            .await
-            .unwrap()
-            .unwrap();
+        let update = recv_update(&mut paired).await;
         if update.reply == 1 {
             break;
         }
@@ -1198,10 +1258,7 @@ async fn direct_pairing_provisions_relay_fallback() {
         .await
         .unwrap();
     loop {
-        let update = timeout(Duration::from_secs(10), paired.recv())
-            .await
-            .unwrap()
-            .unwrap();
+        let update = recv_update(&mut paired).await;
         if update.reply == 2 {
             break;
         }
@@ -1411,10 +1468,7 @@ async fn unreachable_direct_candidate_falls_back_to_relay() {
         .await
         .unwrap();
     loop {
-        let update = timeout(Duration::from_secs(10), paired.recv())
-            .await
-            .unwrap()
-            .unwrap();
+        let update = recv_update(&mut paired).await;
         if update.reply == 1 {
             break;
         }
@@ -1572,10 +1626,7 @@ async fn query_workspaces(link: &mut peno_link::Phone, id: u64) {
     .await
     .unwrap();
     loop {
-        let update = timeout(Duration::from_secs(10), link.recv())
-            .await
-            .unwrap()
-            .unwrap();
+        let update = recv_update(link).await;
         if update.reply == id {
             assert!(matches!(update.view, View::Workspaces { .. }));
             return;
@@ -1638,7 +1689,7 @@ async fn relay_phone_unpair_removes_desktop_link() {
     loop {
         match timeout(
             deadline.saturating_duration_since(Instant::now()),
-            phone.recv(),
+            phone.recv_event(),
         )
         .await
         {
@@ -1742,7 +1793,7 @@ async fn multiple_relay_phones_connect_concurrently_and_disconnect_individually(
             })
             .await;
         loop {
-            if phone_one.recv().await.is_err() {
+            if phone_one.recv_event().await.is_err() {
                 break true;
             }
         }

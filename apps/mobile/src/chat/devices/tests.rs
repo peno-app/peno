@@ -171,7 +171,42 @@ fn legacy_saved_devices_with_workspace_still_deserialize() {
     });
     let devices: Devices = serde_json::from_value(legacy).unwrap();
     assert_eq!(devices.entries[0].alias, "");
+    assert_eq!(devices.entries[0].host_name, "");
     assert_eq!(devices.entries[0].credentials.peer_id, "peer-7");
+}
+
+#[test]
+fn host_name_is_the_default_desktop_label_until_aliased() -> Result<(), String> {
+    #[component]
+    fn HostNameHarness() -> impl IntoElement {
+        let mut devices = Devices::default();
+        devices.add(credentials("token-1", "desktop-1"));
+        let fallback = devices.entries[0].label();
+        let first = devices.set_active_host_name("  Studio Mac  ");
+        let duplicate = devices.set_active_host_name("Studio Mac");
+        let host_label = devices.entries[0].label();
+        devices.entries[0].alias = "Office Mac".into();
+        let alias_label = devices.entries[0].label();
+        devices.entries[0].alias.clear();
+        let restored_label = devices.entries[0].label();
+        view()
+            .child(text(fallback).test_id("fallback"))
+            .child(text(host_label).test_id("host"))
+            .child(text(alias_label).test_id("alias"))
+            .child(text(restored_label).test_id("restored"))
+            .child(text(format!("{first}|{duplicate}")).test_id("changed"))
+    }
+
+    let mut app =
+        nsh_testing::Headless::start(nsh_engine::EngineConfig::new(nsh_testing::windowed_root::<
+            HostNameHarness,
+        >()))
+        .map_err(|e| e.to_string())?;
+    app.wait_for("text:Desktop 1")?;
+    app.wait_for("text:Studio Mac")?;
+    app.wait_for("text:Office Mac")?;
+    app.wait_for("text:true|false")?;
+    Ok(())
 }
 
 #[test]

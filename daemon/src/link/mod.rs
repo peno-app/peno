@@ -51,6 +51,7 @@ pub struct Channels {
     pub direct: DirectHub,
     pub direct_events: Option<mpsc::UnboundedReceiver<DirectEvent>>,
     pub devices: watch::Sender<Vec<DeviceInfo>>,
+    pub host_name: watch::Receiver<String>,
 }
 
 type DirectRoutes = Arc<Mutex<HashMap<String, (u64, mpsc::UnboundedSender<DirectEvent>)>>>;
@@ -617,6 +618,7 @@ struct Runtime {
     direct: DirectHub,
     out: broadcast::Sender<ServerMessage>,
     devices: watch::Sender<Vec<DeviceInfo>>,
+    host_name: watch::Receiver<String>,
     pool: RelayPool,
     bus: DirectBus,
     events_tx: mpsc::UnboundedSender<TaskEvent>,
@@ -684,6 +686,7 @@ impl Runtime {
             self.engine.clone(),
             self.pool.clone(),
             self.bus.clone(),
+            self.host_name.clone(),
         ));
     }
 
@@ -1067,6 +1070,7 @@ async fn drive_host(
         direct,
         direct_events,
         devices,
+        host_name,
     } = channels;
     let direct_events = direct_events.expect("direct event receiver");
     let bus = DirectBus::start(direct_events);
@@ -1081,6 +1085,7 @@ async fn drive_host(
         direct,
         out,
         devices,
+        host_name,
         pool: RelayPool::default(),
         bus,
         events_tx,

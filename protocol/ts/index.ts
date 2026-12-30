@@ -127,7 +127,7 @@ export type PhoneFrame =
   | { type: "pairing_status"; relay_bound: boolean };
 
 // Host-to-phone frames that are not view updates.
-export type HostEvent = { type: "pong"; id: number };
+export type HostEvent = { type: "pong"; id: number } | { type: "host_name"; name: string };
 
 // Any application frame sent from the host to the phone.
 export type HostOut = HostEvent | Update;

@@ -350,6 +350,15 @@ fn mobile_sessions_connect_directly_on_lan() {
             desktop
                 .wait_for("id:share-device-status-1 >> text:Connected")
                 .unwrap();
+            let desktop_name = desktop
+                .screen()
+                .match_texts("id:mobile-device-name")
+                .unwrap()
+                .join("");
+            assert!(
+                !desktop_name.is_empty(),
+                "remote page should show the desktop display name"
+            );
             desktop.press("id:share-device-alias-1").unwrap();
             desktop.wait_for("id:share-device-alias-input-1").unwrap();
             desktop.clear("id:share-device-alias-input-1").unwrap();
@@ -377,6 +386,20 @@ fn mobile_sessions_connect_directly_on_lan() {
             phone.back().unwrap();
             phone.press("id:chat-devices").unwrap();
             phone.wait_for("LAN direct · Connected").unwrap();
+            assert!(
+                phone.screen().shows(&desktop_name),
+                "phone should use the desktop's reported name by default: {:?}",
+                phone.screen().texts()
+            );
+            desktop.press("id:mobile-device-name-edit").unwrap();
+            desktop.wait_for("id:mobile-device-name-input").unwrap();
+            desktop.clear("id:mobile-device-name-input").unwrap();
+            desktop
+                .type_text("id:mobile-device-name-input", "Studio Mac")
+                .unwrap();
+            desktop.press("id:mobile-device-name-save").unwrap();
+            desktop.wait_for("Studio Mac").unwrap();
+            phone.wait_for("Studio Mac").unwrap();
             phone
             .wait_for("LAN-only pairing has no background notifications. Pair through a relay to enable push.")
             .unwrap();

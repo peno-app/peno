@@ -7,12 +7,15 @@ fn app_v2_round_trips() {
         let expected: Value = serde_json::from_str(line).unwrap();
         let query = serde_json::from_str::<Query>(line);
         let update = serde_json::from_str::<Update>(line);
-        let actual = if expected.get("type") == Some(&Value::from("pong")) {
+        let actual = if matches!(
+            expected.get("type").and_then(Value::as_str),
+            Some("pong" | "host_name")
+        ) {
             assert!(query.is_err(), "{line}");
             assert!(update.is_err(), "{line}");
             assert!(
                 serde_json::from_str::<peno_protocol::app::HostFrame>(line).is_err(),
-                "pong is host-to-phone only: {line}"
+                "host events are host-to-phone only: {line}"
             );
             serde_json::to_value(serde_json::from_str::<peno_protocol::app::HostOut>(line).unwrap())
                 .unwrap()
@@ -404,6 +407,13 @@ fn latency_frames_round_trip_strictly() {
         serde_json::to_value(&pong).unwrap(),
         serde_json::json!({"type": "pong", "id": 1})
     );
+    let host_name = HostEvent::HostName {
+        name: "Studio Mac".into(),
+    };
+    assert_eq!(
+        serde_json::to_value(&host_name).unwrap(),
+        serde_json::json!({"type": "host_name", "name": "Studio Mac"})
+    );
     assert_eq!(
         serde_json::from_str::<HostOut>(r#"{"reply":0,"view":{"type":"error","reason":"busy"}}"#)
             .unwrap(),
@@ -422,6 +432,9 @@ fn latency_frames_round_trip_strictly() {
         r#"{"type":"latency_report","rtt_ms":12,"extra":true}"#,
         r#"{"type":"pong"}"#,
         r#"{"type":"pong","id":1,"extra":true}"#,
+        r#"{"type":"host_name"}"#,
+        r#"{"type":"host_name","name":5}"#,
+        r#"{"type":"host_name","name":"Studio Mac","extra":true}"#,
     ] {
         assert!(
             serde_json::from_str::<HostFrame>(invalid).is_err(),

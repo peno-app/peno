@@ -213,6 +213,8 @@ pub enum PhoneFrame {
 pub enum HostEvent {
     /// Echo of a phone latency probe.
     Pong { id: u64 },
+    /// Host display name, sent when the session becomes ready and whenever it changes.
+    HostName { name: String },
 }
 
 /// Any application frame sent from the host to the phone.
