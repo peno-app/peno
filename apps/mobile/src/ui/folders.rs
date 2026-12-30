@@ -154,6 +154,7 @@ pub(crate) struct WorkspaceMenu {
     pub pending: Memo<bool>,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn workspace(
     group: ReadSignal<Group>,
     selected: Memo<bool>,

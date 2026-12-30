@@ -383,10 +383,8 @@ fn persists_workspace_and_resumes_with_resume_flag() {
         "resume full-access argv: {first}"
     );
     assert!(
-        logged
-            .lines()
-            .any(|line| line.contains("\"control\": \"set_model\"") && line.contains("sonnet")),
-        "resume set_model: {logged}"
+        first.contains("\"--model\"") && first.contains("\"sonnet\""),
+        "resume model argv: {first}"
     );
     let _ = std::fs::remove_dir_all(&data_dir);
 }

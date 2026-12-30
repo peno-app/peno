@@ -139,10 +139,7 @@ pub(crate) fn action_row(
     disabled: impl Fn() -> bool + 'static,
     press: impl Fn() + 'static,
 ) -> ButtonElement {
-    let detail_visible = {
-        let detail = detail;
-        move || !detail().is_empty()
-    };
+    let detail_visible = move || !detail().is_empty();
     row_control(id)
         .w_full()
         .min_h(px(64.))
