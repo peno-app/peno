@@ -92,9 +92,7 @@ fn resolve_default_name(raw_name: Option<&str>, model: Option<&str>, fallback: &
 
 #[cfg_attr(not(any(target_os = "ios", target_os = "android")), allow(dead_code))]
 fn platform_os_version_text() -> Option<String> {
-    if try_os().is_none() {
-        return None;
-    }
+    try_os()?;
     let (major, minor) = os_version();
     Some(format!("{major}.{minor}"))
 }
