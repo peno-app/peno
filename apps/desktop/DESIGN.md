@@ -12,6 +12,9 @@ Peno V2 pairs a 76 pt charcoal destination rail with a resizable session directo
   surface and signal dot. Pointer washes take 120 ms (instant with reduced motion);
   selections update in place. Focus outlines are immediate. Tab reaches the named
   controls, Enter/Space activates and Escape dismisses overlays.
+- On Windows, keep the system frame and caption buttons on both windows. Reserve their
+  space using the live title-bar insets. Settings uses the system close button or Escape;
+  the platform handles window motion and button feedback without an app transition.
 - Bots replaces the project directory with its own search, create action and Home
   chat rows. Switch directories and empty states in place without moving the rail;
   retain each directory's query and return to the previous chat when available.

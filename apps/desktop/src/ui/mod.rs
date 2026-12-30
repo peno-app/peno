@@ -21,10 +21,8 @@ mod workspace_settings;
 use nsh_base::button;
 use nsh_base::theme;
 use nsh_core::LiveRegion;
-use nsh_core::desktop::{
-    Backdrop, TitleBarOptions, TitleBarStyle, WindowAttributes, WindowKind, WindowPosition,
-};
-use nsh_core::element::desktop::current_window;
+use nsh_core::desktop::{WindowKind, WindowPosition};
+use nsh_core::element::desktop::{current_window, title_bar};
 use nsh_core::prelude::*;
 
 use crate::i18n::tr;
@@ -140,17 +138,7 @@ pub fn shell(store: Store) -> impl IntoElement {
                 })
                 .title(move || tr("Settings", "设置"))
                 .attributes({
-                    let mut bar = TitleBarOptions::default();
-                    bar.style = TitleBarStyle::Hidden;
-                    bar.height = Some(px(48.0));
-                    bar.controls_offset = Some(Point {
-                        x: Points(17.0),
-                        y: Points(17.0),
-                    });
-                    let mut attributes = WindowAttributes::default();
-                    attributes.title_bar = Some(bar);
-                    attributes.transparent = Some(true);
-                    attributes.backdrop = Some(Backdrop::Sidebar);
+                    let mut attributes = crate::window_chrome(WindowKind::Dialog);
                     attributes.min_size = Some(Some(Size {
                         width: px(780.0),
                         height: px(560.0),
@@ -199,7 +187,8 @@ fn daemon_error_banner(store: Store) -> impl IntoElement {
             .flex_row()
             .items_center()
             .gap(px(12.0))
-            .px(px(16.0))
+            .pl(px(16.0))
+            .pr(|| px(16.0) + title_bar().right)
             .py(px(8.0))
             .bg(move || theme().card)
             .border_b_1()
@@ -485,6 +474,7 @@ fn image_viewer(store: Store) -> impl IntoElement {
                     .absolute()
                     .top(relative(0.055))
                     .max_w(relative(0.78))
+                    .px(|| title_bar().right)
                     .text_base()
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(theme::rail_foreground)
@@ -564,7 +554,7 @@ fn image_viewer(store: Store) -> impl IntoElement {
                     })
                     .absolute()
                     .top_6()
-                    .right_6()
+                    .right(|| px(24.0) + title_bar().right)
                     .size(px(48.0))
                     .rounded_xl()
                     .items_center()
@@ -730,7 +720,7 @@ fn session_header(store: Store, session: SessionModel, read_only: Memo<bool>) ->
         .min_h(px(66.0))
         .flex_none()
         .pl_6()
-        .pr(move || px(20.0) + nsh_core::element::desktop::title_bar().right)
+        .pr(|| px(20.0) + title_bar().right)
         .flex_row()
         .items_center()
         .gap_3()

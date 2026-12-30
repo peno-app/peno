@@ -12,6 +12,7 @@ use nsh_base::{SelectItem, tab, tabs, theme, tooltip};
 use nsh_core::element::desktop::title_bar;
 use nsh_core::element::{Input, input};
 use nsh_core::geometry::Axis;
+use nsh_core::platform::Os;
 use nsh_core::prelude::*;
 
 use super::controls::{
@@ -84,18 +85,20 @@ pub(super) fn settings_panel(store: Store) -> impl IntoElement {
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(move || theme().foreground),
                                 )
-                                .child(
-                                    view().window_drag(false).child(
-                                        IconButton::new(
-                                            "settings-close",
-                                            move || tr("Close settings", "关闭设置"),
-                                            control_icon(CLOSE_ICON, 18.0),
-                                        )
-                                        .size(ControlSize::Lg)
-                                        .on_press(move || store.close_settings())
-                                        .into_element(),
-                                    ),
-                                ),
+                                .when(os() != Os::Windows, |header| {
+                                    header.child(
+                                        view().window_drag(false).child(
+                                            IconButton::new(
+                                                "settings-close",
+                                                move || tr("Close settings", "关闭设置"),
+                                                control_icon(CLOSE_ICON, 18.0),
+                                            )
+                                            .size(ControlSize::Lg)
+                                            .on_press(move || store.close_settings())
+                                            .into_element(),
+                                        ),
+                                    )
+                                }),
                         ),
                 )
                 .child(

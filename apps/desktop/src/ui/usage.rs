@@ -38,6 +38,10 @@ pub(super) mod panel {
 
     pub(crate) const WARNING_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10.4 4a1.8 1.8 0 0 1 3.2 0l8 14a2 2 0 0 1-1.6 3H4a2 2 0 0 1-1.6-3ZM12 9v5m0 3v.2"/></svg>"#;
 
+    pub(crate) fn compact_header(width: Points, breakpoint: f32) -> bool {
+        width - nsh_core::element::desktop::title_bar().right < px(breakpoint * font_scale())
+    }
+
     pub(crate) fn header(icon: &'static str, title: impl Fn() -> String + 'static) -> View {
         view()
             .w_full()
@@ -167,7 +171,7 @@ pub(super) fn usage_window(
 ) -> impl IntoElement {
     let providers_open = signal(false);
     let width = signal(Points::ZERO);
-    let compact = computed(move || width.get().0 < 440.0 * font_scale());
+    let compact = computed(move || panel::compact_header(width.get(), 440.0));
     let quotas = store.quotas_signal();
     let content = element_ref();
     effect(move || {

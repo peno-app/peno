@@ -59,7 +59,7 @@ pub(super) fn automations_window(
         .bg(move || theme().background).text_color(move || theme().foreground)
         .child(panel::header(SCHEDULE_ICON, move || tr("Automations", "定时任务"))
             .child(view().window_drag(false).child(panel::action("automation-new", control_icon(PLUS_ICON, 16.0),
-                move || tr("New automation…", "新建定时任务…"), move || width.get().0 < 380.0 * font_scale())
+                move || tr("New automation…", "新建定时任务…"), move || panel::compact_header(width.get(), 380.0))
                 .accessibility_label(move || Some(tr("New Automation", "新建定时任务").into())).on_press(new))))
         .child(scroll().element_ref(&content).flex_1().w_full().child(crate::ui::chat_column().test_id("automations-content")
             .child(editor::notice("automations-notice", notice))

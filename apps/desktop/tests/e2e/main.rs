@@ -393,7 +393,87 @@ fn persists_workspace_and_resumes_with_resume_flag() {
 
 // --- Pi provider -----------------------------------------------------------
 
-// --- Main window close and Dock reopen -------------------------------------
+// --- Desktop windows -------------------------------------------------------
+
+#[test]
+fn windows_keeps_native_frames_and_a_single_settings_close_button() -> Result<(), String> {
+    use nsh_core::desktop::{
+        DesktopCommand, TitleBarControls, TitleBarStyle, WindowFrameStyle, WindowKind,
+    };
+
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _, _) = start_app_direct("windows-frames", Some(nsh_core::platform::Os::Windows));
+    app.wait_for("id:settings-open")?;
+    app.press("id:settings-open")?;
+    app.wait_for("id:settings-header")?;
+
+    // Headless doesn't draw Win32 frames. Check the resolved options sent to the backend.
+    let opened = |id: &str| {
+        app.screen()
+            .commands()
+            .iter()
+            .find_map(|(root, command)| {
+                let nsh_core::Command::Desktop(command) = command else {
+                    return None;
+                };
+                let DesktopCommand::OpenWindow(open) = command.as_ref() else {
+                    return None;
+                };
+                (open.options.id == id).then_some((*root, &open.options))
+            })
+            .unwrap_or_else(|| panic!("missing window: {id}"))
+    };
+    let (main_root, main) = opened("main");
+    let (_, settings) = opened("settings");
+    for (options, kind) in [(main, WindowKind::Normal), (settings, WindowKind::Dialog)] {
+        assert_eq!(options.kind, kind);
+        let attrs = &options.attributes;
+        assert_eq!(attrs.transparent, Some(false), "{}", options.id);
+        assert_eq!(attrs.frame, Some(WindowFrameStyle::Default));
+        assert_eq!(attrs.shadow, Some(true));
+        assert_eq!(attrs.minimizable, Some(kind == WindowKind::Normal));
+        assert_eq!(attrs.maximizable, Some(kind == WindowKind::Normal));
+        let bar = attrs.title_bar.unwrap();
+        assert_eq!(bar.style, TitleBarStyle::Hidden);
+        assert_eq!(bar.controls, TitleBarControls::System);
+        assert_eq!(bar.controls_offset, None);
+    }
+    assert!(!app.screen().matches("id:settings-close")?);
+    app.press_window_close("settings")?;
+    assert_eq!(app.window_ids()?, ["main"]);
+    app.press("id:settings-open")?;
+    app.wait_for("id:settings-header")?;
+    app.press_key("escape")?;
+    assert_eq!(app.window_ids()?, ["main"]);
+
+    // Simulate the three 46 pt caption buttons reported by the Windows backend.
+    let size = Size::new(px(880.0), px(560.0));
+    app.set_viewport(size)?;
+    let area = Edges {
+        top: px(48.0),
+        right: px(138.0),
+        ..Default::default()
+    };
+    app.engine().control().dispatch_event(
+        main_root,
+        nsh_core::EventKind::Window,
+        nsh_core::EventPayload::Window(Box::new(nsh_core::desktop::WindowEvent::TitleBar(area))),
+    );
+    for (trigger, action) in [
+        ("id:welcome-open-folder", "id:header-session-more"),
+        ("id:automations-open", "id:automation-new"),
+        ("id:usage-open", "id:usage-refresh"),
+    ] {
+        app.press(trigger)?;
+        app.wait_for(action)?;
+        let bounds = app.screen().layout(action)?.unwrap().bounds;
+        assert!(
+            bounds.right() <= size.width - area.right,
+            "{action}: {bounds:?}"
+        );
+    }
+    Ok(())
+}
 
 #[test]
 fn dock_reopen_restores_the_main_window_after_close() {
