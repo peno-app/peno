@@ -224,9 +224,11 @@ fn flat_session_row_has_leading_icon_text_status_and_trailing_age() -> Result<()
         let row = bounds("id:chat-open-7");
         // Leading icon tile sits left of the title; time sits on the title row at the trailing edge.
         assert_eq!(title.origin.x, mark.right() + px(14.));
-        assert_eq!(mark.origin.x, row.origin.x + px(4.));
+        assert_eq!(mark.origin.x, row.origin.x + px(50.));
+        assert_eq!(row.origin.x, px(0.));
+        assert_eq!(row.right(), px(350.));
         assert!((title.center().y.0 - time.center().y.0).abs() <= 1.0);
-        assert_eq!(time.right(), row.right() - px(4.));
+        assert_eq!(time.right(), row.right() - px(18.));
         // Both statuses remain readable; a long preview gets its own full line.
         let unavailable = bounds("id:chat-open-7 >> text:Unavailable");
         let pinned = bounds("id:chat-open-7 >> text:Pinned");
@@ -555,6 +557,64 @@ fn start_optimistic_open() -> Headless {
     app
 }
 
+#[component]
+fn SessionListActionsFlow() -> impl IntoElement {
+    let routes = signal(vec![Route::Home]);
+    let chat = Chat::new(routes);
+    chat.phase.set(Phase::Online);
+    chat.apply(directory_reply(1), false);
+    let (tx, mut rx) = mpsc::channel(4);
+    chat.commands.replace(Some(tx));
+    let log = signal(Vec::<String>::new());
+    spawn(async move {
+        while let Some(command) = rx.recv().await {
+            let entry = match command {
+                Command::Rename { session, title } => format!("rename:{session}:{title}"),
+                Command::Pin { session, pinned } => format!("pin:{session}:{pinned}"),
+                Command::Archive { session, archived } => format!("archive:{session}:{archived}"),
+                Command::Delete { session } => format!("delete:{session}"),
+                other => panic!("unexpected command: {other:?}"),
+            };
+            log.update(|l| l.push(entry));
+            chat.pending.set(false);
+        }
+    });
+    view()
+        .flex_1()
+        .child(nav_stack().w_full().flex_1().child(chat.home_page(routes)))
+        .child(text(move || log.with(|l| l.join("|"))).test_id("sent"))
+}
+
+#[test]
+fn session_rows_support_long_press_actions() -> Result<(), String> {
+    use nsh_testing::DialogAnswer;
+    let mut config = EngineConfig::new(nsh_testing::windowed_root::<SessionListActionsFlow>());
+    config.environment.reduce_motion = true;
+    let mut app = Headless::start(config).unwrap();
+    app.wait_for("id:chat-open-7")?;
+    let select = |app: &mut Headless, id: &str| -> Result<(), String> {
+        app.long_press("id:chat-open-7")?;
+        app.wait_for(id)?;
+        app.press(id)?;
+        app.wait_for_gone(id, Duration::from_secs(2))
+    };
+    app.on_dialog(|_| DialogAnswer::TypeAndPress {
+        text: "  Renamed  ".into(),
+        button: "Rename".into(),
+    });
+    select(&mut app, "id:chat-session-rename")?;
+    app.wait_for("text:rename:7:Renamed")?;
+    select(&mut app, "id:chat-session-pin")?;
+    app.wait_for("text:rename:7:Renamed|pin:7:false")?;
+    app.on_dialog(|_| DialogAnswer::Press("Archive".into()));
+    select(&mut app, "id:chat-session-archive")?;
+    app.wait_for("text:rename:7:Renamed|pin:7:false|archive:7:true")?;
+    app.on_dialog(|_| DialogAnswer::Press("Delete".into()));
+    select(&mut app, "id:chat-session-delete")?;
+    app.wait_for("text:rename:7:Renamed|pin:7:false|archive:7:true|delete:7")?;
+    Ok(())
+}
+
 #[test]
 fn tapping_session_enters_page_immediately_before_open_reply() -> Result<(), String> {
     let mut app = start_optimistic_open();
@@ -634,7 +694,6 @@ fn workspace_disclosures_are_seeded_once_and_survive_refresh_and_reconnect() -> 
     for action in ["Refresh", "Reconnect"] {
         app.press(action)?;
         app.wait_for("id:chat-open-9")?;
-        app.wait_for("id:workspace-1 >> text:1")?;
         app.wait_for("role:button[Demo, 1 session]")?;
         assert!(!app.screen().matches("id:chat-open-7")?);
         assert!(!app.screen().matches("id:chat-open-8")?);
@@ -663,7 +722,7 @@ fn all_workspace_pages_are_ready_before_expansion_and_switch_only_when_opened() 
     ))
     .unwrap();
     app.wait_for("id:chat-open-7")?;
-    app.wait_for("id:workspace-2 >> text:1")?;
+    app.wait_for("id:workspace-2")?;
     assert!(!app.screen().matches("id:chat-open-8")?);
     app.press("id:workspace-2")?;
     app.wait_for("id:chat-open-8 >> text:Workspace 2 reply")?;
@@ -802,7 +861,7 @@ fn long_and_missing_previews_keep_the_time_visible() -> Result<(), String> {
     let row = app.screen().layout("id:chat-open-7")?.unwrap().bounds;
     assert_eq!(
         updated.right(),
-        row.right() - px(4.),
+        row.right() - px(18.),
         "{updated:?}, {row:?}"
     );
     assert_eq!(app.screen().layout(time)?.unwrap().bounds, age);
@@ -835,7 +894,7 @@ fn dividers_only_appear_between_sessions_and_align_with_the_preview() -> Result<
         );
         assert_eq!(divider.origin.x, preview.origin.x);
         assert_eq!(divider.right(), preview.right());
-        assert_eq!(divider.right(), first.right() - px(4.));
+        assert_eq!(divider.right(), first.right() - px(18.));
         assert!(divider.size.height > px(0.) && divider.size.height <= px(1.));
         assert!(first.bottom() <= divider.origin.y && divider.bottom() <= next.origin.y);
         app.press("id:chat-search-open")?;
@@ -867,39 +926,44 @@ fn workspace_folds_its_sessions_in_place_and_keeps_the_fold_on_refresh() -> Resu
     );
     assert!(!app.shows("No sessions yet"));
     app.press("Many")?;
-    app.wait_for("id:workspace-1 >> text:96")?;
     app.wait_for("role:button[Demo, 96 sessions]")?;
     assert!(!app.screen().matches("id:chat-open-1")?);
     app.press("id:workspace-1")?;
     app.wait_for("id:chat-open-1")?;
     app.press("Empty")?;
-    app.wait_for("id:workspace-1 >> text:0")?;
     app.wait_for("role:button[Demo, 0 sessions]")?;
     app.wait_for("No sessions yet")
 }
 
 #[test]
-fn partial_session_counts_follow_the_folder_and_survive_search() -> Result<(), String> {
+fn partial_session_counts_stay_spoken_and_survive_search() -> Result<(), String> {
     let mut app = start(ColorScheme::Dark, 1.5);
     app.press("id:fixture-switch")?;
-    let count = "id:workspace-1 >> text:Showing 1 session";
-    app.wait_for(count)?;
+    app.wait_for("role:button[A very long folder name for a narrow phone, Showing 1 session]")?;
     let name = app
         .screen()
         .layout("id:workspace-1 >> text:/A very long folder/")?
         .unwrap();
-    let sessions = app.screen().layout(count)?.unwrap();
-    assert!(!name.clipped && !sessions.clipped);
-    assert!(sessions.bounds.origin.y >= name.bounds.bottom());
+    assert!(!name.clipped);
+    assert!(
+        !app.screen()
+            .matches("id:workspace-1 >> text:Showing 1 session")?
+    );
     app.press("id:workspace-1")?;
     app.press("id:chat-search-open")?;
     app.wait_for("Recent sessions only")?;
     app.wait_for("id:chat-open-7")?;
     app.press("id:chat-search-cancel")?;
-    app.wait_for(count)?;
+    app.wait_for("role:button[A very long folder name for a narrow phone, Showing 1 session]")?;
     assert!(!app.screen().matches("id:chat-open-7")?);
     app.press("Replace")?;
-    app.wait_for("id:workspace-1 >> text:1 session")
+    let label = app
+        .screen()
+        .accessibility(Some("id:workspace-1"))?
+        .unwrap()
+        .name;
+    assert!(label.ends_with("1 session"), "{label}");
+    Ok(())
 }
 
 #[test]
@@ -953,14 +1017,15 @@ fn search_opens_in_the_header_and_clears_or_cancels() -> Result<(), String> {
         .unwrap()
         .bounds;
     let group = app.screen().layout("id:workspace-1")?.unwrap().bounds;
-    assert_eq!(status.origin.x, group.origin.x);
-    assert_eq!(status.right(), group.right());
+    assert_eq!(status.origin.x, px(18.));
+    assert_eq!(group.origin.x, px(0.));
+    assert_eq!(group.right(), px(350.));
     app.press("id:chat-search-open")?;
     assert_eq!(app.screen().input_text("id:chat-search")?, Some(""));
     app.press_key("escape")?;
     app.wait_for("id:chat-search-open")?;
     app.press("id:workspace-2")?;
-    app.wait_for("No sessions yet")
+    app.wait_for("id:workspace-empty-2")
 }
 
 #[test]
@@ -1011,7 +1076,6 @@ fn chinese_search_has_named_actions_and_a_reversible_empty_state() -> Result<(),
     config.viewport = Size::new(px(320.), px(640.));
     let mut app = Headless::start(config).unwrap();
     app.wait_for("role:button[Demo，1 个会话]")?;
-    app.wait_for("id:workspace-1 >> text:1")?;
     app.wait_for("role:button[Studio，0 个会话]")?;
     app.wait_for("role:button[新建会话]")?;
     app.press("role:button[搜索全部会话]")?;
@@ -1919,7 +1983,9 @@ fn workspace_settings_rename_icon_clear_and_remove() -> Result<(), String> {
     app.wait_for("id:workspace-1 >> text:Demo")?;
     app.wait_for("id:workspace-2 >> text:Studio")?;
 
-    // Rename workspace 1 from the local sheet and keep the sheet state in sync.
+    // Rename workspace 1 from the workspace actions sheet and keep the sheet state in sync.
+    app.long_press("id:workspace-1")?;
+    app.wait_for("id:workspace-settings-1")?;
     app.press("id:workspace-settings-1")?;
     app.wait_for("id:workspace-settings-sheet")?;
     app.clear("id:workspace-settings-name")?;
@@ -1931,6 +1997,8 @@ fn workspace_settings_rename_icon_clear_and_remove() -> Result<(), String> {
     app.wait_for("text:No sessions yet")?;
 
     // Built-in icon and clear restore the default folder icon.
+    app.long_press("id:workspace-1")?;
+    app.wait_for("id:workspace-settings-1")?;
     app.press("id:workspace-settings-1")?;
     app.wait_for("id:workspace-settings-sheet")?;
     app.press("id:workspace-icon-rocket")?;
@@ -1953,6 +2021,8 @@ fn workspace_settings_rename_icon_clear_and_remove() -> Result<(), String> {
     app.wait_for_gone("id:workspace-settings-sheet", Duration::from_secs(2))?;
 
     // Blank name resets to the folder name.
+    app.long_press("id:workspace-2")?;
+    app.wait_for("id:workspace-settings-2")?;
     app.press("id:workspace-settings-2")?;
     app.wait_for("id:workspace-settings-sheet")?;
     app.clear("id:workspace-settings-name")?;
@@ -1962,6 +2032,8 @@ fn workspace_settings_rename_icon_clear_and_remove() -> Result<(), String> {
     app.wait_for("id:workspace-2 >> text:Studio")?;
 
     // Remote repository icon action goes through the daemon.
+    app.long_press("id:workspace-2")?;
+    app.wait_for("id:workspace-settings-2")?;
     app.press("id:workspace-settings-2")?;
     app.wait_for("id:workspace-settings-sheet")?;
     app.press("id:workspace-icon-git")?;
@@ -2111,6 +2183,8 @@ fn workspace_icon_upload_uses_picker_and_sends_attachment_command() -> Result<()
     config.picker = Some(Arc::new(IconPhotos));
     let mut app = Headless::start(config).unwrap();
     app.wait_for("id:workspace-2 >> text:Studio")?;
+    app.long_press("id:workspace-2")?;
+    app.wait_for("id:workspace-settings-2")?;
     app.press("id:workspace-settings-2")?;
     app.wait_for("id:workspace-settings-sheet")?;
     app.press("id:workspace-icon-upload")?;

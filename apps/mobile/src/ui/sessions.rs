@@ -20,6 +20,8 @@ pub(crate) fn status_color(status: Status) -> AdaptiveColor {
 
 const TILE: f32 = 40.;
 const ROW_GAP: f32 = 14.;
+/// Align session content after the workspace icon column (18 pt inset + 20 pt icon + 12 pt gap).
+const SESSION_INSET: f32 = 50.;
 
 fn agent_tile(
     source: impl Fn() -> Option<ImageSrc> + 'static,
@@ -169,10 +171,14 @@ pub(crate) fn session_row(
         );
     row_control(&format!("chat-open-{}", session.with_untracked(|s| s.id)))
         .w_full()
-        .px_1()
         .py_3()
         .min_h(px(75.))
-        .gap(px(ROW_GAP))
+        .accessibility_hint(|| {
+            Some(SharedString::from(tr(
+                "Long press for actions",
+                "长按管理会话",
+            )))
+        })
         .accessibility_label(move || {
             session.with(|s| {
                 let mut parts = vec![s.title.clone(), s.agent.clone()];
@@ -189,17 +195,26 @@ pub(crate) fn session_row(
                 Some(SharedString::from(parts.join(", ")))
             })
         })
-        .child(agent_tile(
-            move || source.get(),
-            move || session.with(|s| monogram(&s.agent)),
-        ))
         .child(
             view()
-                .flex_1()
-                .min_w_0()
-                .gap_1()
-                .child(title_row)
-                .child(details),
+                .w_full()
+                .pl(px(SESSION_INSET))
+                .pr(px(18.))
+                .flex_row()
+                .items_center()
+                .gap(px(ROW_GAP))
+                .child(agent_tile(
+                    move || source.get(),
+                    move || session.with(|s| monogram(&s.agent)),
+                ))
+                .child(
+                    view()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_1()
+                        .child(title_row)
+                        .child(details),
+                ),
         )
 }
 
@@ -211,7 +226,7 @@ pub(super) fn hairline() -> View {
 }
 
 pub(crate) fn session_separator() -> impl IntoElement {
-    view().px_1().w_full().child(
+    view().pl(px(SESSION_INSET)).pr(px(18.)).w_full().child(
         hairline()
             .ms(px(TILE + ROW_GAP))
             .test_id("chat-session-divider"),
@@ -330,12 +345,24 @@ pub(crate) fn empty_state(
         .child(action)
 }
 
+pub(crate) fn compact_empty_sessions(workspace: u64) -> impl IntoElement {
+    view()
+        .test_id(&format!("workspace-empty-{workspace}"))
+        .w_full()
+        .py_6()
+        .items_center()
+        .justify_center()
+        .accessible(true)
+        .label(i18n::empty_session_list(false, true).0)
+        .child(icon(ICON_CHAT, 32., MUTED))
+}
+
 pub(crate) fn directory_loading() -> impl IntoElement {
     view()
         .test_id("chat-directory-loading")
         .w_full()
         .pt_8()
-        .px_1()
+        .px(px(18.))
         .gap_4()
         .items_center()
         .child(

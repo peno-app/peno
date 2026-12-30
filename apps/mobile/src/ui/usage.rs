@@ -158,50 +158,6 @@ pub(crate) fn refresh_all(
         .child(when(busy, || link_progress(20.)).otherwise(|| icon(ICON_RETRY, 20., MUTED)))
 }
 
-pub(crate) fn heading(close: impl Fn() + 'static) -> impl IntoElement {
-    view()
-        .w_full()
-        .items_center()
-        .gap_2()
-        .child(
-            view()
-                .w_10()
-                .h(px(5.))
-                .rounded_full()
-                .bg(OUTLINE)
-                .accessibility_elements_hidden(true),
-        )
-        .child(
-            view()
-                .w_full()
-                .flex_row()
-                .items_center()
-                .gap_2()
-                .child(
-                    text(i18n::usage_title)
-                        .role(AccessibilityRole::Header)
-                        .flex_1()
-                        .text_size(px(19.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(INK),
-                )
-                .child(
-                    icon_control("usage-close")
-                        .accessibility_label(tr("Close", "关闭"))
-                        .on_press(close)
-                        .child(
-                            view()
-                                .size(px(34.))
-                                .rounded_full()
-                                .bg(QUIET)
-                                .items_center()
-                                .justify_center()
-                                .child(icon(ICON_CLOSE, 18., MUTED)),
-                        ),
-                ),
-        )
-}
-
 pub(crate) fn refresh_provider(
     provider: &str,
     status: impl Fn() -> QuotaStatus + Copy + 'static,

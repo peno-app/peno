@@ -102,6 +102,30 @@ impl Chat {
         }
     }
 
+    /// Opens a fresh draft chat page in the chosen workspace with the default agent.
+    pub(in crate::chat) fn new_session_in_workspace(self, workspace: u64) {
+        if self.phase.get_untracked() != Phase::Online
+            || self.pending.get_untracked()
+            || self.agents.with_untracked(Vec::is_empty)
+            || !self
+                .workspaces
+                .with_untracked(|list| list.iter().any(|w| w.id == workspace))
+        {
+            return;
+        }
+        self.new_session_workspace.set(Some(workspace));
+        self.preserve_draft_on_open.replace(false);
+        self.opening_new.replace(true);
+        self.request(Command::New {
+            agent: None,
+            workspace: Some(workspace),
+        });
+        if !self.pending.get_untracked() {
+            self.opening_new.replace(false);
+            self.new_session_workspace.set(None);
+        }
+    }
+
     /// Switches an untouched draft to another workspace while keeping typed text.
     pub(in crate::chat) fn switch_draft_workspace(self, workspace: u64) {
         let Some(session) = self.current.get_untracked().filter(|s| s.draft) else {
@@ -347,6 +371,117 @@ impl Chat {
                         session: session.id,
                         archived: true,
                     });
+                }
+            });
+        });
+    }
+
+    pub(in crate::chat) fn same_listed_session(
+        self,
+        link: &mpsc::Sender<Command>,
+        id: u64,
+    ) -> bool {
+        self.commands
+            .with(|tx| tx.as_ref().is_some_and(|tx| tx.same_channel(link)))
+            && self.workspaces.with_untracked(|workspaces| {
+                workspaces
+                    .iter()
+                    .any(|w| w.sessions.iter().any(|s| s.id == id))
+            })
+    }
+
+    pub(in crate::chat) fn pin_listed_session(self, session: u64, pinned: bool) {
+        self.request(Command::Pin { session, pinned });
+    }
+
+    pub(in crate::chat) fn rename_listed_session(self, session: Session) {
+        let Some(link) = self.commands.with(|tx| tx.clone()) else {
+            return;
+        };
+        let previous = session.title.clone();
+        let id = session.id;
+        self.owner.run(|| {
+            spawn(async move {
+                let answer = alert_dialog()
+                    .title(tr("Rename session", "重命名会话"))
+                    .description(tr(
+                        "Choose a title you can search for on either device.",
+                        "输入一个方便在手机和电脑上搜索的标题。",
+                    ))
+                    .input(
+                        AlertDialogInput::new()
+                            .default_value(previous.clone())
+                            .placeholder(tr("Session title", "会话标题"))
+                            .select_text_on_focus(true)
+                            .required(true),
+                    )
+                    .cancel("cancel", tr("Cancel", "取消"))
+                    .action("rename", i18n::rename())
+                    .show();
+                let Ok(result) = answer.await else {
+                    return;
+                };
+                if result.action.as_deref() != Some("rename") {
+                    return;
+                }
+                let Some(title) = result.value else {
+                    return;
+                };
+                let title = title.trim().to_owned();
+                if title.is_empty() || title == previous || !self.same_listed_session(&link, id) {
+                    return;
+                }
+                self.request(Command::Rename { session: id, title });
+            });
+        });
+    }
+
+    pub(in crate::chat) fn archive_listed_session(self, session: Session) {
+        let Some(link) = self.commands.with(|tx| tx.clone()) else {
+            return;
+        };
+        let message = i18n::archive_session_message(&session.title, &self.active_desktop_label());
+        let id = session.id;
+        self.owner.run(|| {
+            spawn(async move {
+                let answer = alert_dialog()
+                    .title(tr("Archive this session?", "归档此会话？"))
+                    .description(message)
+                    .cancel("cancel", tr("Cancel", "取消"))
+                    .action("archive", i18n::archive())
+                    .show()
+                    .await;
+                if answer.is_ok_and(|result| result.action.as_deref() == Some("archive"))
+                    && self.same_listed_session(&link, id)
+                {
+                    self.request(Command::Archive {
+                        session: id,
+                        archived: true,
+                    });
+                }
+            });
+        });
+    }
+
+    pub(in crate::chat) fn delete_listed_session(self, session: Session) {
+        let Some(link) = self.commands.with(|tx| tx.clone()) else {
+            return;
+        };
+        let message = delete_session_message(&session.title, &self.active_desktop_label());
+        let id = session.id;
+        self.owner.run(|| {
+            spawn(async move {
+                let answer = alert_dialog()
+                    .title(tr("Delete this session?", "删除此会话？"))
+                    .description(message)
+                    .cancel("cancel", tr("Cancel", "取消"))
+                    .destructive("delete", i18n::delete())
+                    .show()
+                    .await;
+                if answer.is_ok_and(|result| result.action.as_deref() == Some("delete"))
+                    && self.same_listed_session(&link, id)
+                {
+                    self.request(Command::Delete { session: id });
                 }
             });
         });

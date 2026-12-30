@@ -204,16 +204,14 @@ impl Chat {
     }
 
     pub(super) fn usage_detail_sheet(self) -> impl IntoElement {
-        sheet()
+        crate::ui::sheet::surface()
             .open(move || self.usage_sheet.with(|s| Some(s.is_some())))
             .on_open_change(move |event: &SheetEvent| {
                 if let SheetEvent::OpenChange(false, _) = event {
                     self.usage_sheet.set(None);
                 }
             })
-            .close_on_swipe(true)
             .accessibility_label(i18n::usage_title())
-            .backdrop_style(|s| s.bg(VIEWER.opacity(0.46)))
             .child(when(
                 move || self.usage_sheet.with(Option::is_some),
                 move || self.usage_detail_content(),
@@ -228,19 +226,16 @@ impl Chat {
             self.visible_quotas
                 .with(|items| items.iter().find(|q| q.provider == provider).cloned())
         });
-        view()
+        crate::ui::sheet::body()
             .test_id("usage-sheet")
-            .w_full()
             .min_h(|| px((window().height.0 - safe_area().top.0 - 12.).clamp(0., 514.)))
             .max_h(|| px((window().height.0 - safe_area().top.0 - 12.).max(0.)))
-            .pl_safe_area_plus(px(22.))
-            .pr_safe_area_plus(px(22.))
-            .pt(px(10.))
-            .pb_safe_area_plus(px(10.))
-            .rounded_t(px(26.))
-            .bg(PAPER)
             .gap_3()
-            .child(ui::heading(move || self.usage_sheet.set(None)))
+            .child(crate::ui::sheet::heading(
+                i18n::usage_title(),
+                "usage-close",
+                move || self.usage_sheet.set(None),
+            ))
             .child(each(
                 move || current.get().into_iter().collect::<Vec<_>>(),
                 |q: &ProviderQuota| q.provider.clone(),

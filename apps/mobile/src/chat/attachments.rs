@@ -194,45 +194,29 @@ impl Chat {
                         detail: &'static str,
                         glyph,
                         photos: Option<bool>| {
-            crate::ui::process::chat_button(id)
-                .accessibility_label(title)
-                .accessibility_hint(detail)
-                .w_full()
-                .min_h(px(84.))
-                .py_3()
-                .px_4()
-                .flex_row()
-                .gap(px(22.))
-                .disabled(move || self.pending.get() || self.picking.get())
-                .on_press(move || match photos {
+            crate::ui::sheet::action_row(
+                id,
+                glyph,
+                move || title.to_owned(),
+                move || detail.to_owned(),
+                photos.is_some(),
+                move || self.pending.get() || self.picking.get(),
+                move || match photos {
                     Some(photos) => self.choose(photos),
                     None => {
                         self.attach_sheet_open.set(false);
                         self.start_voice();
                     }
-                })
-                .child(icon(glyph, 21., INK))
-                .child(
-                    view()
-                        .flex_1()
-                        .min_w_0()
-                        .gap_1()
-                        .child(
-                            text(title)
-                                .text_base()
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(INK),
-                        )
-                        .child(text(detail).text_sm().text_color(MUTED)),
-                )
-                .child(icon(ICON_CHEVRON_RIGHT, 17., MUTED))
+                },
+            )
+            .accessibility_label(title)
+            .accessibility_hint(detail)
         };
-        controls::sheet_body()
-            .child(controls::sheet_heading(
+        crate::ui::sheet::body()
+            .child(crate::ui::sheet::heading(
                 tr("Add to message", "添加到消息"),
                 "chat-attach-close",
-                self.attach_sheet_open,
-                false,
+                move || self.attach_sheet_open.set(false),
             ))
             .child(row(
                 "chat-pick-photos",

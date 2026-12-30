@@ -822,7 +822,7 @@ impl Chat {
                     .child(when(move || self.writable(), move || self.composer())),
             )
             .child(
-                sheet()
+                crate::ui::sheet::surface()
                     .open(move || Some(self.attach_sheet_open.get()))
                     .on_open_change(move |event: &SheetEvent| {
                         if let SheetEvent::OpenChange(open, _) = event {
@@ -830,13 +830,11 @@ impl Chat {
                         }
                     })
                     .on_close(move || self.open_pending_picker())
-                    .close_on_swipe(true)
                     .accessibility_label(tr("Add an attachment", "添加附件"))
-                    .backdrop_style(|s| s.bg(VIEWER.opacity(0.46)))
                     .child(self.attachment_sheet()),
             )
             .child(
-                sheet()
+                crate::ui::sheet::surface()
                     .open(move || Some(self.sheet_open.get()))
                     .on_open_change(move |event: &SheetEvent| {
                         if let SheetEvent::OpenChange(open, _) = event {
@@ -846,9 +844,7 @@ impl Chat {
                             }
                         }
                     })
-                    .close_on_swipe(true)
                     .accessibility_label(tr("Chat options", "聊天选项"))
-                    .backdrop_style(|s| s.bg(VIEWER.opacity(0.46)))
                     .child(self.session_sheet()),
             )
     }

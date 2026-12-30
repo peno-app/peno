@@ -8,7 +8,6 @@ use crate::ui::{ICON_CHEVRON_RIGHT, ICON_CLOSE, icon, sessions::ICON_PLUS};
 use nsh_base::text_view::{MarkdownOptions, TextViewCodeAction};
 use nsh_base::{
     AlertDialogInput, MenuPresentation, SheetEvent, alert_dialog, collapsible, dialog, menu,
-    menu_item, menu_separator, sheet,
 };
 use nsh_core::HeaderSystemItem;
 use nsh_core::notifications::{Notification, NotificationPermission};

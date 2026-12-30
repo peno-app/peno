@@ -529,14 +529,12 @@ impl Previews {
                 )
             } else {
                 Some(
-                    sheet()
+                    crate::ui::sheet::surface()
                         .default_open(true)
-                        .close_on_swipe(true)
                         .on_close(close)
                         .accessibility_label(tr("File details", "文件详情"))
-                        .backdrop_style(|s| s.bg(VIEWER.opacity(0.46)))
                         .child(
-                            controls::sheet_body()
+                            crate::ui::sheet::body()
                                 .gap_3()
                                 .items_center()
                                 .child(icon(ICON_FILE, 36., BLUE))

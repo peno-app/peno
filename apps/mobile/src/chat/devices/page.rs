@@ -342,14 +342,14 @@ fn speech_language_sheet(chat: Chat) -> impl IntoElement {
                     open.set(false);
                 })
                 .w_full()
-                .min_h(px(52.))
+                .min_h(px(64.))
                 .px_4()
-                .py_2()
+                .py_3()
                 .mb_1()
-                .rounded_xl()
+                .rounded(px(14.))
                 .flex_row()
                 .items_center()
-                .gap_2()
+                .gap_3()
                 .transition_colors()
                 .duration(ui::feedback_ms)
                 .ease_out()
@@ -372,7 +372,7 @@ fn speech_language_sheet(chat: Chat) -> impl IntoElement {
                 )
                 .child(when(selected, || icon(ui::ICON_CHECK, 20., BLUE)))
         }));
-    sheet()
+    crate::ui::sheet::surface()
         .test_id("voice-lang-menu")
         .open(move || Some(open.get()))
         .on_open_change(move |event: &SheetEvent| {
@@ -381,16 +381,13 @@ fn speech_language_sheet(chat: Chat) -> impl IntoElement {
             }
         })
         .accessibility_label(i18n::voice_language_title())
-        .close_on_swipe(true)
-        .backdrop_style(|s| s.bg(VIEWER.opacity(0.46)))
         .child(
-            controls::sheet_body()
+            crate::ui::sheet::body()
                 .max_h(|| px((window().height.0 - safe_area().top.0 - 12.).max(0.)))
-                .child(controls::sheet_heading(
+                .child(crate::ui::sheet::heading(
                     i18n::voice_language_title(),
                     "voice-lang-close",
-                    open,
-                    false,
+                    move || open.set(false),
                 ))
                 .child(scroll().w_full().flex_shrink(1.).min_h_0().child(options)),
         )

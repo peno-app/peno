@@ -1,7 +1,7 @@
 //! Per-workspace name, built-in icon and removal controls.
 
 use super::*;
-use crate::ui::{self, ActionStyle, action_button, folders, icon_control, row_control};
+use crate::ui::{self, ActionStyle, action_button, folders, row_control};
 use nsh_core::geometry::DevicePixels;
 use nsh_core::picker::PickRequest;
 use probe::app::WorkspaceIcon as WireWorkspaceIcon;
@@ -93,7 +93,7 @@ impl Chat {
         });
     }
 
-    fn confirm_remove_workspace(self, id: u64) {
+    pub(in crate::chat) fn confirm_remove_workspace(self, id: u64) {
         let Some(workspace) = self.workspace_setting(id) else {
             return;
         };
@@ -111,7 +111,7 @@ impl Chat {
         self.owner.run(|| {
             spawn(async move {
                 let answer = alert_dialog()
-                    .title(tr("Delete workspace?", "删除工作区？"))
+                    .title(tr("Remove workspace?", "移除工作区？"))
                     .description(message)
                     .cancel("cancel", tr("Cancel", "取消"))
                     .destructive("delete", i18n::delete())
@@ -132,7 +132,7 @@ impl Chat {
     }
 
     pub(super) fn workspace_settings_sheet(self) -> impl IntoElement {
-        sheet()
+        crate::ui::sheet::surface()
             .open(move || self.workspace_settings.with(Option::is_some))
             .on_open_change(move |event: &SheetEvent| {
                 if let SheetEvent::OpenChange(false, _) = event {
@@ -140,9 +140,7 @@ impl Chat {
                 }
             })
             .on_close(move || self.open_workspace_icon_picker())
-            .close_on_swipe(true)
             .accessibility_label(tr("Workspace settings", "工作区设置"))
-            .backdrop_style(|s| s.bg(VIEWER.opacity(0.46)))
             .child(when(
                 move || self.workspace_settings.with(Option::is_some),
                 move || self.workspace_settings_content(),
@@ -187,52 +185,20 @@ impl Chat {
             let name = (!trimmed.is_empty()).then_some(trimmed);
             self.rename_workspace(id, name);
         };
-        view()
+        crate::ui::sheet::body()
             .test_id("workspace-settings-sheet")
-            .w_full()
             .min_h(|| px((window().height.0 - safe_area().top.0 - 12.).clamp(0., 560.)))
             .max_h(|| px((window().height.0 - safe_area().top.0 - 12.).max(0.)))
-            .pl_safe_area_plus(px(22.))
-            .pr_safe_area_plus(px(22.))
-            .pt(px(10.))
-            .pb_safe_area_plus(px(10.))
-            .rounded_t(px(26.))
-            .bg(PAPER)
             .gap_4()
-            .child(
-                view()
-                    .flex_row()
-                    .items_center()
-                    .gap_2()
-                    .pl(px(2.))
-                    .child(
-                        text(|| tr("Workspace settings", "工作区设置"))
-                            .flex_1()
-                            .min_w(px(0.))
-                            .role(AccessibilityRole::Header)
-                            .text_base()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(INK),
-                    )
-                    .child(
-                        row_control("workspace-settings-done")
-                            .min_w_12()
-                            .px_2()
-                            .justify_center()
-                            .rounded_xl()
-                            .disabled(move || self.pending.get())
-                            .on_press(move || {
-                                save_name();
-                                self.workspace_settings.set(None);
-                            })
-                            .child(
-                                text(|| tr("Done", "完成"))
-                                    .text_base()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(BLUE),
-                            ),
-                    ),
-            )
+            .child(crate::ui::sheet::heading_done(
+                tr("Workspace settings", "工作区设置"),
+                "workspace-settings-done",
+                move || self.pending.get(),
+                move || {
+                    save_name();
+                    self.workspace_settings.set(None);
+                },
+            ))
             .child(
                 scroll()
                     .test_id("workspace-settings-scroll")
@@ -401,60 +367,38 @@ impl Chat {
                                                 ),
                                             ),
                                     )
-                                    .child(
-                                        row_control("workspace-icon-upload")
-                                            .w_full()
-                                            .min_h(px(48.))
-                                            .px_2()
-                                            .gap_2()
-                                            .rounded_xl()
-                                            .disabled(move || {
-                                                self.pending.get() || self.picking.get()
-                                            })
-                                            .on_press(move || self.choose_workspace_icon(id))
-                                            .child(icon(ui::ICON_IMAGE_PICK, 19., MUTED))
-                                            .child(
-                                                text(|| tr("Upload image…", "上传图片…"))
-                                                    .text_base()
-                                                    .text_color(INK),
-                                            ),
-                                    )
-                                    .child(
-                                        row_control("workspace-icon-git")
-                                            .w_full()
-                                            .min_h(px(48.))
-                                            .px_2()
-                                            .gap_2()
-                                            .rounded_xl()
-                                            .disabled(move || self.pending.get())
-                                            .on_press(move || self.refresh_workspace_icon(id))
-                                            .child(icon(ui::ICON_LINK, 19., MUTED))
-                                            .child(
-                                                text(|| tr("Use repository icon", "从仓库获取图标"))
-                                                    .text_base()
-                                                    .text_color(INK),
-                                            ),
-                                    )
-                                    .child(
-                                        row_control("workspace-icon-clear")
-                                            .w_full()
-                                            .min_h(px(48.))
-                                            .px_2()
-                                            .gap_2()
-                                            .rounded_xl()
-                                            .disabled(move || {
-                                                self.pending.get() || current_icon.get().is_none()
-                                            })
-                                            .on_press(move || self.set_workspace_icon(id, None))
-                                            .child(icon(ui::ICON_CLOSE, 18., MUTED))
-                                            .child(
-                                                text(|| {
-                                                    tr("Use default folder icon", "使用默认文件夹图标")
-                                                })
-                                                .text_base()
-                                                .text_color(MUTED),
-                                            ),
-                                    ),
+                                    .child(crate::ui::sheet::action_row(
+                                        "workspace-icon-upload",
+                                        ui::ICON_IMAGE_PICK,
+                                        || tr("Upload image…", "上传图片…").to_owned(),
+                                        String::new,
+                                        false,
+                                        move || self.pending.get() || self.picking.get(),
+                                        move || self.choose_workspace_icon(id),
+                                    ))
+                                    .child(crate::ui::sheet::action_row(
+                                        "workspace-icon-git",
+                                        ui::ICON_LINK,
+                                        || tr("Use repository icon", "从仓库获取图标").to_owned(),
+                                        String::new,
+                                        false,
+                                        move || self.pending.get(),
+                                        move || self.refresh_workspace_icon(id),
+                                    ))
+                                    .child(crate::ui::sheet::action_row(
+                                        "workspace-icon-clear",
+                                        ui::ICON_CLOSE,
+                                        || {
+                                            tr("Use default folder icon", "使用默认文件夹图标")
+                                                .to_owned()
+                                        },
+                                        String::new,
+                                        false,
+                                        move || {
+                                            self.pending.get() || current_icon.get().is_none()
+                                        },
+                                        move || self.set_workspace_icon(id, None),
+                                    )),
                             )
                             .child(
                                 view()
@@ -463,7 +407,7 @@ impl Chat {
                                     .child(
                                         action_button(
                                             "workspace-delete",
-                                            || tr("Delete workspace", "删除工作区"),
+                                            || tr("Remove workspace", "移除工作区"),
                                             None,
                                             || ActionStyle::Danger,
                                         )
@@ -484,13 +428,5 @@ impl Chat {
                             ),
                     ),
             )
-    }
-
-    pub(super) fn workspace_settings_button(self, id: u64) -> impl IntoElement {
-        icon_control(&format!("workspace-settings-{id}"))
-            .accessibility_label(tr("Workspace settings", "工作区设置"))
-            .disabled(move || self.pending.get() || !self.capabilities.with(|c| c.manage))
-            .on_press(move || self.open_workspace_settings(id))
-            .child(icon(ui::ICON_SETTINGS, 19., MUTED))
     }
 }

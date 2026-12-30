@@ -90,12 +90,12 @@ fn folders_share_label_alignment_and_only_mark_the_confirmed_choice() -> Result<
     assert!(!app.screen().selected("id:workspace-2")?);
     assert!(bounds("No sessions yet").bottom() < second.origin.y);
     app.press("role:button[kiroTest, 0 sessions]")?;
-    app.wait_for("text:No sessions yet >> nth=1")?;
+    app.wait_for("id:workspace-empty-2")?;
     assert!(app.screen().enabled("id:workspace-1")?);
     assert!(app.screen().selected("id:workspace-1")?);
     app.press("id:workspace-1")?;
-    app.wait_for_gone("text:No sessions yet >> nth=1", Duration::from_secs(2))?;
-    app.wait_for("No sessions yet")?;
+    app.wait_for_gone("text:No sessions yet", Duration::from_secs(2))?;
+    app.wait_for("id:workspace-empty-2")?;
     assert!(!app.shows("Loading sessions…"));
     app.press("Clear")?;
     app.wait_for("Open a folder in the desktop app to see it here.")?;
@@ -128,7 +128,7 @@ fn folders_follow_visual_order_for_keyboard_activation() -> Result<(), String> {
         app.press_key("tab")?;
     }
     app.press_key("enter")?;
-    app.wait_for("text:No sessions yet >> nth=1")
+    app.wait_for("id:workspace-empty-2")
 }
 
 #[test]
@@ -143,7 +143,7 @@ fn folders_recycle_by_id_at_large_type() -> Result<(), String> {
     config.clock = nsh_engine::Clock::manual(std::time::SystemTime::UNIX_EPOCH);
     config.viewport = Size::new(px(320.), px(640.));
     let mut app = nsh_testing::Headless::start(config).unwrap();
-    app.wait_for("id:workspace-1 >> text:0 个会话")?;
+    app.wait_for("role:button[Test，0 个会话]")?;
     assert!(
         !app.screen()
             .layout("role:button[我的电脑]")?
@@ -155,7 +155,7 @@ fn folders_recycle_by_id_at_large_type() -> Result<(), String> {
     app.wait_for("id:workspace-90 >> text:Folder 90")?;
     app.press("role:button[Folder 90，0 个会话]")?;
     app.scroll("id:chat-sessions", px(500.))?;
-    app.wait_for("还没有会话")
+    app.wait_for("id:workspace-empty-90")
 }
 
 #[test]

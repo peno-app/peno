@@ -131,7 +131,13 @@ connected computer to revoke the pairing. It does not delete desktop sessions.
 `chat-sessions` is the scroll owner. Workspace headers and session lists share the parent
 viewport. Publish the complete directory snapshot together. The first snapshot expands the
 active workspace and any workspace open on the desktop. Later refreshes preserve local folds.
-Opening a session in another workspace selects that workspace before sending the open request.
+Workspace headers show only the icon, name and disclosure chevron; the session count stays in the
+spoken label, and the current workspace is not visually highlighted. Workspace actions live in a
+long-press context sheet (new session here, settings, remove); session rows open the same style of
+long-press sheet for rename, pin, archive and delete. Workspace and session rows use edge-to-edge
+full-width press washes with content inset 18 pt. The desktop switcher card ends in a trailing
+chevron because it opens the desktops page. Opening a session in another workspace selects that
+workspace before sending the open request.
 The new-session entry opens a draft chat page directly in Orca's chat style: the empty state shows
 the agent mark and "Start a chat with {agent}", and the composer's action row holds a single Chat
 options pill showing the current model (or permission/agent when no model catalog is loaded). The
@@ -163,6 +169,10 @@ The compact horizontal usage strip shows the most constrained reported percentag
 provider. No percentage means no filled meter, not zero. The detail sheet exposes all windows,
 reset times, balances, errors and retry. A timeout releases the busy state without erasing data.
 Dismissing details preserves search text, session selection and directory scroll.
+
+All sheets share `src/ui/sheet.rs`: one NSH sheet surface, backdrop, grabber, 19 pt title header,
+safe-area insets, 64 pt list rows and menu rows, so the chat options, attachments, workspace
+settings, usage, desktop and context sheets stay visually consistent.
 
 ## Conversation and controls
 

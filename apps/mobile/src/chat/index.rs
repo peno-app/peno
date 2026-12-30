@@ -1,5 +1,6 @@
 use super::*;
-use crate::ui::{folders, sessions as ui};
+use crate::ui::{ICON_ARCHIVE, ICON_EDIT, ICON_PIN, ICON_TRASH, folders, sessions as ui, sheet};
+use nsh_base::{ContextMenuEvents, context_menu};
 
 /// Matched row positions in the host's directory, keyed by the original session ids.
 /// Keep summaries separate from the rows so a preview update doesn't rebuild groups.
@@ -10,6 +11,7 @@ struct Matches {
 }
 
 fn session_row(
+    chat: Chat,
     row: ReadSignal<Session>,
     clock: Signal<u64>,
     open: impl Fn() + 'static,
@@ -21,7 +23,85 @@ fn session_row(
         })
     });
     let age = computed(move || i18n::session_age(row.with(|s| s.updated_at_ms), clock.get()));
-    ui::session_row(row, source, age).on_press(open)
+    let menu_open = signal(false);
+    context_menu()
+        .open(move || menu_open.get())
+        .on_open_change(move |event: &ContextMenuEvents| {
+            if let ContextMenuEvents::OpenChange(open, _) = event {
+                menu_open.set(*open);
+            }
+        })
+        .on_cancel(move || menu_open.set(false))
+        .presentation(MenuPresentation::Sheet)
+        .backdrop_style(|s| s.bg(VIEWER.opacity(sheet::BACKDROP_OPACITY)))
+        .popup_style(|s| sheet::panel_style!(s))
+        .grabber(true)
+        .grabber_style(|s| s.w_full().items_center())
+        .grabber_content(sheet::grabber())
+        .trigger(ui::session_row(row, source, age).on_press(open))
+        .child(
+            view()
+                .w_full()
+                .flex_col()
+                .gap_1()
+                .child(sheet::heading(
+                    tr("Session actions", "会话操作"),
+                    "session-menu-close",
+                    move || menu_open.set(false),
+                ))
+                .child(sheet::menu_item_row(
+                    "chat-session-rename",
+                    ICON_EDIT,
+                    move || i18n::rename().to_owned(),
+                    false,
+                    move || chat.pending.get(),
+                    move || {
+                        menu_open.set(false);
+                        chat.rename_listed_session(row.get_untracked());
+                    },
+                ))
+                .child(sheet::menu_item_row(
+                    "chat-session-pin",
+                    ICON_PIN,
+                    move || {
+                        if row.with(|s| s.pinned) {
+                            tr("Unpin session", "取消置顶").to_owned()
+                        } else {
+                            tr("Pin session", "置顶会话").to_owned()
+                        }
+                    },
+                    false,
+                    move || chat.pending.get(),
+                    move || {
+                        menu_open.set(false);
+                        let session = row.get_untracked();
+                        chat.pin_listed_session(session.id, !session.pinned);
+                    },
+                ))
+                .child(sheet::menu_item_row(
+                    "chat-session-archive",
+                    ICON_ARCHIVE,
+                    move || i18n::archive().to_owned(),
+                    false,
+                    move || chat.pending.get(),
+                    move || {
+                        menu_open.set(false);
+                        chat.archive_listed_session(row.get_untracked());
+                    },
+                ))
+                .child(sheet::menu_separator_row())
+                .child(sheet::menu_item_row(
+                    "chat-session-delete",
+                    ICON_TRASH,
+                    move || i18n::delete().to_owned(),
+                    true,
+                    move || chat.pending.get(),
+                    move || {
+                        menu_open.set(false);
+                        chat.delete_listed_session(row.get_untracked());
+                    },
+                )),
+        )
 }
 
 impl Chat {
@@ -97,13 +177,7 @@ impl Chat {
                 }),
             )
         })
-        .otherwise(|| {
-            text(|| i18n::empty_session_list(false, true).0)
-                .px_1()
-                .py_4()
-                .text_sm()
-                .text_color(MUTED)
-        })
+        .otherwise(move || ui::compact_empty_sessions(workspace))
     }
 
     fn empty_directory(self, searching: bool) -> impl IntoElement {
@@ -227,7 +301,7 @@ impl Chat {
             .w_full()
             .child(when(limited, || {
                 text(|| tr("Recent sessions only", "仅显示最近会话"))
-                    .px_1()
+                    .px(px(18.))
                     .pt_2()
                     .text_sm()
                     .text_color(MUTED)
@@ -245,7 +319,7 @@ impl Chat {
                             )
                         })
                     })
-                    .px_1()
+                    .px(px(18.))
                     .pt_2()
                     .text_xs()
                     .text_color(MUTED)
@@ -286,7 +360,7 @@ impl Chat {
                         },
                         |s: &Session| s.id,
                         move |row, _| {
-                            session_row(row, clock, move || {
+                            session_row(self, row, clock, move || {
                                 dismiss_keyboard();
                                 self.open_conversation(id, row.get_untracked());
                             })
@@ -351,11 +425,15 @@ impl Chat {
                                 self.toggle_workspace(id);
                             }
                         };
-                        let settings = if searching {
-                            view().into_element()
-                        } else {
-                            self.workspace_settings_button(id).into_element()
-                        };
+                        let can_manage =
+                            computed(move || !searching && self.capabilities.with(|c| c.manage));
+                        let can_create = computed(move || {
+                            !searching
+                                && !self.pending.get()
+                                && self.phase.get() == Phase::Online
+                                && !self.agents.with(Vec::is_empty)
+                        });
+                        let pending = computed(move || self.pending.get());
                         view()
                             .w_full()
                             .when(searching, |v| v.test_id(&format!("search-group-{id}")))
@@ -365,7 +443,15 @@ impl Chat {
                                 selected,
                                 expanded,
                                 toggle,
-                                settings,
+                                move || self.new_session_in_workspace(id),
+                                move || self.open_workspace_settings(id),
+                                move || self.confirm_remove_workspace(id),
+                                folders::WorkspaceMenu {
+                                    enabled: !searching,
+                                    can_manage,
+                                    can_create,
+                                    pending,
+                                },
                                 when(expanded, move || session_list(id)),
                             ))
                     },
@@ -412,19 +498,18 @@ impl Chat {
                     .child(
                         view()
                             .w_full()
-                            .px(px(18.))
                             .pt_4()
                             .pb_safe_area_plus(px(16.))
-                            .child(self.online_status_card())
+                            .child(view().w_full().px(px(18.)).child(self.online_status_card()))
                             .child(when(
                                 move || {
                                     self.capabilities.with(|c| c.quotas)
                                         && !self.visible_quotas.with(Vec::is_empty)
                                 },
-                                move || self.usage_carousel(),
+                                move || view().w_full().px(px(18.)).child(self.usage_carousel()),
                             ))
                             .child(
-                                view().pt_2().child(
+                                view().w_full().pt_2().child(
                                     when(searching, move || self.directory(true, clock))
                                         .otherwise(move || self.directory(false, clock)),
                                 ),

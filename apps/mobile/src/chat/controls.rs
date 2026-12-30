@@ -17,77 +17,6 @@ pub(super) const PIN: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox=
 const ARCHIVE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3h18v5H3zM5 8v13h14V8M10 12h4"/></svg>"#;
 const TRASH: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/></svg>"#;
 
-pub(super) fn sheet_body() -> nsh_core::element::View {
-    view()
-        .w_full()
-        .rounded_t(px(26.))
-        .bg(PAPER)
-        .pl_safe_area_plus(px(16.))
-        .pr_safe_area_plus(px(16.))
-        .pb_safe_area_plus(px(12.))
-        .child(grabber())
-}
-
-fn grabber() -> impl IntoElement {
-    view()
-        .w_full()
-        .items_center()
-        .py(px(10.))
-        .accessibility_elements_hidden(true)
-        .child(view().w_10().h(px(5.)).rounded_full().bg(OUTLINE))
-}
-
-pub(super) fn sheet_heading(
-    title: &'static str,
-    close_id: &str,
-    open: Signal<bool>,
-    done: bool,
-) -> impl IntoElement + use<> {
-    view()
-        .w_full()
-        .flex_row()
-        .items_center()
-        .pl(px(6.))
-        .gap_2()
-        .pb_3()
-        .child(
-            text(title)
-                .flex_1()
-                .min_w_0()
-                .role(AccessibilityRole::Header)
-                .text_size(px(19.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(INK),
-        )
-        .child(if done {
-            row_control(close_id)
-                .min_w_12()
-                .px_2()
-                .justify_center()
-                .rounded_xl()
-                .on_press(move || open.set(false))
-                .child(
-                    text(|| tr("Done", "完成"))
-                        .text_base()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(BLUE),
-                )
-        } else {
-            icon_control(close_id)
-                .accessibility_label(tr("Close", "关闭"))
-                .on_press(move || open.set(false))
-                .child(
-                    view()
-                        .size(px(34.))
-                        .rounded_full()
-                        .bg(QUIET)
-                        .items_center()
-                        .justify_center()
-                        .child(icon(ICON_CLOSE, 17., MUTED)),
-                )
-        })
-}
-
 /// A native sheet menu owns focus, dismissals, keyboard navigation and scrolling.
 fn sheet_menu(
     id: &str,
@@ -109,22 +38,20 @@ fn sheet_menu(
             }
         })
         .presentation(MenuPresentation::Sheet)
-        .backdrop_style(|s| s.bg(VIEWER.opacity(0.46)))
-        .popup_style(|s| {
-            s.rounded_t(px(26.))
-                .bg(PAPER)
-                .pb_safe_area_plus(px(12.))
-                .pl_safe_area_plus(px(16.))
-                .pr_safe_area_plus(px(16.))
-        })
+        .backdrop_style(|s| s.bg(VIEWER.opacity(crate::ui::sheet::BACKDROP_OPACITY)))
+        .popup_style(|s| crate::ui::sheet::panel_style!(s))
         .grabber(true)
         .grabber_style(|s| s.w_full().items_center())
-        .grabber_content(grabber())
+        .grabber_content(crate::ui::sheet::grabber())
         .trigger(trigger)
         .child(
             view()
                 .w_full()
-                .child(sheet_heading(title, &format!("{id}-close"), open, false))
+                .child(crate::ui::sheet::heading(
+                    title,
+                    &format!("{id}-close"),
+                    move || open.set(false),
+                ))
                 .child(items),
         )
 }
@@ -289,10 +216,11 @@ impl Chat {
         let page = move || self.options_page.get();
         view()
             .w_full()
+            .min_h(px(48.))
             .flex_row()
             .items_center()
             .gap_1()
-            .pl(px(6.))
+            .pl(px(2.))
             .pb_3()
             .child(when(
                 move || page() != OptionsPage::Home,
@@ -303,31 +231,14 @@ impl Chat {
                         .child(icon(ICON_CHEVRON_LEFT, 20., INK))
                 },
             ))
-            .child(
-                text(move || Self::options_title(page()))
-                    .role(AccessibilityRole::Header)
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_size(px(19.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(INK),
-            )
-            .child(
-                row_control("chat-sheet-done")
-                    .min_w_12()
-                    .px_2()
-                    .justify_center()
-                    .rounded_xl()
-                    .accessibility_label(tr("Done", "完成"))
-                    .on_press(move || self.close_options())
-                    .child(
-                        text(|| tr("Done", "完成"))
-                            .text_base()
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(BLUE),
-                    ),
-            )
+            .child(crate::ui::sheet::title(move || {
+                Self::options_title(page()).to_owned()
+            }))
+            .child(crate::ui::sheet::done_button(
+                "chat-sheet-done",
+                move || false,
+                move || self.close_options(),
+            ))
     }
 
     pub(super) fn model_summary(self) -> String {
@@ -589,7 +500,7 @@ impl Chat {
                                 disabled,
                                 title,
                                 description,
-                                Some(EFFORT),
+                                None,
                                 move || {
                                     self.set_effort(Some(option.get_untracked().id));
                                     self.show_options_page(OptionsPage::Home);
@@ -644,7 +555,7 @@ impl Chat {
     }
 
     pub(super) fn session_sheet(self) -> impl IntoElement {
-        sheet_body()
+        crate::ui::sheet::body()
             .test_id("chat-options-sheet")
             .child(self.options_header())
             .child(when(
@@ -711,7 +622,7 @@ impl Chat {
                         self.archive_session()
                     }),
                 )
-                .child(menu_separator().h(px(1.)).mx_4().bg(BORDER))
+                .child(crate::ui::sheet::menu_separator_row())
                 .child(
                     self.menu_action("chat-delete", TRASH, i18n::delete, true, move || {
                         self.delete_session()
@@ -729,32 +640,14 @@ impl Chat {
         destructive: bool,
         press: impl Fn() + 'static,
     ) -> impl IntoElement {
-        let ink = if destructive { RED } else { INK };
-        menu_item()
-            .test_id(id)
-            .disabled(move || self.pending.get())
-            .destructive(destructive)
-            .on_select(press)
-            .w_full()
-            .min_h(px(64.))
-            .flex_row()
-            .items_center()
-            .gap(px(22.))
-            .px_4()
-            .rounded_xl()
-            .transition_colors()
-            .duration(feedback_ms)
-            .ease_out()
-            .hover(|s| s.bg(QUIET))
-            .active(|s| s.bg(OUTLINE))
-            .focus_visible(|s| s.outline(px(2.)).outline_color(FOCUS))
-            .child(icon(glyph, 21., ink))
-            .child(
-                text(label)
-                    .text_base()
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(ink),
-            )
+        crate::ui::sheet::menu_item_row(
+            id,
+            glyph,
+            move || label().to_owned(),
+            destructive,
+            move || self.pending.get(),
+            press,
+        )
     }
 }
 
