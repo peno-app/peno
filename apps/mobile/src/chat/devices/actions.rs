@@ -22,6 +22,72 @@ impl Chat {
         }
     }
 
+    pub(in crate::chat) fn device_display_name(self) -> String {
+        self.device_name
+            .with(|name| crate::device_name::effective_display_name(name))
+    }
+
+    pub(in crate::chat) fn rename_device_name(self) {
+        let default_name = crate::device_name::system_identity().name.clone();
+        let current = self.device_name.with_untracked(|name| name.clone());
+        let initial = if current.is_empty() {
+            default_name.clone()
+        } else {
+            current.clone()
+        };
+        self.owner.run(|| {
+            spawn(async move {
+                let answer = alert_dialog()
+                    .title(tr("Device name", "设备名称"))
+                    .description(tr(
+                        "Shown on paired computers. Leave it blank to restore the default name.",
+                        "在已配对的电脑上显示。留空可恢复默认名称。",
+                    ))
+                    .input(
+                        AlertDialogInput::new()
+                            .default_value(initial)
+                            .placeholder(default_name.clone())
+                            .select_text_on_focus(true),
+                    )
+                    .cancel("cancel", tr("Cancel", "取消"))
+                    .action("save", i18n::save())
+                    .show()
+                    .await;
+                let Ok(result) = answer else {
+                    return;
+                };
+                if result.action.as_deref() != Some("save") {
+                    return;
+                }
+                let typed = result.value.unwrap_or_default();
+                let custom = crate::device_name::sanitize_device_name(typed.trim())
+                    .filter(|name| name != &default_name);
+                let next = custom.unwrap_or_default();
+                if next == current {
+                    return;
+                }
+                if !crate::device_name::save_custom_name(
+                    (!next.is_empty()).then_some(next.as_str()),
+                ) {
+                    self.error.set(
+                        tr(
+                            "Could not save device name. Check free storage.",
+                            "无法保存设备名称，请检查剩余存储空间。",
+                        )
+                        .into(),
+                    );
+                    return;
+                }
+                self.device_name.set(next.clone());
+                self.device_name_tx.with(|tx| {
+                    if let Some(tx) = tx {
+                        let _ = tx.send((!next.is_empty()).then_some(next.clone()));
+                    }
+                });
+            });
+        });
+    }
+
     pub(in crate::chat) fn rename_desktop_alias(self, id: u64) {
         let Some((previous, name)) = self.devices.with_untracked(|d| {
             d.entries

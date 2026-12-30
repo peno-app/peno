@@ -26,6 +26,8 @@ pub struct LinkRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub device_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custom_device_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub device_model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub os_name: Option<String>,
@@ -178,6 +180,7 @@ mod tests {
                     last_direct: None,
                 },
                 device_name: Some("Phone One".into()),
+                custom_device_name: None,
                 device_model: Some("iPhone".into()),
                 os_name: Some("iOS".into()),
                 os_version: Some("18.1".into()),
@@ -187,6 +190,7 @@ mod tests {
         let mut value = serde_json::to_value(&file).unwrap();
         let record = value["links"][0].as_object_mut().unwrap();
         record.remove("alias");
+        record.remove("custom_device_name");
         record.remove("device_model");
         record.remove("os_name");
         record.remove("os_version");
@@ -194,6 +198,7 @@ mod tests {
         assert_eq!(loaded.links.len(), 1);
         assert_eq!(loaded.links[0].device_name.as_deref(), Some("Phone One"));
         assert!(loaded.links[0].alias.is_none());
+        assert!(loaded.links[0].custom_device_name.is_none());
         assert!(loaded.links[0].device_model.is_none());
         assert!(loaded.links[0].os_name.is_none());
         assert!(loaded.links[0].os_version.is_none());
@@ -234,6 +239,7 @@ mod tests {
                 last_direct: None,
             },
             device_name: Some("Phone".into()),
+            custom_device_name: None,
             device_model: None,
             os_name: None,
             os_version: None,

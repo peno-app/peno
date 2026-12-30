@@ -289,7 +289,13 @@ IDs close the link without dispatch. After the session is ready the phone also s
 show the phone's display name and device details. `name` is trimmed to at most 64 characters;
 `model`, `os` and `os_version` are optional, trimmed, and at most 64, 32 and 32 characters
 respectively. Older clients omit the optional fields. The frame needs no reply and is not tied
-to a command ID. The phone may send `{type: "unpair"}` on the active encrypted session to end the
+to a command ID. `device_info` always describes the system default device identity; when the
+host advertises `capabilities.device_name`, the phone sends
+`{type: "set_device_name", name}` (or `name: null` to restore the default) once after receiving
+capabilities and again after every local change. `name` is trimmed to at most 64 characters and
+blank/null clears the custom name. Hosts without the capability reject unknown phone frames, so
+clients must not send `set_device_name` unless it was advertised; older daemons only keep
+upgrading the default name from legacy `device_info` frames. The phone may send `{type: "unpair"}` on the active encrypted session to end the
 pairing from its side: the desktop removes the pairing locally and on the relay, closes the
 session and stops reconnecting. The frame needs no reply; the phone closes after sending it.
 `workspaces` returns every non-bot workspace currently open on

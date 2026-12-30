@@ -503,6 +503,44 @@ fn notification_rows(chat: Chat) -> impl IntoElement {
         }))
 }
 
+fn device_name_row(chat: Chat) -> impl IntoElement {
+    row_control("device-name-row")
+        .w_full()
+        .min_h(px(64.))
+        .px_4()
+        .py_3()
+        .gap_4()
+        .accessibility_label(move || {
+            Some(i18n::device_name_label(&chat.device_display_name()).into())
+        })
+        .on_press(move || chat.rename_device_name())
+        .child(icon(ui::ICON_PHONE, 20., INK))
+        .child(
+            view()
+                .flex_1()
+                .min_w_0()
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .justify_between()
+                .gap_x_2()
+                .style_when(|| font_scale() > 1.3, |s| s.flex_col().items_start())
+                .child(
+                    text(i18n::device_name_title)
+                        .text_base()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(INK),
+                )
+                .child(
+                    text(move || chat.device_display_name())
+                        .test_id("device-name-value")
+                        .text_sm()
+                        .text_color(MUTED),
+                ),
+        )
+        .child(icon(ICON_CHEVRON_RIGHT, 18., MUTED))
+}
+
 fn devices_list_content(chat: Chat) -> impl IntoElement {
     let computers = view()
         .w_full()
@@ -548,6 +586,10 @@ fn devices_list_content(chat: Chat) -> impl IntoElement {
                 safe_area().bottom + px(24.)
             }
         })
+        .child(settings_group(
+            tr("This phone", "本机"),
+            device_name_row(chat),
+        ))
         .child(settings_group(
             tr("Paired computers", "已配对的电脑"),
             computers,

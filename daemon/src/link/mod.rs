@@ -326,6 +326,10 @@ enum LinkEvent {
         os: Option<String>,
         os_version: Option<String>,
     },
+    DeviceName {
+        link_id: u64,
+        name: Option<String>,
+    },
     Latency {
         link_id: u64,
         rtt_ms: u32,
@@ -640,7 +644,11 @@ impl Runtime {
                 DeviceInfo {
                     link_id: link.link_id,
                     pairing_id: link.credentials.pairing_id.clone(),
-                    name: link.device_name.clone(),
+                    name: link
+                        .custom_device_name
+                        .clone()
+                        .or_else(|| link.device_name.clone()),
+                    name_custom: link.custom_device_name.is_some(),
                     model: link.device_model.clone(),
                     os: link.os_name.clone(),
                     os_version: link.os_version.clone(),
@@ -815,6 +823,7 @@ impl Runtime {
                             link_id,
                             credentials,
                             device_name: None,
+                            custom_device_name: None,
                             device_model: None,
                             os_name: None,
                             os_version: None,
@@ -967,6 +976,26 @@ impl Runtime {
                     let _ = save_links_checked(&self.dir, &self.links);
                     self.publish_devices();
                 }
+            }
+            LinkEvent::DeviceName { link_id, name } => {
+                let name = name.as_deref().and_then(sanitize_phone_name);
+                let Some(link) = self.links.iter_mut().find(|link| link.link_id == link_id) else {
+                    return;
+                };
+                if link.custom_device_name == name {
+                    return;
+                }
+                let previous = link.custom_device_name.clone();
+                link.custom_device_name = name;
+                if let Err(error) = save_links_checked(&self.dir, &self.links) {
+                    log::error!(
+                        "peno-daemon: reverting custom device name because save failed: {error}"
+                    );
+                    if let Some(link) = self.links.iter_mut().find(|link| link.link_id == link_id) {
+                        link.custom_device_name = previous;
+                    }
+                }
+                self.publish_devices();
             }
             LinkEvent::Removed { link_id, failure } => {
                 if self.remove_link(link_id, false) {
@@ -1134,6 +1163,7 @@ mod tests {
                 last_direct: None,
             },
             device_name: None,
+            custom_device_name: None,
             device_model: None,
             os_name: None,
             os_version: None,

@@ -156,7 +156,11 @@ pub async fn serve_until<S: Future<Output = ()>>(dir: PathBuf, shutdown: S) -> s
         .map(|link| DeviceInfo {
             link_id: link.link_id,
             pairing_id: link.credentials.pairing_id.clone(),
-            name: link.device_name.clone(),
+            name: link
+                .custom_device_name
+                .clone()
+                .or_else(|| link.device_name.clone()),
+            name_custom: link.custom_device_name.is_some(),
             model: link.device_model.clone(),
             os: link.os_name.clone(),
             os_version: link.os_version.clone(),

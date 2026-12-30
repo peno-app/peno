@@ -1,5 +1,6 @@
 //! Desktop sessions over a confirmed Link v2 pairing.
 mod chat;
+mod device_name;
 mod i18n;
 mod push;
 mod scan;
@@ -15,60 +16,6 @@ use nsh_core::element::{AutoFill, ImageSrc, input, svg};
 use nsh_core::prelude::*;
 use probe::Failure;
 use tokio::sync::oneshot;
-
-pub(crate) struct DeviceIdentity {
-    pub name: String,
-    pub model: Option<String>,
-    pub os: Option<String>,
-    pub os_version: Option<String>,
-}
-
-#[cfg(target_os = "ios")]
-fn clean_device_text(raw: &str, max_chars: usize) -> Option<String> {
-    let trimmed: String = raw
-        .trim()
-        .chars()
-        .filter(|ch| !ch.is_control())
-        .take(max_chars)
-        .collect();
-    (!trimmed.is_empty()).then_some(trimmed)
-}
-
-pub(crate) fn device_identity() -> DeviceIdentity {
-    #[cfg(target_os = "ios")]
-    {
-        if let Some(mtm) = objc2::MainThreadMarker::new() {
-            let device = objc2_ui_kit::UIDevice::currentDevice(mtm);
-            let model = clean_device_text(&device.model().to_string(), 64);
-            let os = clean_device_text(&device.systemName().to_string(), 32);
-            let os_version = clean_device_text(&device.systemVersion().to_string(), 32);
-            let name = clean_device_text(&device.name().to_string(), 64)
-                .or_else(|| model.clone())
-                .unwrap_or_else(|| "iPhone".to_owned());
-            return DeviceIdentity {
-                name,
-                model,
-                os,
-                os_version,
-            };
-        }
-        return DeviceIdentity {
-            name: "iPhone".to_owned(),
-            model: None,
-            os: None,
-            os_version: None,
-        };
-    }
-    #[cfg(not(target_os = "ios"))]
-    {
-        DeviceIdentity {
-            name: "Peno Phone".to_owned(),
-            model: None,
-            os: None,
-            os_version: None,
-        }
-    }
-}
 
 #[native_module("peno-mobile/native")]
 fn native(registry: &mut Registry) {
@@ -156,6 +103,7 @@ fn listen_for_links(owner: Owner, chat: chat::Chat) {
 #[component]
 pub fn App() -> impl IntoElement {
     speech_prefs::capture_system_locale_early();
+    device_name::capture_system_identity();
     let routes = signal(vec![Route::Home]);
     let chat = chat::Chat::new(routes);
     chat.start();

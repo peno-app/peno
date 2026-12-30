@@ -28,6 +28,7 @@ fn sample_link() -> LinkRecord {
     LinkRecord {
         link_id: 1,
         device_name: None,
+        custom_device_name: None,
         device_model: None,
         os_name: None,
         os_version: None,
@@ -528,10 +529,81 @@ async fn lan_direct_pair_resume_and_revoke() {
     .await
     .unwrap();
     assert_eq!(identified[0].name.as_deref(), Some("Work iPhone"));
+    assert!(!identified[0].name_custom);
     assert_eq!(identified[0].os.as_deref(), Some("iOS"));
     assert_eq!(identified[0].os_version.as_deref(), Some("18.1"));
 
     use peno_protocol::app::{HostEvent, HostOut, PhoneFrame};
+    paired
+        .send_aux(&PhoneFrame::SetDeviceName {
+            name: Some("Studio Phone".into()),
+        })
+        .await
+        .unwrap();
+    let custom = timeout(Duration::from_secs(5), async {
+        loop {
+            if let ServerMessage::Devices { devices } = read_desktop(&mut lines).await
+                && devices
+                    .first()
+                    .is_some_and(|device| device.name.as_deref() == Some("Studio Phone"))
+            {
+                break devices;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert!(custom[0].name_custom);
+    assert_eq!(
+        load_links(&dir)[0].custom_device_name.as_deref(),
+        Some("Studio Phone")
+    );
+    assert_eq!(
+        load_links(&dir)[0].device_name.as_deref(),
+        Some("Work iPhone")
+    );
+
+    paired
+        .send_aux(&PhoneFrame::SetDeviceName {
+            name: Some("Travel Phone".into()),
+        })
+        .await
+        .unwrap();
+    let renamed = timeout(Duration::from_secs(5), async {
+        loop {
+            if let ServerMessage::Devices { devices } = read_desktop(&mut lines).await
+                && devices
+                    .first()
+                    .is_some_and(|device| device.name.as_deref() == Some("Travel Phone"))
+            {
+                break devices;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert!(renamed[0].name_custom);
+
+    paired
+        .send_aux(&PhoneFrame::SetDeviceName { name: None })
+        .await
+        .unwrap();
+    let cleared = timeout(Duration::from_secs(5), async {
+        loop {
+            if let ServerMessage::Devices { devices } = read_desktop(&mut lines).await
+                && devices
+                    .first()
+                    .is_some_and(|device| device.name.as_deref() == Some("Work iPhone"))
+            {
+                break devices;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert!(!cleared[0].name_custom);
+    assert!(load_links(&dir)[0].custom_device_name.is_none());
+
     paired.send_aux(&PhoneFrame::Ping { id: 1 }).await.unwrap();
     timeout(Duration::from_secs(5), async {
         loop {

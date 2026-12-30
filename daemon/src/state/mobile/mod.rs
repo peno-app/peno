@@ -48,6 +48,7 @@ const CAPABILITIES: Capabilities = Capabilities {
     skills: true,
     quotas: true,
     latency: true,
+    device_name: true,
 };
 
 impl SharedWorkspace {

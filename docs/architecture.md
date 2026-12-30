@@ -745,8 +745,11 @@ the whole URL is secret because it contains the code and PSK.
   the paired phones in the desktop remote-connection page with their phone-provided display
   names, optional phone model/OS metadata, optional desktop-side aliases and a derived
   connection phase (connected, connecting, retrying, unreachable, or pairing invalid) backed by
-  retry count, last-online time, transport and last failure. Device names only upgrade toward
-  more descriptive values and never downgrade to generic placeholders. Each device can be
+  retry count, last-online time, transport and last failure. A phone's system default
+  device name only upgrades toward more descriptive values and never downgrades to generic
+  placeholders; a user-set custom name is reported separately with `set_device_name` (after the
+  host advertises `capabilities.device_name`) and is kept apart from the system default, so it can
+  be renamed or cleared at any time. Each device can be
   disconnected, retried, or re-paired independently.
 
 ### E2EE requirements (locked in `frames.md`)
@@ -980,6 +983,15 @@ carried by an invitation become active with the LAN direct transport.
 On reconnect or return from the background, the phone requests `open` for the visible
 conversation or `workspaces` for the session index. If another request is pending, it defers the
 refresh or notification navigation until the reply arrives. It does not replay mutations.
+
+**My desktops** also has a **This phone** section where the phone's own device name can be set or
+cleared; the custom name is stored locally (`device_name_v1` in NSH `Storage`) and synced to the
+connected desktop immediately (or on the next connection when offline). Without a custom name the
+phone derives its default identity on the UI thread at startup: iOS uses a non-generic
+`UIDevice.name` when available, otherwise maps the hardware identifier (`hw.machine`) to a
+marketing model name, while Android reads `ro.product.model` / `ro.build.version.release`. The
+daemon stores the system default and custom name separately and marks custom names in its
+`DeviceInfo` snapshot so the desktop does not filter them as generic placeholders.
 
 While connected and the host advertises `capabilities.latency`, the phone probes the encrypted
 link with out-of-band `ping`/`pong` frames about every five seconds and keeps the median of the

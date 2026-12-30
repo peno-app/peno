@@ -6,6 +6,7 @@ fn device(link_id: u64, name: Option<&str>, alias: Option<&str>, phase: DevicePh
         link_id,
         pairing_id: format!("pair-{link_id}"),
         name: name.map(str::to_owned),
+        name_custom: false,
         model: None,
         os: None,
         os_version: None,
@@ -60,6 +61,13 @@ fn phone_display_name_prefers_alias_then_personal_name_then_model_then_stable_nu
         ),
         "Peno Phone"
     );
+    let mut custom_generic = device(1, Some("iPhone"), None, DevicePhase::Connected);
+    custom_generic.name_custom = true;
+    custom_generic.model = Some("iPhone".into());
+    assert_eq!(phone_display_name(&custom_generic, 0), "iPhone");
+    let mut custom_with_alias = custom_generic;
+    custom_with_alias.alias = Some("Desk phone".into());
+    assert_eq!(phone_display_name(&custom_with_alias, 0), "Desk phone");
 }
 
 #[test]

@@ -143,6 +143,9 @@ pub struct DeviceInfo {
     pub pairing_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// Whether `name` is a phone-set custom name rather than a system default.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub name_custom: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -120,6 +120,7 @@ fn populate_dirty_view_state(chat: Chat) {
         skills: true,
         quotas: true,
         latency: true,
+        device_name: true,
     });
     chat.has_more.set(true);
     chat.loading_older.set(true);

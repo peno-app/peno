@@ -181,6 +181,12 @@ pub enum PhoneFrame {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         os_version: Option<String>,
     },
+    /// Phone-set display name; null or blank restores the system default name.
+    #[serde(rename = "set_device_name")]
+    SetDeviceName {
+        #[serde(default)]
+        name: Option<String>,
+    },
     #[serde(rename = "unpair")]
     Unpair {},
     #[serde(rename = "attachment_start")]
@@ -398,6 +404,9 @@ pub struct Capabilities {
     /// Host answers out-of-band `ping` frames with `pong`, so the phone may sample RTT.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub latency: bool,
+    /// Host accepts `set_device_name` and exposes the phone's custom display name.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub device_name: bool,
 }
 
 /// A host-side prompt that the phone may resolve.

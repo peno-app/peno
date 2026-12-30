@@ -25,8 +25,12 @@ tokio = { version = "1", features = ["sync", "time"] }
 [target.'cfg(target_os = "ios")'.dependencies]
 security-framework = "3.7"
 getrandom = "0.4"
+libc = "0.2"
 objc2 = "0.6"
 objc2-ui-kit = { version = "0.3.2", default-features = false, features = ["std", "UIDevice"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+libc = "0.2"
 
 [dev-dependencies]
 tempfile = "3"

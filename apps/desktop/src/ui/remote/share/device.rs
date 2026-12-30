@@ -23,6 +23,15 @@ pub(super) fn phone_display_name(device: &DeviceInfo, index: usize) -> String {
     {
         return alias.trim().to_owned();
     }
+    if device.name_custom
+        && let Some(name) = device
+            .name
+            .as_deref()
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+    {
+        return name.to_owned();
+    }
     if let Some(name) = device
         .name
         .as_deref()

@@ -598,6 +598,7 @@ impl Chat {
             self.sending.set(false);
             self.upload.set(None);
             self.push_tx.replace(None);
+            self.device_name_tx.replace(None);
             self.relay_push.set(None);
             self.registered.set(false);
             self.transport.set(None);
@@ -717,6 +718,8 @@ impl Chat {
         credentials: &mut Credentials,
         stop: &mut oneshot::Receiver<()>,
     ) -> ServeEnd {
+        let (name_tx, mut name_rx) = mpsc::unbounded_channel::<Option<String>>();
+        self.device_name_tx.replace(Some(name_tx));
         self.latency.set(None);
         let (tx, mut rx) = mpsc::channel(1);
         self.commands.replace(Some(tx));
@@ -725,13 +728,13 @@ impl Chat {
         self.skills.set(Default::default());
         self.pending.set(false);
         self.relay_push.set(Some(link.push_supported()));
-        let identity = crate::device_identity();
+        let identity = crate::device_name::system_identity().clone();
         if let Err(err) = link
             .send_aux(&probe::app::PhoneFrame::DeviceInfo {
-                name: identity.name,
-                model: identity.model,
-                os: identity.os,
-                os_version: identity.os_version,
+                name: identity.name.clone(),
+                model: identity.model.clone(),
+                os: identity.os.clone(),
+                os_version: identity.os_version.clone(),
             })
             .await
         {
@@ -756,6 +759,8 @@ impl Chat {
             }
         }
         let mut requests = LinkRequests::default();
+        let mut device_name_synced = false;
+        let mut host_device_name = false;
         let mut deadline = tokio::time::Instant::now() + REQUEST_TIMEOUT;
         let mut probe = latency::Probe::new(tokio::time::Instant::now());
         let has_direct = credentials.last_direct.is_some() || !credentials.direct.is_empty();
@@ -825,6 +830,26 @@ impl Chat {
                     }
                     deadline = tokio::time::Instant::now() + REQUEST_TIMEOUT;
                 }
+                Some(name) = name_rx.recv() => {
+                    if device_name_synced {
+                        let result = if host_device_name {
+                            link.send_aux(&probe::app::PhoneFrame::SetDeviceName { name }).await
+                        } else {
+                            let name = name.unwrap_or_else(|| identity.name.clone());
+                            link.send_aux(&probe::app::PhoneFrame::DeviceInfo {
+                                name,
+                                model: identity.model.clone(),
+                                os: identity.os.clone(),
+                                os_version: identity.os_version.clone(),
+                            }).await
+                        };
+                        if let Err(err) = result {
+                            self.commands.replace(None);
+                            self.pending.set(false);
+                            return link_failure_end(err);
+                        }
+                    }
+                }
                 result = link.recv_event() => {
                     let update = match result {
                         Ok(probe::app::HostOut::Update(update)) => *update,
@@ -872,6 +897,14 @@ impl Chat {
                         }
                         RequestEvent::Apply { update, complete, sent } => {
                             let Update { reply, view } = *update;
+                            let has_capabilities = matches!(
+                                &view,
+                                View::Workspaces { .. }
+                                    | View::Sessions { .. }
+                                    | View::Conversation { .. }
+                                    | View::Usage { .. }
+                            );
+                            let mut applied = false;
                             // Publish the free command slot together with its reply. Otherwise a
                             // waiting picker can request the same page before its items arrive.
                             if complete {
@@ -882,6 +915,7 @@ impl Chat {
                                     self.apply(view, sent);
                                     self.flush_navigation();
                                 });
+                                applied = true;
                             } else if reply == 0
                                 && (!self.pending.get_untracked() || matches!(view, View::Usage { .. }))
                             {
@@ -891,9 +925,34 @@ impl Chat {
                                     self.apply(view, false);
                                     self.flush_navigation();
                                 });
+                                applied = true;
                             }
                             if self.capabilities.with_untracked(|caps| caps.latency) {
                                 probe.enable(tokio::time::Instant::now());
+                            }
+                            if applied && has_capabilities && !device_name_synced {
+                                host_device_name = self.capabilities.with_untracked(|caps| caps.device_name);
+                                let custom = self.device_name.with_untracked(|name| {
+                                    crate::device_name::sanitize_device_name(name)
+                                });
+                                let result = if host_device_name {
+                                    link.send_aux(&probe::app::PhoneFrame::SetDeviceName { name: custom }).await
+                                } else if let Some(name) = custom {
+                                    link.send_aux(&probe::app::PhoneFrame::DeviceInfo {
+                                        name,
+                                        model: identity.model.clone(),
+                                        os: identity.os.clone(),
+                                        os_version: identity.os_version.clone(),
+                                    }).await
+                                } else {
+                                    Ok(())
+                                };
+                                if let Err(err) = result {
+                                    self.commands.replace(None);
+                                    self.pending.set(false);
+                                    return link_failure_end(err);
+                                }
+                                device_name_synced = true;
                             }
                         }
                     }
@@ -999,6 +1058,7 @@ mod tests {
             skills: false,
             quotas: false,
             latency: false,
+            device_name: false,
         }
     }
 

@@ -2750,6 +2750,7 @@ dependencies = [
  "chrono",
  "getrandom 0.4.4",
  "image",
+ "libc",
  "nsh-base",
  "nsh-core",
  "nsh-extra",

@@ -256,6 +256,64 @@ fn desktop_alias_can_be_set_cleared_and_shown_on_home_title() -> Result<(), Stri
 }
 
 #[test]
+fn device_name_can_be_set_and_cleared() -> Result<(), String> {
+    use nsh_testing::DialogAnswer;
+
+    #[component]
+    fn DeviceNameHarness() -> impl IntoElement {
+        let routes = signal(vec![Route::Devices]);
+        let chat = Chat::new(routes);
+        view()
+            .flex_1()
+            .child(nav_stack().flex_1().w_full().child(chat.devices_page()))
+    }
+
+    let wait_dialog = |app: &mut nsh_testing::Headless| {
+        for _ in 0..50 {
+            if app.pending_dialog().is_some() {
+                return Ok(());
+            }
+            app.wait(Duration::from_millis(20))?;
+        }
+        Err("device name dialog did not appear".to_owned())
+    };
+
+    let storage = nsh_testing::MemoryStorage::new(std::iter::empty::<(String, String)>());
+    let mut config =
+        nsh_engine::EngineConfig::new(nsh_testing::windowed_root::<DeviceNameHarness>());
+    config.storage = Some(storage.clone());
+    let mut app = nsh_testing::Headless::start(config).map_err(|e| e.to_string())?;
+    app.answer_dialogs_myself();
+    app.wait_for("id:device-name-row")?;
+    let default_name = crate::device_name::system_identity().name.clone();
+    app.wait_for(&format!("text:{default_name}"))?;
+
+    app.press("id:device-name-row")?;
+    wait_dialog(&mut app)?;
+    app.answer_dialog(DialogAnswer::TypeAndPress {
+        text: "  工作室手机  ".into(),
+        button: "Save".into(),
+    })?;
+    app.wait_for("text:工作室手机")?;
+    assert_eq!(
+        storage.entries().get("device_name_v1").map(String::as_str),
+        Some("工作室手机")
+    );
+    assert!(!app.shows(&format!("text:{default_name}")));
+
+    app.press("id:device-name-row")?;
+    wait_dialog(&mut app)?;
+    app.answer_dialog(DialogAnswer::TypeAndPress {
+        text: "   ".into(),
+        button: "Save".into(),
+    })?;
+    app.wait_for_gone("text:工作室手机", Duration::from_secs(2))?;
+    app.wait_for(&format!("text:{default_name}"))?;
+    assert!(!storage.entries().contains_key("device_name_v1"));
+    Ok(())
+}
+
+#[test]
 fn devices_page_fits_large_type_in_dark_chinese_without_clipping() -> Result<(), String> {
     #[component]
     fn BigTypeDevices() -> impl IntoElement {

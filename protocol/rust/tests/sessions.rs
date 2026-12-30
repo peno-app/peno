@@ -480,11 +480,47 @@ fn capabilities_default_latency_to_false_for_older_hosts() {
     )
     .unwrap();
     assert!(!caps.latency);
+    assert!(!caps.device_name);
     let encoded = serde_json::to_value(caps).unwrap();
     assert!(encoded.get("latency").is_none());
+    assert!(encoded.get("device_name").is_none());
     let enabled = peno_protocol::app::Capabilities {
         latency: true,
+        device_name: true,
         ..Default::default()
     };
     assert_eq!(serde_json::to_value(enabled).unwrap()["latency"], true);
+    assert_eq!(serde_json::to_value(enabled).unwrap()["device_name"], true);
+}
+
+#[test]
+fn device_name_frame_round_trips_strictly() {
+    use peno_protocol::app::{HostFrame, PhoneFrame};
+    for (frame, expected) in [
+        (
+            PhoneFrame::SetDeviceName {
+                name: Some("Work iPhone".into()),
+            },
+            serde_json::json!({"type": "set_device_name", "name": "Work iPhone"}),
+        ),
+        (
+            PhoneFrame::SetDeviceName { name: None },
+            serde_json::json!({"type": "set_device_name", "name": null}),
+        ),
+    ] {
+        assert_eq!(serde_json::to_value(&frame).unwrap(), expected);
+        assert_eq!(
+            serde_json::from_value::<HostFrame>(expected).unwrap(),
+            HostFrame::Phone(frame)
+        );
+    }
+    for invalid in [
+        r#"{"type":"set_device_name","name":5}"#,
+        r#"{"type":"set_device_name","name":"x","extra":true}"#,
+    ] {
+        assert!(
+            serde_json::from_str::<HostFrame>(invalid).is_err(),
+            "HostFrame accepted {invalid}"
+        );
+    }
 }

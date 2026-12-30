@@ -616,6 +616,18 @@ pub fn desktop_alias_placeholder() -> &'static str {
     tr("e.g. Studio Mac", "例如：工作室 Mac")
 }
 
+pub fn device_name_title() -> &'static str {
+    tr("Device name", "设备名称")
+}
+
+pub fn device_name_label(name: &str) -> String {
+    if chinese() {
+        format!("设备名称：{name}")
+    } else {
+        format!("Device name: {name}")
+    }
+}
+
 pub fn desktop_alias_label(name: &str) -> String {
     if chinese() {
         format!("电脑别名：{name}")

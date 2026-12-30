@@ -321,6 +321,11 @@ pub(super) async fn link_task(
                                 os_version,
                             });
                         }
+                        peno_protocol::app::HostFrame::Phone(PhoneFrame::SetDeviceName {
+                            name,
+                        }) => {
+                            notify(LinkEvent::DeviceName { link_id, name });
+                        }
                         peno_protocol::app::HostFrame::Phone(PhoneFrame::Unpair {}) => {
                             break LinkEnd::Unpaired;
                         }
