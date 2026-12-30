@@ -251,6 +251,15 @@ impl Store {
         true
     }
 
+    /// Whether a live model switch is still waiting for the provider's answer.
+    pub(super) fn model_switch_pending(&self, session_id: SessionId) -> bool {
+        self.inner.with(|i| {
+            i.runtime.get(&session_id).is_some_and(|rt| {
+                rt.provider.reports_model_switch() && !rt.model_switches.is_empty()
+            })
+        })
+    }
+
     /// Apply pending model/effort selections after the session handshake and
     /// finish permission setup. Returns whether metadata changed.
     pub(super) fn handle_session_started(
@@ -267,14 +276,50 @@ impl Store {
                 .get_untracked()
                 .session_id
                 .or_else(|| rt.reducer.session_id().map(str::to_owned));
+            let mut pending_switch = None;
             let model_line = match (rt.pending_model.take(), id.as_deref()) {
-                (Some(pending), Some(id)) => rt.provider.set_model_line(Some(id), &pending),
+                (Some(pending), Some(id)) => {
+                    let line = rt.provider.set_model_line(Some(id), &pending);
+                    if line.is_some() && rt.provider.reports_model_switch() {
+                        let meta = rt.model.meta.get_untracked();
+                        let previous_model = rt
+                            .reducer
+                            .model()
+                            .map(|id| {
+                                let observed = ModelInfo::from_observed(id.to_owned());
+                                let catalog = rt.model.models.with_untracked(|models| {
+                                    models
+                                        .iter()
+                                        .find(|option| observed.same_model(option))
+                                        .cloned()
+                                });
+                                catalog.unwrap_or(observed)
+                            })
+                            .or(meta.model);
+                        let previous_window = previous_model
+                            .as_ref()
+                            .and_then(|model| model.context_window)
+                            .or(meta.context_window);
+                        pending_switch = Some(ModelSwitch {
+                            requested: pending,
+                            previous: ModelSelection {
+                                model: previous_model,
+                                context_window: previous_window,
+                                effort: rt.model.effort.get_untracked().selected,
+                            },
+                        });
+                    }
+                    line
+                }
                 (Some(pending), None) => {
                     rt.pending_model = Some(pending);
                     None
                 }
                 _ => None,
             };
+            if let Some(switch) = pending_switch {
+                rt.model_switches.push_back(switch);
+            }
             let effort_line = if rt.provider.defers_effort_until_session()
                 && (model_line.is_none() || !rt.provider.effort_tracks_model_config())
             {

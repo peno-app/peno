@@ -200,6 +200,10 @@ impl Provider for CommandCodeProvider {
         Some(protocol::set_model_line(session_id?, &model.id))
     }
 
+    fn reports_model_switch(&self) -> bool {
+        true
+    }
+
     fn title_invocation(
         &self,
         _system: &str,
@@ -311,6 +315,11 @@ mod tests {
         assert!(fresh.contains("/tmp/project"));
         let resumed = INSTANCE.session_open_line(cwd, Some("cc-1")).unwrap();
         assert!(resumed.contains("\"session/load\"") && resumed.contains("cc-1"));
+    }
+
+    #[test]
+    fn reports_live_model_switches() {
+        assert!(INSTANCE.reports_model_switch());
     }
 
     #[test]

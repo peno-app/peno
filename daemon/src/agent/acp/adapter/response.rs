@@ -55,6 +55,13 @@ impl AcpAdapter {
                 }];
             }
             if id.starts_with(protocol::SET_MODEL_ID_PREFIX)
+                && self.flavor == AcpFlavor::CommandCode
+            {
+                return vec![AgentEvent::ModelSwitchSettled {
+                    error: Some(formatted),
+                }];
+            }
+            if id.starts_with(protocol::SET_MODEL_ID_PREFIX)
                 || id.starts_with(protocol::SET_CONFIG_ID_PREFIX)
             {
                 return vec![AgentEvent::Notice {
@@ -147,6 +154,9 @@ impl AcpAdapter {
                 return Vec::new();
             }
             return vec![AgentEvent::ProviderReady];
+        }
+        if id.starts_with(protocol::SET_MODEL_ID_PREFIX) && self.flavor == AcpFlavor::CommandCode {
+            return vec![AgentEvent::ModelSwitchSettled { error: None }];
         }
         if (id.starts_with(protocol::SET_MODEL_ID_PREFIX)
             || id.starts_with(protocol::SET_CONFIG_ID_PREFIX))

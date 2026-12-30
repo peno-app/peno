@@ -230,6 +230,7 @@ impl Store {
                     && rt.session_ready
                     && rt.pending_permission_request.is_none()
                     && !rt.permission_retry_on_idle
+                    && !(rt.provider.reports_model_switch() && !rt.model_switches.is_empty())
                     && rt.pending_question.is_none()
             })
         })
@@ -304,6 +305,7 @@ impl Store {
                 || rt.pending_steer.is_some()
                 || rt.pending_permission_request.is_some()
                 || rt.permission_retry_on_idle
+                || (rt.provider.reports_model_switch() && !rt.model_switches.is_empty())
                 || rt.pending_question.is_some()
             {
                 return None;

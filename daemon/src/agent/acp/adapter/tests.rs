@@ -11,6 +11,50 @@ fn parse_all(adapter: &mut AcpAdapter, lines: &[&str]) -> Vec<AgentEvent> {
 }
 
 #[test]
+fn command_code_set_model_response_settles_switch() {
+    let mut adapter = AcpAdapter::new(AcpFlavor::CommandCode, false);
+    let events = parse_all(
+        &mut adapter,
+        &[r#"{"jsonrpc":"2.0","id":"acp-set-model-1","result":{}}"#],
+    );
+    assert!(
+        matches!(
+            events.as_slice(),
+            [AgentEvent::ModelSwitchSettled { error: None }]
+        ),
+        "{events:#?}"
+    );
+}
+
+#[test]
+fn command_code_rejected_set_model_reports_error() {
+    let mut adapter = AcpAdapter::new(AcpFlavor::CommandCode, false);
+    let events = parse_all(
+        &mut adapter,
+        &[
+            r#"{"jsonrpc":"2.0","id":"acp-set-model-1","error":{"code":-32603,"message":"Unknown model: bad"}}"#,
+        ],
+    );
+    assert!(
+        matches!(
+            events.as_slice(),
+            [AgentEvent::ModelSwitchSettled { error: Some(message) }] if message == "Unknown model: bad"
+        ),
+        "{events:#?}"
+    );
+}
+
+#[test]
+fn other_acp_flavors_do_not_report_model_switch_settlement() {
+    let mut adapter = AcpAdapter::new(AcpFlavor::Qoder, false);
+    let events = parse_all(
+        &mut adapter,
+        &[r#"{"jsonrpc":"2.0","id":"acp-set-model-1","result":{}}"#],
+    );
+    assert!(events.is_empty(), "{events:#?}");
+}
+
+#[test]
 fn tool_call_content_extracts_inline_images() {
     let mut adapter = AcpAdapter::new(AcpFlavor::Qoder, false);
     let events = parse_all(

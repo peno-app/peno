@@ -901,6 +901,7 @@ class Agent:
         self.dsh_header_written = False
         self.fx_session_started = False
         self.fx_user_text = ""
+        self.switching_model = False
 
     def fx_ensure_session(self):
         if self.fx_session_started:
@@ -1978,10 +1979,52 @@ class Agent:
                 else:
                     send({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32601, "message": "\"Method not found\": session/resume"}})
             elif method == "session/prompt":
+                if FLAVOR == "commandcode" and self.switching_model:
+                    log({"control": "prompt_rejected_settling"})
+                    send(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": req_id,
+                            "error": {
+                                "code": -32000,
+                                "message": "A model switch is settling; try again in a moment",
+                            },
+                        }
+                    )
+                    continue
                 self.handle_prompt(msg)
             elif method == "session/set_model":
                 global CURRENT_MODEL
                 requested = params.get("modelId")
+                delay = (
+                    float(os.environ.get("NSH_FAKE_ACP_SET_MODEL_DELAY", "0") or 0)
+                    if FLAVOR == "commandcode"
+                    else 0
+                )
+                if delay > 0:
+                    self.switching_model = True
+                    log({"control": "set_model_switching", "modelId": requested})
+
+                    def settle_model():
+                        global CURRENT_MODEL
+                        if requested and requested != CURRENT_MODEL:
+                            CURRENT_MODEL = requested
+                        self.switching_model = False
+                        payload = session_payload(self.session_id)
+                        notify_session_update(
+                            self.session_id,
+                            {
+                                "sessionUpdate": "config_option_update",
+                                "configOptions": payload["configOptions"],
+                            },
+                        )
+                        send({"jsonrpc": "2.0", "id": req_id, "result": {}})
+                        log({"control": "set_model_settled", "modelId": CURRENT_MODEL})
+
+                    timer = threading.Timer(delay, settle_model)
+                    timer.daemon = True
+                    timer.start()
+                    continue
                 if requested and requested != CURRENT_MODEL:
                     CURRENT_MODEL = requested
                     if FLAVOR == "qoder":

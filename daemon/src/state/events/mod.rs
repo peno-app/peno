@@ -181,6 +181,9 @@ impl Store {
         }
         if let Some(error) = settled_model_switch {
             persist_selection |= self.handle_model_switch_settled(session_id, model, error);
+            if !self.model_switch_pending(session_id) {
+                self.continue_after_permission_sync(session_id, model);
+            }
         }
         if let Some(commands) = listed_commands {
             model.slash_commands.set(commands);

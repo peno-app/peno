@@ -35,6 +35,9 @@ async fn configure_fakes(home: &Path, log: &Path) -> tokio::sync::MutexGuard<'st
         std::env::set_var("NSH_CODEX_BIN", fixture("fake-codex.py"));
         std::env::set_var("NSH_QODER_BIN", fixture("fake-qoder.py"));
         std::env::set_var("NSH_CODEBUDDY_BIN", fixture("fake-codebuddy.py"));
+        std::env::set_var("NSH_COMMAND_CODE_BIN", fixture("fake-command-code.py"));
+        std::env::set_var("NSH_FAKE_ACP_LOG", log);
+        std::env::remove_var("NSH_FAKE_ACP_SET_MODEL_DELAY");
         std::env::set_var("NSH_PENO_HOME", home);
         std::env::set_var("DSH_HOME", home.join(".dsh"));
         std::env::remove_var("NSH_PENO_NO_STATE");
@@ -1807,6 +1810,66 @@ async fn claude_keeps_the_session_model_across_restarts_and_rejected_switches() 
         tokio::time::sleep(Duration::from_millis(40)).await;
     }
     assert_eq!(prompted_models(&log), vec![Some("sonnet".to_owned()); 3]);
+    drop(engine);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn command_code_waits_for_model_switch_before_sending_prompt() {
+    let dir = temp_dir("command-code-settle");
+    let project = dir.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    let log = dir.join("fake.log");
+    let _env = configure_fakes(&dir, &log).await;
+    unsafe {
+        std::env::set_var("NSH_FAKE_ACP_SET_MODEL_DELAY", "0.35");
+    }
+    let engine = peno_daemon::local::spawn_background(dir.to_path_buf()).unwrap();
+    let endpoint = wait_endpoint(&dir).await;
+    let (_, session_id) = open_session(&endpoint, &project, Some("commandcode")).await;
+
+    // Queue a model change before the process starts: the handshake sends
+    // session/set_model, and the first prompt must wait for its response.
+    call(
+        &endpoint,
+        "set_session_model",
+        json!({
+            "session": session_id,
+            "model": { "id": "fake-cc-one", "name": "fake-cc-one" }
+        }),
+    )
+    .await;
+    let (result, _) = call(
+        &endpoint,
+        "send_composer",
+        json!({ "draft": draft("hello") }),
+    )
+    .await;
+    assert_eq!(result["outcome"], "sent");
+
+    wait_snapshot(&endpoint, Duration::from_secs(10), |snapshot| {
+        snapshot.sessions.iter().any(|session| {
+            session.id == session_id
+                && session.meta.status == peno_daemon::state::SessionStatus::Idle
+                && session.items.iter().any(|item| {
+                    matches!(
+                        &item.data,
+                        peno_daemon::state::snapshot::TimelineItemData::Assistant { text, .. }
+                            if text.contains("fake command code")
+                    )
+                })
+        })
+    })
+    .await;
+    let log_text = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(
+        log_text.contains("set_model_switching") && log_text.contains("set_model_settled"),
+        "expected a slow model switch in log: {log_text}"
+    );
+    assert!(
+        !log_text.contains("prompt_rejected_settling"),
+        "prompt arrived before the model switch settled: {log_text}"
+    );
     drop(engine);
     let _ = std::fs::remove_dir_all(&dir);
 }

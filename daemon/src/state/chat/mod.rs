@@ -339,8 +339,11 @@ impl Store {
             let model_choice = rt.model.meta.get_untracked().model;
             let permission_blocked = rt.provider.defers_permission_mode_until_session()
                 && (rt.pending_permission_request.is_some() || rt.permission_retry_on_idle);
+            let model_switch_blocked =
+                rt.provider.reports_model_switch() && !rt.model_switches.is_empty();
             if (rt.provider.defers_prompt_until_session_ready() && !rt.session_ready)
                 || permission_blocked
+                || model_switch_blocked
             {
                 rt.pending_texts.push(PendingPrompt {
                     text: provider_text.clone(),

@@ -8,7 +8,9 @@ impl Store {
     pub(in crate::state) fn flush_pending_texts(&self, session_id: SessionId, model: SessionModel) {
         let blocked = self.inner.with(|i| {
             i.runtime.get(&session_id).is_some_and(|rt| {
-                rt.pending_permission_request.is_some() || rt.permission_retry_on_idle
+                rt.pending_permission_request.is_some()
+                    || rt.permission_retry_on_idle
+                    || (rt.provider.reports_model_switch() && !rt.model_switches.is_empty())
             })
         });
         if blocked {
