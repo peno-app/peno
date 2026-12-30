@@ -123,6 +123,16 @@ pub(crate) enum Route {
     Devices,
 }
 
+/// Page identity for the navigation stack: a draft switch changes the conversation id
+/// without remounting (or flashing) the mounted chat page.
+pub(crate) fn route_key(route: &Route) -> u8 {
+    match route {
+        Route::Home => 0,
+        Route::Conversation(_) => 1,
+        Route::Devices => 2,
+    }
+}
+
 fn header_style(page: NavPage) -> NavPage {
     page.header_style_with(|s| s.bg(PAPER).text_color(INK).tint_color(INK))
 }
@@ -164,7 +174,7 @@ pub fn App() -> impl IntoElement {
         .bg(PAPER)
         .child(nav_stack().flex_1().w_full().child(each(
             move || routes.get(),
-            |route: &Route| *route,
+            route_key,
             move |route, _| match route.get_untracked() {
                 Route::Home => chat.home_page(routes),
                 Route::Conversation(_) => chat.conversation_page(),

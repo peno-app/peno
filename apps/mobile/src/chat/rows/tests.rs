@@ -78,6 +78,7 @@ fn Fixture() -> impl IntoElement {
         status: Status::Idle,
         writable: true,
         pinned: false,
+        draft: false,
         updated_at_ms: None,
     }));
     chat.messages.set(group());
@@ -323,6 +324,7 @@ fn LiveGapFixture() -> impl IntoElement {
         status: Status::Running,
         writable: true,
         pinned: false,
+        draft: false,
         updated_at_ms: None,
     }));
     chat.messages.set(vec![
@@ -551,6 +553,7 @@ fn tinted_user_bubble_and_unboxed_reply_use_the_reading_surface() -> Result<(), 
             status: Status::Idle,
             writable: true,
             pinned: false,
+            draft: false,
             updated_at_ms: None,
         }));
         chat.messages.set(vec![
@@ -749,6 +752,7 @@ fn approval_panel_stacks_always_allow_below_primary_actions() -> Result<(), Stri
             status: Status::Approval,
             writable: true,
             pinned: false,
+            draft: false,
             updated_at_ms: None,
         }));
         chat.capabilities.update(|c| {

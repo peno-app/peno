@@ -1,6 +1,6 @@
 //! Shared controls for the workspace and its session list.
 use super::*;
-use nsh_base::{ButtonElement, MenuPresentation, menu, menu_item};
+use nsh_base::ButtonElement;
 use probe::app::{AgentOption, Session, Status};
 
 pub(crate) const ICON_PLUS: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>"#;
@@ -397,187 +397,44 @@ pub(crate) enum NewSession {
     Empty,
 }
 
-#[derive(Clone, Copy)]
-pub(crate) struct AgentMenu {
-    pub agents: Signal<Vec<AgentOption>>,
-    pub default: Signal<Option<String>>,
-    pub workspace: Signal<String>,
-    pub pending: Signal<bool>,
-    pub disabled: Memo<bool>,
-}
-
-// The header and the empty action share exactly the same agent commands.
+// Both new-session entries open a fresh draft chat page; workspace and agent are chosen there.
 pub(crate) fn new_session_button(
     location: NewSession,
-    options: AgentMenu,
-    create: impl Fn(&str) + Copy + 'static,
+    agents: Signal<Vec<AgentOption>>,
+    pending: Signal<bool>,
+    disabled: Memo<bool>,
+    create: impl Fn() + Copy + 'static,
 ) -> impl IntoElement {
-    let AgentMenu {
-        agents,
-        default,
-        workspace,
-        pending,
-        disabled,
-    } = options;
-    let trigger = move || {
-        match location {
-            NewSession::Header => button()
-                .test_id("chat-new")
-                .accessibility_label(i18n::new_session())
-                .w_12()
-                .h_12()
-                .items_center()
-                .justify_center()
-                .rounded_full()
-                .transition_opacity()
-                .duration(feedback_ms)
-                .ease_out()
-                .hover(|s| s.opacity(0.92))
-                .active(|s| s.opacity(0.82))
-                .disabled_style(|s| s.opacity(0.45))
-                .focus_visible(|s| s.outline(px(2.)).outline_color(FOCUS))
-                .child(
-                    view()
-                        .size(px(42.))
-                        .rounded_full()
-                        .bg(BLUE_BUTTON)
-                        .items_center()
-                        .justify_center()
-                        .child(icon(ICON_PLUS, 22., BUTTON_TEXT)),
-                ),
-            NewSession::Empty => primary_action("chat-new-empty", ICON_PLUS, i18n::new_session())
-                .accessibility_label(move || {
-                    Some(SharedString::from(if agents.with(Vec::len) > 1 {
-                        i18n::new_session_empty_action()
-                    } else {
-                        i18n::new_session()
-                    }))
-                }),
-        }
-        .disabled(move || pending.get() || disabled.get() || agents.with(Vec::is_empty))
-    };
-    when(
-        move || agents.with(Vec::len) > 1,
-        move || {
-            let open = signal(false);
-            let prefix = match location {
-                NewSession::Header => "chat-agent",
-                NewSession::Empty => "chat-empty-agent",
-            };
-            menu()
-                .open(move || Some(open.get()))
-                .on_open_change(move |event: &nsh_base::MenuEvent| {
-                    if let nsh_base::MenuEvent::OpenChange(next, _) = event {
-                        open.set(*next);
-                    }
-                })
-                .presentation(MenuPresentation::Sheet)
-                .backdrop_style(|s| s.bg(VIEWER.opacity(0.46)))
-                .popup_style(|s| {
-                    s.bg(PAPER)
-                        .rounded_t(px(26.))
-                        .pl_safe_area()
-                        .pr_safe_area()
-                        .pb_safe_area_plus(px(12.))
-                })
-                .grabber(true)
-                .grabber_style(|s| s.w_full().items_center().pt(px(10.)).pb_1())
-                .grabber_content(view().w_10().h(px(5.)).rounded_full().bg(OUTLINE))
-                .trigger(trigger().has_popup(true).expanded(move || Some(open.get())))
-                .child(
-                    view()
-                        .w_full()
-                        .flex_row()
-                        .items_center()
-                        .gap_2()
-                        .ps_5()
-                        .pe_3()
-                        .pb_2()
-                        .child(
-                            text(move || {
-                                workspace.with(|name| {
-                                    if name.is_empty() {
-                                        i18n::new_session().to_owned()
-                                    } else {
-                                        format!("{} · {name}", i18n::new_session())
-                                    }
-                                })
-                            })
-                            .role(AccessibilityRole::Header)
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_lg()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(INK),
-                        )
-                        .child(close_icon_button(
-                            "chat-new-close",
-                            tr("Close", "关闭"),
-                            move || open.set(false),
-                        )),
-                )
-                .child(each(
-                    agents,
-                    |entry: &AgentOption| entry.id.clone(),
-                    move |entry, _| {
-                        // Keyed by `entry.id`, so the bundled mark resolves once per row.
-                        let mark = peno_provider_icons::svg(&entry.get_untracked().id)
-                            .map(ImageSrc::svg_markup);
-                        let source = move || mark.clone();
-                        let is_default = move || {
-                            entry.with(|e| {
-                                default.with(|value| {
-                                    value.as_ref().is_some_and(|v| v == &e.name || v == &e.id)
-                                })
-                            })
-                        };
-                        menu_item()
-                            .test_id(&format!("{prefix}-{}", entry.get_untracked().id))
-                            .disabled(pending)
-                            .on_select(move || create(&entry.get_untracked().id))
-                            .w_full()
-                            .min_h(px(64.))
-                            .px_5()
-                            .py_2()
-                            .flex_row()
-                            .items_center()
-                            .gap_3()
-                            .transition_colors()
-                            .duration(feedback_ms)
-                            .ease_out()
-                            .focus_visible(|s| s.outline(px(2.)).outline_color(FOCUS))
-                            .hover(|s| s.bg(QUIET))
-                            .active(|s| s.bg(ACCENT_TINT))
-                            .child(agent_tile(source, move || {
-                                entry.with(|e| monogram(&e.name))
-                            }))
-                            .child(
-                                view()
-                                    .min_w_0()
-                                    .flex_1()
-                                    .gap_1()
-                                    .child(
-                                        text(move || entry.with(|e| e.name.clone()))
-                                            .text_base()
-                                            .text_color(INK),
-                                    )
-                                    .child(when(is_default, || {
-                                        text(i18n::default_agent).text_sm().text_color(MUTED)
-                                    })),
-                            )
-                            .child(icon(ICON_CHEVRON_RIGHT, 18., MUTED))
-                    },
-                ))
-        },
-    )
-    .otherwise(move || {
-        trigger().on_press(move || {
-            if let [agent] = agents.get_untracked().as_slice() {
-                create(&agent.id);
-            }
-        })
-    })
+    match location {
+        NewSession::Header => button()
+            .test_id("chat-new")
+            .accessibility_label(i18n::new_session())
+            .w_12()
+            .h_12()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .transition_opacity()
+            .duration(feedback_ms)
+            .ease_out()
+            .hover(|s| s.opacity(0.92))
+            .active(|s| s.opacity(0.82))
+            .disabled_style(|s| s.opacity(0.45))
+            .focus_visible(|s| s.outline(px(2.)).outline_color(FOCUS))
+            .child(
+                view()
+                    .size(px(42.))
+                    .rounded_full()
+                    .bg(BLUE_BUTTON)
+                    .items_center()
+                    .justify_center()
+                    .child(icon(ICON_PLUS, 22., BUTTON_TEXT)),
+            ),
+        NewSession::Empty => primary_action("chat-new-empty", ICON_PLUS, i18n::new_session())
+            .accessibility_label(i18n::new_session()),
+    }
+    .disabled(move || pending.get() || disabled.get() || agents.with(Vec::is_empty))
+    .on_press(create)
 }
 pub(crate) fn search_button(open: impl Fn() + 'static) -> impl IntoElement {
     row_control("chat-search-open")

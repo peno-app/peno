@@ -116,6 +116,7 @@ pub(super) fn summary(store: Store, model: SessionModel, truncated: &mut bool) -
         pinned: meta.pinned,
         updated_at_ms: (meta.updated_at != 0).then_some(meta.updated_at),
         last_message: None,
+        draft: meta.draft,
     })
 }
 
@@ -472,6 +473,7 @@ mod tests {
                 pinned: false,
                 updated_at_ms: Some(u64::MAX),
                 last_message: None,
+                draft: false,
             })
             .collect();
         let list = View::Sessions {

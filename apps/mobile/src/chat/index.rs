@@ -59,17 +59,9 @@ impl Chat {
 
     fn new_session_action(self, location: ui::NewSession) -> impl IntoElement {
         let disabled = computed(move || self.phase.get() != Phase::Online);
-        ui::new_session_button(
-            location,
-            ui::AgentMenu {
-                agents: self.agents,
-                default: self.agent,
-                workspace: self.workspace,
-                pending: self.pending,
-                disabled,
-            },
-            move |id| self.create_session(id),
-        )
+        ui::new_session_button(location, self.agents, self.pending, disabled, move || {
+            self.create_default_session()
+        })
     }
 
     pub(super) fn session_actions(self, searching: Memo<bool>) -> impl IntoElement {

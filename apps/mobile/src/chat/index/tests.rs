@@ -28,6 +28,7 @@ fn snapshot(id: &str) -> View {
             status: Status::Idle,
             writable: false,
             pinned: true,
+            draft: false,
             updated_at_ms: Some(chrono::Utc::now().timestamp_millis() as u64 - 150_000),
         }],
         truncated: false,
@@ -65,7 +66,13 @@ fn Fixture() -> impl IntoElement {
         while let Some(command) = rx.recv().await {
             sent.set(match command {
                 Command::Open { session } => format!("Opened {session}"),
-                Command::New { agent: Some(agent) } => format!("Created {agent}"),
+                Command::New { agent, workspace } => {
+                    let who = agent.unwrap_or_else(|| "default".into());
+                    match workspace {
+                        Some(id) => format!("Created {who} in {id}"),
+                        None => format!("Created {who}"),
+                    }
+                }
                 _ => panic!("unexpected command"),
             });
         }
@@ -84,6 +91,28 @@ fn Fixture() -> impl IntoElement {
                 .child(text("One"))
                 .on_press(move || chat.agents.update(|agents| agents.truncate(1))),
         )
+        .child(button().child(text("Single folder")).on_press(move || {
+            chat.workspaces.update(|pages| pages.truncate(1));
+            chat.active_workspace.set(1);
+        }))
+        .child(button().child(text("Active 2")).on_press(move || {
+            chat.active_workspace.set(2);
+            chat.workspace.set("Studio".into());
+        }))
+        .child(button().child(text("Many folders")).on_press(move || {
+            chat.workspaces.set(
+                (1..=12)
+                    .map(|id| Workspace {
+                        id,
+                        name: format!("Folder {id}"),
+                        icon: None,
+                        sessions: Vec::new(),
+                        truncated: false,
+                    })
+                    .collect(),
+            );
+            chat.active_workspace.set(1);
+        }))
         .child(
             button()
                 .child(text("None"))
@@ -140,6 +169,7 @@ fn Fixture() -> impl IntoElement {
                         title: format!("Session {index}"),
                         last_message: Some(format!("Reply {index}")),
                         pinned: false,
+                        draft: false,
                         writable: true,
                         ..sample.clone()
                     })
@@ -345,6 +375,7 @@ fn conversation_reply_for(id: u64, title: &str, text: &str) -> View {
             status: Status::Idle,
             writable: true,
             pinned: false,
+            draft: false,
             updated_at_ms: None,
             last_message: None,
         },
@@ -998,24 +1029,355 @@ fn chinese_search_has_named_actions_and_a_reversible_empty_state() -> Result<(),
     )
 }
 
+fn draft_reply(id: u64, name: &str, kind: &str) -> View {
+    View::Conversation {
+        session: Session {
+            id,
+            title: "New Session".into(),
+            agent: name.into(),
+            agent_id: Some(kind.into()),
+            status: Status::Idle,
+            writable: true,
+            pinned: false,
+            updated_at_ms: None,
+            last_message: None,
+            draft: true,
+        },
+        messages: vec![],
+        interaction: None,
+        queued: vec![],
+        controls: Box::new(empty_controls()),
+        has_more: false,
+        truncated: false,
+        capabilities: Capabilities::default(),
+    }
+}
+
+fn sent_reply(id: u64, name: &str, kind: &str, text: &str) -> View {
+    View::Conversation {
+        session: Session {
+            id,
+            title: "Hello".into(),
+            agent: name.into(),
+            agent_id: Some(kind.into()),
+            status: Status::Running,
+            writable: true,
+            pinned: false,
+            updated_at_ms: None,
+            last_message: None,
+            draft: false,
+        },
+        messages: vec![Message::User {
+            id: 1,
+            text: text.into(),
+            thumbnails: vec![],
+        }],
+        interaction: None,
+        queued: vec![],
+        controls: Box::new(empty_controls()),
+        has_more: false,
+        truncated: false,
+        capabilities: Capabilities::default(),
+    }
+}
+
+#[component]
+fn DraftFlow() -> impl IntoElement {
+    let routes = signal(vec![Route::Home]);
+    let chat = Chat::new(routes);
+    let workspaces = vec![
+        Workspace {
+            id: 1,
+            name: "Demo".into(),
+            icon: None,
+            sessions: Vec::new(),
+            truncated: false,
+        },
+        Workspace {
+            id: 2,
+            name: "Studio".into(),
+            icon: None,
+            sessions: Vec::new(),
+            truncated: false,
+        },
+    ];
+    chat.workspaces.set(workspaces.clone());
+    chat.apply(
+        View::Workspaces {
+            active: 1,
+            workspaces,
+            agent: Some("Future Agent".into()),
+            agents: vec![
+                AgentOption {
+                    id: "future".into(),
+                    name: "Future Agent".into(),
+                },
+                AgentOption {
+                    id: "other".into(),
+                    name: "Other Agent".into(),
+                },
+            ],
+            capabilities: Capabilities::default(),
+            more: false,
+        },
+        false,
+    );
+    let fail_next = signal(false);
+    let next_id = signal(100_u64);
+    let active = signal(1_u64);
+    let log = signal(String::new());
+    let (tx, mut rx) = mpsc::channel(1);
+    chat.commands.replace(Some(tx));
+    spawn(async move {
+        while let Some(command) = rx.recv().await {
+            let (view, sent) = match command {
+                Command::New { agent, workspace } => {
+                    let target = workspace.unwrap_or_else(|| active.get_untracked());
+                    log.set(format!(
+                        "new:{}:{}",
+                        agent.clone().unwrap_or_default(),
+                        target
+                    ));
+                    if fail_next.get_untracked() && target == 2 {
+                        fail_next.set(false);
+                        (
+                            View::Error {
+                                reason: Problem::Missing,
+                            },
+                            false,
+                        )
+                    } else {
+                        let kind = agent.unwrap_or_else(|| "future".into());
+                        let name = if kind == "other" {
+                            "Other Agent"
+                        } else {
+                            "Future Agent"
+                        };
+                        active.set(target);
+                        let id = next_id.get_untracked();
+                        next_id.set(id + 1);
+                        (draft_reply(id, name, &kind), false)
+                    }
+                }
+                Command::Send { session, text, .. } => {
+                    log.set(format!("send:{session}:{text}"));
+                    let (name, kind) = chat.current.with(|s| {
+                        s.as_ref()
+                            .map(|s| (s.agent.clone(), s.agent_id.clone().unwrap_or_default()))
+                            .unwrap_or_default()
+                    });
+                    (sent_reply(session, &name, &kind, &text), true)
+                }
+                other => panic!("unexpected command: {other:?}"),
+            };
+            batch(|| {
+                chat.pending.set(false);
+                chat.apply(view, sent);
+                chat.flush_navigation();
+            });
+        }
+    });
+    let active_label = move || format!("active {}", chat.active_workspace.get());
+    view()
+        .flex_1()
+        .child(nav_stack().flex_1().w_full().child(each(
+            move || routes.get(),
+            crate::route_key,
+            move |route, _| match route.get_untracked() {
+                Route::Home => chat.home_page(routes),
+                Route::Conversation(_) => chat.conversation_page(),
+                Route::Devices => chat.devices_page(),
+            },
+        )))
+        .child(text(active_label).test_id("draft-active"))
+        .child(text(move || log.get()).test_id("draft-log"))
+        .child(button().child(text("Fail Studio")).on_press(move || {
+            fail_next.set(true);
+        }))
+        .child(button().child(text("Many folders")).on_press(move || {
+            chat.workspaces.set(
+                (1..=12)
+                    .map(|id| Workspace {
+                        id,
+                        name: format!("Folder {id}"),
+                        icon: None,
+                        sessions: Vec::new(),
+                        truncated: false,
+                    })
+                    .collect(),
+            );
+            chat.active_workspace.set(1);
+            chat.workspace.set("Folder 1".into());
+        }))
+}
+
+fn start_draft() -> Headless {
+    let mut config = EngineConfig::new(nsh_testing::windowed_root::<DraftFlow>());
+    config.environment.color_scheme = ColorScheme::Light;
+    config.environment.reduce_motion = true;
+    config.viewport = Size::new(px(390.), px(844.));
+    let mut app = Headless::start(config).unwrap();
+    app.wait_for("id:chat-new").unwrap();
+    app
+}
+
 #[test]
-fn new_session_chooses_an_agent_or_starts_the_only_one() -> Result<(), String> {
-    let mut app = start(ColorScheme::Light, 1.);
-    app.press("role:button[New session]")?;
-    app.wait_for("id:chat-agent-future")?;
-    app.press("id:chat-agent-other >> text:Other Agent")?;
-    app.wait_for("Created other")?;
-    assert!(!app.screen().enabled("id:chat-new")?);
-    let mut app = start(ColorScheme::Dark, 1.);
-    app.press("One")?;
+fn new_session_opens_draft_chat_and_switches_workspace_and_agent_preserving_text()
+-> Result<(), String> {
+    let mut app = start_draft();
     app.press("id:chat-new")?;
-    app.wait_for("Created future")?;
-    let mut app = start(ColorScheme::Dark, 1.);
-    app.press("Empty")?;
-    app.wait_for("No sessions yet")?;
-    app.press("None")?;
-    app.wait_for("text:/Install and enable an agent/")?;
-    assert!(!app.screen().enabled("id:chat-new")?);
+    app.wait_for("id:chat-draft-selectors")?;
+    app.wait_for("text:Demo · Future Agent")?;
+    assert_eq!(
+        app.screen()
+            .accessibility(Some("id:chat-draft-workspace"))?
+            .unwrap()
+            .name,
+        "Workspace: Demo"
+    );
+    assert_eq!(
+        app.screen()
+            .accessibility(Some("id:chat-draft-agent"))?
+            .unwrap()
+            .name,
+        "Agent: Future Agent"
+    );
+    assert!(app.screen().matches("id:chat-composer")?);
+
+    app.type_text("id:chat-input", "draft text")?;
+    assert_eq!(
+        app.screen().input_text("id:chat-input")?,
+        Some("draft text")
+    );
+    let input_node = app.screen().id("id:chat-input")?;
+
+    // Switch workspace; the typed text and current agent stay, without remounting the page.
+    app.press("id:chat-draft-workspace")?;
+    app.wait_for("id:chat-draft-workspace-picker")?;
+    assert!(app.screen().selected("id:chat-draft-workspace-1")?);
+    app.press("id:chat-draft-workspace-2")?;
+    app.wait_for_gone("id:chat-draft-workspace-picker", Duration::from_secs(2))?;
+    app.wait_for("id:chat-draft-workspace >> text:Studio")?;
+    app.wait_for("text:Studio · Future Agent")?;
+    app.wait_for("active 2")?;
+    assert_eq!(
+        app.screen().input_text("id:chat-input")?,
+        Some("draft text")
+    );
+    assert_eq!(
+        app.screen().id("id:chat-input")?,
+        input_node,
+        "switching workspace must not remount the draft chat page"
+    );
+
+    // Switch agent in the same workspace; the typed text stays.
+    app.press("id:chat-draft-agent")?;
+    app.wait_for("id:chat-draft-agent-picker")?;
+    app.press("id:chat-draft-agent-other")?;
+    app.wait_for_gone("id:chat-draft-agent-picker", Duration::from_secs(2))?;
+    app.wait_for("id:chat-draft-agent >> text:Other Agent")?;
+    app.wait_for("text:Studio · Other Agent")?;
+    assert_eq!(
+        app.screen().input_text("id:chat-input")?,
+        Some("draft text")
+    );
+    assert_eq!(
+        app.screen().id("id:chat-input")?,
+        input_node,
+        "switching agent must not remount the draft chat page"
+    );
+
+    // Sending the first message leaves the draft state, so the selectors disappear.
+    app.press("id:chat-send")?;
+    app.wait_for_gone("id:chat-draft-selectors", Duration::from_secs(2))?;
+    app.wait_for("text:draft text")?;
+    app.wait_for("text:send:102:draft text")?;
+    Ok(())
+}
+
+#[test]
+fn draft_workspace_switch_error_keeps_current_workspace_and_draft() -> Result<(), String> {
+    let mut app = start_draft();
+    app.press("Fail Studio")?;
+    app.press("id:chat-new")?;
+    app.wait_for("id:chat-draft-selectors")?;
+    app.type_text("id:chat-input", "keep me")?;
+
+    app.press("id:chat-draft-workspace")?;
+    app.wait_for("id:chat-draft-workspace-picker")?;
+    app.press("id:chat-draft-workspace-2")?;
+    app.wait_for("Workspace unavailable. Choose another workspace.")?;
+    app.wait_for("active 1")?;
+    assert!(app.screen().matches("id:chat-draft-selectors")?);
+    app.wait_for("id:chat-draft-workspace >> text:Demo")?;
+    assert_eq!(app.screen().input_text("id:chat-input")?, Some("keep me"));
+
+    // The next attempt succeeds and switches the active workspace.
+    app.press("id:chat-draft-workspace")?;
+    app.wait_for("id:chat-draft-workspace-picker")?;
+    app.press("id:chat-draft-workspace-2")?;
+    app.wait_for("id:chat-draft-workspace >> text:Studio")?;
+    app.wait_for("active 2")?;
+    assert_eq!(app.screen().input_text("id:chat-input")?, Some("keep me"));
+    Ok(())
+}
+
+#[test]
+fn draft_workspace_picker_supports_many_workspaces_with_search() -> Result<(), String> {
+    let mut app = start_draft();
+    app.press("Many folders")?;
+    app.press("id:chat-new")?;
+    app.wait_for("id:chat-draft-selectors")?;
+    app.wait_for("id:chat-draft-workspace >> text:Folder 1")?;
+
+    app.press("id:chat-draft-workspace")?;
+    app.wait_for("id:chat-draft-workspace-picker")?;
+    app.wait_for("id:chat-draft-workspace-search")?;
+    assert!(app.screen().selected("id:chat-draft-workspace-1")?);
+    app.type_text("id:chat-draft-workspace-search", "11")?;
+    app.wait_for("id:chat-draft-workspace-11")?;
+    assert!(!app.screen().matches("id:chat-draft-workspace-2")?);
+    app.press("id:chat-draft-workspace-11")?;
+    app.wait_for_gone("id:chat-draft-workspace-picker", Duration::from_secs(2))?;
+    app.wait_for("id:chat-draft-workspace >> text:Folder 11")?;
+    app.wait_for("active 11")?;
+    Ok(())
+}
+
+#[test]
+fn draft_selectors_and_pickers_fit_narrow_dark_zh_large_type() -> Result<(), String> {
+    let mut config = EngineConfig::new(nsh_testing::windowed_root::<DraftFlow>());
+    config.environment.color_scheme = ColorScheme::Dark;
+    config.environment.locale = Locale::parse("zh-CN").unwrap();
+    config.environment.locale_settings.languages =
+        nsh_core::platform::Languages::one(config.environment.locale);
+    config.environment.font_scale = 1.6;
+    config.environment.reduce_motion = true;
+    config.viewport = Size::new(px(320.), px(640.));
+    let mut app = Headless::start(config).map_err(|e| e.to_string())?;
+    app.wait_for("id:chat-new")?;
+    app.press("id:chat-new")?;
+    app.wait_for("id:chat-draft-selectors")?;
+    for selector in ["id:chat-draft-workspace", "id:chat-draft-agent"] {
+        let row = app.screen().layout(selector)?.unwrap();
+        assert!(!row.clipped, "{selector} must not clip: {row:?}");
+        assert!(row.bounds.size.height >= px(48.));
+    }
+    app.press("id:chat-draft-workspace")?;
+    app.wait_for("id:chat-draft-workspace-2")?;
+    let option = app.screen().layout("id:chat-draft-workspace-2")?.unwrap();
+    assert!(
+        !option.clipped,
+        "workspace option must not clip: {option:?}"
+    );
+    assert!(option.bounds.size.height >= px(48.));
+    app.press("id:chat-draft-workspace-close")?;
+    app.wait_for_gone("id:chat-draft-workspace-picker", Duration::from_secs(2))?;
+    app.press("id:chat-draft-agent")?;
+    app.wait_for("id:chat-draft-agent-other")?;
+    let agent = app.screen().layout("id:chat-draft-agent-other")?.unwrap();
+    assert!(!agent.clipped, "agent option must not clip: {agent:?}");
+    assert!(agent.bounds.size.height >= px(48.));
     Ok(())
 }
 
@@ -1101,23 +1463,29 @@ fn online_status_card_shows_connection_and_keeps_search_viewport_stable() -> Res
 }
 
 #[test]
-fn empty_workspace_offers_inline_new_session_for_one_or_many_agents() -> Result<(), String> {
-    // Use workspace 1 emptied via Fixture's Empty button.
+fn empty_workspace_new_session_opens_draft_for_one_or_many_agents() -> Result<(), String> {
     let mut app = start(ColorScheme::Light, 1.);
     app.press("Empty")?;
     app.wait_for("id:chat-new-empty")?;
     app.press("id:chat-new-empty")?;
-    app.wait_for("id:chat-empty-agent-future")?;
-    app.press("id:chat-empty-agent-other")?;
-    app.wait_for("Created other")?;
+    app.wait_for("Created default")?;
 
-    // Single agent starts directly without a menu.
+    // A single agent still starts the same draft flow; the agent picker stays available.
     let mut app = start(ColorScheme::Light, 1.);
     app.press("One")?;
     app.press("Empty")?;
     app.wait_for("id:chat-new-empty")?;
     app.press("id:chat-new-empty")?;
-    app.wait_for("Created future")?;
+    app.wait_for("Created default")?;
+
+    // Single folder and single agent behaves identically.
+    let mut app = start(ColorScheme::Light, 1.);
+    app.press("Single folder")?;
+    app.press("One")?;
+    app.press("Empty")?;
+    app.wait_for("id:chat-new-empty")?;
+    app.press("id:chat-new-empty")?;
+    app.wait_for("Created default")?;
 
     // Clearing a no-match search returns to the empty active workspace.
     let mut app = start(ColorScheme::Light, 1.);
@@ -1210,8 +1578,8 @@ fn empty_workspace_new_session_button_fits_dark_narrow_large_type() -> Result<()
     assert!(!button.clipped, "empty CTA must not clip: {button:?}");
     assert!(button.bounds.size.width >= px(200.));
     assert!(button.bounds.size.height >= px(48.));
-    app.press("id:chat-new-empty")?;
-    app.wait_for("id:chat-empty-agent-future")
+    assert!(app.screen().enabled("id:chat-new-empty")?);
+    Ok(())
 }
 
 #[component]
@@ -1245,6 +1613,7 @@ fn BundledIconFixture() -> impl IntoElement {
             status: Status::Idle,
             writable: index % 2 == 0,
             pinned: false,
+            draft: false,
             updated_at_ms: None,
         })
         .collect();
@@ -1275,19 +1644,78 @@ fn bundled_icons_render_for_all_known_agents_in_rows_and_new_session_picker() ->
             let session_id = index + 1;
             app.wait_for(&format!("id:chat-open-{session_id} >> id:chat-agent-svg"))?;
         }
+    }
+    Ok(())
+}
 
-        app.press("id:chat-new")?;
+#[component]
+fn BundledDraftFixture() -> impl IntoElement {
+    let routes = signal(vec![Route::Home, Route::Conversation(1)]);
+    let chat = Chat::new(routes);
+    chat.phase.set(Phase::Online);
+    chat.workspace.set("Demo".into());
+    chat.active_workspace.set(1);
+    let mut agents: Vec<AgentOption> = peno_provider_icons::PROVIDER_IDS
+        .iter()
+        .map(|id| AgentOption {
+            id: (*id).to_owned(),
+            name: i18n::provider_display_name(id),
+        })
+        .collect();
+    agents.push(AgentOption {
+        id: "future".into(),
+        name: "Future Agent".into(),
+    });
+    chat.agents.set(agents);
+    let first = peno_provider_icons::PROVIDER_IDS[0];
+    chat.current.set(Some(Session {
+        id: 1,
+        title: "New Session".into(),
+        agent: i18n::provider_display_name(first),
+        agent_id: Some(first.to_owned()),
+        status: Status::Idle,
+        writable: true,
+        pinned: false,
+        draft: true,
+        updated_at_ms: None,
+        last_message: None,
+    }));
+    view()
+        .flex_1()
+        .child(nav_stack().flex_1().w_full().child(each(
+            move || routes.get(),
+            crate::route_key,
+            move |route, _| match route.get_untracked() {
+                Route::Conversation(_) => chat.conversation_page(),
+                _ => chat.home_page(routes),
+            },
+        )))
+}
+
+#[test]
+fn bundled_icons_render_for_all_known_agents_in_draft_agent_picker() -> Result<(), String> {
+    for scheme in [ColorScheme::Light, ColorScheme::Dark] {
+        let mut config = EngineConfig::new(nsh_testing::windowed_root::<BundledDraftFixture>());
+        config.environment.color_scheme = scheme;
+        config.environment.reduce_motion = true;
+        config.viewport = Size::new(px(390.), px(844.));
+        let mut app = Headless::start(config).map_err(|e| e.to_string())?;
+        app.wait_for("id:chat-draft-selectors")?;
+        app.press("id:chat-draft-agent")?;
         for id in peno_provider_icons::PROVIDER_IDS {
-            app.wait_for(&format!("id:chat-agent-{id} >> id:chat-agent-svg"))?;
+            app.wait_for(&format!("id:chat-draft-agent-{id} >> id:chat-agent-svg"))?;
         }
-        app.wait_for("id:chat-agent-future")?;
+        app.wait_for("id:chat-draft-agent-future")?;
         assert_eq!(
             app.screen()
-                .count("id:chat-agent-future >> id:chat-agent-svg")?,
+                .count("id:chat-draft-agent-future >> id:chat-agent-svg")?,
             0,
             "an unknown provider ID uses the local fallback, never a wrong logo"
         );
-        assert!(app.screen().matches("id:chat-agent-future >> text:F")?);
+        assert!(
+            app.screen()
+                .matches("id:chat-draft-agent-future >> text:F")?
+        );
     }
     Ok(())
 }

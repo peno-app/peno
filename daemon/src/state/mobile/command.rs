@@ -202,6 +202,49 @@ impl SharedWorkspace {
             self.incoming.borrow_mut().clear();
             return sessions(store, target);
         }
+        if let Command::New {
+            agent,
+            workspace: target_id,
+        } = &command
+        {
+            self.incoming.borrow_mut().clear();
+            let target = match target_id {
+                Some(id) => store.workspace_by_id(*id),
+                None => store.workspace_by_id(self.id),
+            }
+            .filter(|workspace| workspace.bot_owner.is_none());
+            let Some(workspace) = target else {
+                // Do not move the link's selection when the requested target is gone.
+                return MISSING;
+            };
+            let kind = match agent.as_deref() {
+                None => new_agent(store),
+                Some(id) => {
+                    ProviderKind::from_name(id).filter(|&kind| store.is_agent_available(kind))
+                }
+            };
+            let Some(kind) = kind else {
+                return View::Error {
+                    reason: Problem::NoAgent,
+                };
+            };
+            if workspace.id != self.id
+                && let Some(previous) = store.workspace_by_id(self.id)
+            {
+                // Leaving a workspace for a new-session target drops its untouched empty drafts;
+                // a draft with desktop composer content is kept.
+                store.discard_empty_drafts_except(previous, None);
+            }
+            let entry = store.new_session_in(workspace, kind);
+            if entry.model.meta.get_untracked().provider != kind {
+                store.set_session_provider(entry.id, kind);
+            }
+            let session = entry.id;
+            self.id = workspace.id;
+            self.open = Some(session);
+            store.ensure_models_loaded(session);
+            return self.snapshot(store);
+        }
         let Some(workspace) = store.workspace_by_id(self.id) else {
             return MISSING;
         };
@@ -223,26 +266,8 @@ impl SharedWorkspace {
                 self.open = None;
                 self.incoming.borrow_mut().clear();
             }
-            Command::New { agent } => {
-                self.incoming.borrow_mut().clear();
-                let kind = match agent.as_deref() {
-                    None => new_agent(store),
-                    Some(id) => {
-                        ProviderKind::from_name(id).filter(|&kind| store.is_agent_available(kind))
-                    }
-                };
-                let Some(kind) = kind else {
-                    return View::Error {
-                        reason: Problem::NoAgent,
-                    };
-                };
-                let entry = store.new_session_in(workspace, kind);
-                if entry.model.meta.get_untracked().provider != kind {
-                    store.set_session_provider(entry.id, kind);
-                }
-                let session = entry.id;
-                self.open = Some(session);
-                store.ensure_models_loaded(session);
+            Command::New { .. } => {
+                unreachable!("new session is handled before session commands")
             }
             Command::Open { session } => {
                 self.incoming.borrow_mut().clear();

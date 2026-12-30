@@ -275,6 +275,7 @@ mod tests {
             status: Status::Idle,
             writable: true,
             pinned: false,
+            draft: false,
             updated_at_ms: Some(123),
             last_message: Some("preview".into()),
         }

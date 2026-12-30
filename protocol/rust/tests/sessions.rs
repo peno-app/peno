@@ -272,6 +272,12 @@ fn session_activity_is_optional_and_unsigned() {
     assert_eq!(legacy.updated_at_ms, None);
     assert_eq!(legacy.agent_id, None);
     assert_eq!(legacy.last_message, None);
+    assert!(!legacy.draft);
+    let mut draft_row = row.clone();
+    draft_row["draft"] = Value::from(true);
+    let draft: Session = serde_json::from_value(draft_row).unwrap();
+    assert!(draft.draft);
+    assert_eq!(serde_json::to_value(&legacy).unwrap(), row);
     let mut invalid = row.clone();
     invalid["last_message"] = Value::from(5);
     assert!(serde_json::from_value::<Session>(invalid).is_err());
@@ -286,6 +292,9 @@ fn queries_reject_unexpected_fields_and_bad_commands() {
         r#"{"id":1,"command":{"type":"list"},"extra":true}"#,
         r#"{"id":1,"command":{"type":"list","session":7}}"#,
         r#"{"id":1,"command":{"type":"new","agent":5}}"#,
+        r#"{"id":1,"command":{"type":"new","agent":"codex","workspace":"studio"}}"#,
+        r#"{"id":1,"command":{"type":"new","agent":"codex","workspace":-1}}"#,
+        r#"{"id":1,"command":{"type":"new","agent":"codex","workspace":1.5}}"#,
         r#"{"id":1,"command":{"type":"open","session":-1}}"#,
         r#"{"id":1,"command":{"type":"send","session":7}}"#,
         r#"{"id":1,"command":{"type":"delete"}}"#,
@@ -423,6 +432,45 @@ fn latency_frames_round_trip_strictly() {
             "HostOut accepted {invalid}"
         );
     }
+}
+
+#[test]
+fn new_workspace_is_optional_and_omitted_when_none() {
+    use peno_protocol::app::Command;
+    let legacy: Query =
+        serde_json::from_str(r#"{"id":1,"command":{"type":"new","agent":"codex"}}"#).unwrap();
+    let Query { command, .. } = &legacy;
+    assert!(matches!(
+        command,
+        Command::New {
+            workspace: None,
+            ..
+        }
+    ));
+    let explicit_null: Query = serde_json::from_str(
+        r#"{"id":1,"command":{"type":"new","agent":"codex","workspace":null}}"#,
+    )
+    .unwrap();
+    assert_eq!(explicit_null, legacy);
+    assert_eq!(
+        serde_json::to_value(&legacy).unwrap(),
+        serde_json::json!({"id":1,"command":{"type":"new","agent":"codex"}})
+    );
+
+    let targeted: Query =
+        serde_json::from_str(r#"{"id":2,"command":{"type":"new","agent":"codex","workspace":2}}"#)
+            .unwrap();
+    assert!(matches!(
+        &targeted.command,
+        Command::New {
+            workspace: Some(2),
+            ..
+        }
+    ));
+    assert_eq!(
+        serde_json::to_value(&targeted).unwrap(),
+        serde_json::json!({"id":2,"command":{"type":"new","agent":"codex","workspace":2}})
+    );
 }
 
 #[test]

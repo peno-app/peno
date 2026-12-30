@@ -323,6 +323,7 @@ mod tests {
             status: Status::Idle,
             writable: true,
             pinned: false,
+            draft: false,
             updated_at_ms: None,
         }));
         let (tx, mut rx) = mpsc::channel(1);
@@ -449,6 +450,7 @@ mod tests {
                 status: Status::Idle,
                 writable: true,
                 pinned: false,
+                draft: false,
                 updated_at_ms: None,
             }));
             let (tx, mut rx) = mpsc::channel(1);
@@ -470,6 +472,7 @@ mod tests {
                                         status: Status::Running,
                                         writable: true,
                                         pinned: false,
+                                        draft: false,
                                         updated_at_ms: None,
                                     },
                                     messages: vec![Message::User {

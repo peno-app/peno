@@ -4,7 +4,7 @@ use nsh_testing::Headless;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 // Bump together with view_reset_fields! when adding resettable view state.
-const EXPECTED_VIEW_RESET_FIELD_COUNT: usize = 36;
+const EXPECTED_VIEW_RESET_FIELD_COUNT: usize = 39;
 
 static RESET_TEST_OUTCOME: std::sync::Mutex<Option<Result<(), String>>> =
     std::sync::Mutex::new(None);
@@ -18,6 +18,7 @@ fn dirty_session() -> Session {
         status: Status::Running,
         writable: true,
         pinned: true,
+        draft: false,
         updated_at_ms: Some(1234),
         last_message: Some("dirty preview".into()),
     }
@@ -59,6 +60,9 @@ fn populate_dirty_view_state(chat: Chat) {
     chat.workspace_state_initialized.replace(true);
     chat.workspace_expanded.set(HashSet::from([3]));
     chat.workspace_settings.set(Some(3));
+    chat.new_session_workspace.set(Some(3));
+    chat.draft_picker.set(Some(DraftPicker::Workspace));
+    chat.preserve_draft_on_open.replace(true);
 
     // Also covered by reset_index() and set_conversation_route(None).
     chat.workspace_target.replace(Some((3, 70)));
@@ -167,6 +171,12 @@ fn reset_view_restores_declared_view_defaults() {
             assert!(chat.workspace_state_initialized.get());
             assert!(chat.workspace_expanded.get_untracked().contains(&3));
             assert_eq!(chat.workspace_settings.get_untracked(), Some(3));
+            assert_eq!(chat.new_session_workspace.get_untracked(), Some(3));
+            assert_eq!(
+                chat.draft_picker.get_untracked(),
+                Some(DraftPicker::Workspace)
+            );
+            assert!(chat.preserve_draft_on_open.get());
             assert!(chat.pending_open.get().is_some());
             assert!(chat.opening_new.get());
             assert!(chat.refresh.get());
@@ -224,6 +234,9 @@ fn reset_view_restores_declared_view_defaults() {
         assert!(!chat.workspace_state_initialized.get());
         assert!(chat.workspace_expanded.get_untracked().is_empty());
         assert_eq!(chat.workspace_settings.get_untracked(), None);
+        assert_eq!(chat.new_session_workspace.get_untracked(), None);
+        assert_eq!(chat.draft_picker.get_untracked(), None);
+        assert!(!chat.preserve_draft_on_open.get());
         assert_eq!(chat.current.get_untracked(), None);
         assert!(chat.messages.get_untracked().is_empty());
         assert!(!chat.directory_from_cache.get_untracked());
@@ -276,6 +289,9 @@ fn reset_view_restores_declared_view_defaults() {
             "workspace_state_initialized",
             "workspace_expanded",
             "workspace_settings",
+            "new_session_workspace",
+            "draft_picker",
+            "preserve_draft_on_open",
             "current",
             "messages",
             "directory_from_cache",

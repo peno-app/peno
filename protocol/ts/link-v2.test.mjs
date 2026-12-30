@@ -131,6 +131,10 @@ test("app v2 fixtures satisfy the wire types and round-trip", async () => {
     const workspaceIconUploadIncomplete: Wire.Query = { id: 7, command: { type: "set_workspace_icon_image", workspace: 2 } };
     // @ts-expect-error Unknown workspace icon kind.
     const badWorkspaceIcon: Wire.Workspace = { id: 2, name: "Studio", icon: { kind: "remote", hash: "x" }, sessions: [], truncated: false };
+    // @ts-expect-error Workspace target for new must be a numeric workspace id.
+    const badNewWorkspace: Wire.Query = { id: 1, command: { type: "new", agent: "codex", workspace: "2" } };
+    const newInWorkspace: Wire.Query = { id: 2, command: { type: "new", agent: "codex", workspace: 2 } };
+    const newInSelectedWorkspace: Wire.Query = { id: 3, command: { type: "new", agent: null, workspace: null } };
     // @ts-expect-error Send requires text.
     const incomplete: Wire.Query = { id: 1, command: { type: "send", session: 7 } };
     // @ts-expect-error Respond requires a decision.

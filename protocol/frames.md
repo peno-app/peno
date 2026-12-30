@@ -328,8 +328,21 @@ discards partial state and triggers a fresh directory request rather than a disc
 opening a row in another group. It does not narrow the directory subscription. Selection is kept in
 host memory across reconnects on the same daemon and resets to the first open workspace after a
 daemon restart. `list` returns to the selected workspace, `open` takes a numeric `session`, `new`
-creates one with an optional `agent` id from the advertised agents (default when omitted), and
-`send` takes the open `session` and nonblank `text` (up to 16 KiB). When the session is not idle,
+creates one with an optional `agent` id from the advertised agents (default when omitted) and an
+optional `workspace` id selecting an existing open non-bot workspace on the host (the link's selected
+workspace when omitted or null). `new` with `workspace` verifies the target workspace still exists
+and is non-bot (returning `error` with `missing` otherwise, without changing the link's selected
+workspace), creates the session there, makes that workspace the link's selected workspace, and opens
+and returns its `conversation` view; the desktop window's own active workspace is not changed. The
+phone omits `workspace` when creating in the link's current workspace, so that path stays compatible
+with older daemons; older daemons reject `new` frames carrying `workspace` (`deny_unknown_fields`), so
+upgrade the daemon and mobile app together for cross-workspace creation. `new` may also be sent
+repeatedly on an untouched draft to switch its agent or workspace: the host reuses or replaces the
+workspace's empty draft and returns the resulting `conversation` with the new session. A session row
+carries `draft: true` when it is an untouched draft with no user message yet (omitted otherwise);
+the phone shows workspace and agent selectors on that draft's initial chat page and hides them once
+the first message is sent or the draft is no longer untouched. `send` takes the open
+`session` and nonblank `text` (up to 16 KiB). When the session is not idle,
 text-only `send` queues the prompt for dispatch after the active turn finishes (up to 8 queued
 prompts, shared with desktop queue actions and including attachment prompts). `stop` takes the open
 `session` and interrupts its active turn, denying any pending approval first; it also pauses a
@@ -348,7 +361,8 @@ of turn status or tool approval mode. The host offers the same agents for `new` 
 including agents without a permission selector. Prompts use the session's current permission mode;
 they do not switch it to `ask`. An unavailable agent leaves history readable but returns `read_only`
 for sends, skills and permission mode changes. Session commands remain scoped to the selected
-workspace, even when summaries for other workspaces are visible.
+workspace, even when summaries for other workspaces are visible, except `new` with an explicit
+`workspace`, which targets and selects that workspace before opening the new session.
 
 Desktop sends `{reply, view}`. `reply` echoes the request ID or is zero for initial and changed
 snapshots. The mobile client scopes multiple saved desktop pairings and drafts locally.

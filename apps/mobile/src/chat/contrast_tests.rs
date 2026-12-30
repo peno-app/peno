@@ -158,6 +158,7 @@ fn build_ui(
                     status: Status::Running,
                     writable: true,
                     pinned: false,
+                    draft: false,
                     updated_at_ms: Some(1_700_000_000_000),
                 },
                 Session {
@@ -169,6 +170,7 @@ fn build_ui(
                     status: Status::Approval,
                     writable: true,
                     pinned: false,
+                    draft: false,
                     updated_at_ms: Some(1_700_000_000_000),
                 },
                 Session {
@@ -180,6 +182,7 @@ fn build_ui(
                     status: Status::Idle,
                     writable: false,
                     pinned: true,
+                    draft: false,
                     updated_at_ms: Some(1_700_000_000_000),
                 },
             ]
@@ -203,6 +206,7 @@ fn build_ui(
             },
             writable: true,
             pinned: false,
+            draft: false,
             updated_at_ms: None,
         }));
         if !approval {

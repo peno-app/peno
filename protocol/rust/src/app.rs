@@ -61,6 +61,9 @@ pub enum Command {
     New {
         #[serde(default)]
         agent: Option<String>,
+        /// Existing non-bot workspace on the host; omitted creates in the link's selected workspace.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        workspace: Option<u64>,
     },
     Send {
         session: u64,
@@ -459,6 +462,10 @@ pub struct Session {
     /// Single-line user or assistant message preview, only in session lists.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_message: Option<String>,
+    /// Untouched draft session: no user message yet, so the phone may still switch
+    /// its workspace and agent before the first send.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub draft: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

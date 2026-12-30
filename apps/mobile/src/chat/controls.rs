@@ -631,6 +631,7 @@ mod tests {
             status: Status::Idle,
             writable: true,
             pinned: false,
+            draft: false,
             updated_at_ms: None,
         }));
         chat.controls.set(SessionControls {
@@ -715,6 +716,7 @@ mod tests {
                 status: Status::Idle,
                 writable: true,
                 pinned: false,
+                draft: false,
                 updated_at_ms: None,
             }));
             chat.controls.set(SessionControls {
@@ -824,6 +826,7 @@ mod tests {
                 status: Status::Idle,
                 writable: true,
                 pinned: false,
+                draft: false,
                 updated_at_ms: None,
             }));
             chat.capabilities.update(|c| c.manage = true);

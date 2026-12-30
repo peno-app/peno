@@ -599,6 +599,7 @@ mod tests {
             last_message: None,
             status: Status::Idle,
             pinned: false,
+            draft: false,
             updated_at_ms: None,
             writable: true,
         })));

@@ -7,6 +7,9 @@ impl Chat {
         self.pending_open.replace(None);
         self.pending_usage.set(Vec::new());
         self.workspace_settings.set(None);
+        self.new_session_workspace.set(None);
+        self.draft_picker.set(None);
+        self.preserve_draft_on_open.replace(false);
         self.workspace_icon_queue.replace(Vec::new());
         self.workspace_icon_attempted.replace(HashSet::new());
         self.workspace_icon_upload.replace(None);
@@ -152,6 +155,7 @@ impl Chat {
             self.queued.set(Vec::new());
             self.controls.set(empty_controls());
             self.sheet_open.set(false);
+            self.draft_picker.set(None);
             self.follow_animated.set(false);
         }
         // Placeholder session metadata renders the header and loading state
@@ -387,11 +391,14 @@ impl Chat {
                 truncated,
                 capabilities,
             } => {
+                let opening = self.opening_new.replace(false);
                 // Ignore unsolicited conversation frames for a different session
                 // (e.g. the previous conversation's ticker push arriving late).
-                if self
-                    .conversation_route_id()
-                    .is_some_and(|id| id != session.id)
+                // A reply to our own draft switch is expected to carry a new session id.
+                if !opening
+                    && self
+                        .conversation_route_id()
+                        .is_some_and(|id| id != session.id)
                 {
                     return;
                 }
@@ -410,7 +417,18 @@ impl Chat {
                 self.queued.set(queued);
                 self.controls.set(*controls);
                 let previous = self.current.get_untracked();
-                let opening = self.opening_new.replace(false);
+                let preserve_draft = self.preserve_draft_on_open.replace(false);
+                let target_workspace = self.new_session_workspace.get_untracked();
+                if opening
+                    && let Some(ws_id) = target_workspace
+                    && let Some(name) = self.workspaces.with_untracked(|items| {
+                        items.iter().find(|w| w.id == ws_id).map(|w| w.name.clone())
+                    })
+                {
+                    self.active_workspace.set(ws_id);
+                    self.workspace.set(name);
+                    self.new_session_workspace.set(None);
+                }
                 if sent
                     || previous
                         .as_ref()
@@ -419,29 +437,59 @@ impl Chat {
                     self.skills.set(Default::default());
                 }
                 if previous.as_ref().map(|s| s.id) != Some(session.id) {
-                    self.draft.set(
-                        self.drafts
-                            .with(|drafts| drafts.get(&session.id).cloned().unwrap_or_default()),
-                    );
-                    self.attachments.set(
-                        self.file_drafts
-                            .with(|drafts| drafts.get(&session.id).cloned().unwrap_or_default()),
-                    );
-                    self.attach_sheet_open.set(false);
-                    self.pending_pick.replace(None);
-                    self.picking.set(false);
-                    self.voice.stop_for_navigation();
-                    self.messages.set(messages);
-                    self.expanded.set(Default::default());
-                    self.has_more.set(has_more);
-                    self.truncated.set(truncated);
-                    self.sheet_open.set(false);
-                    self.composer_height.set(px(44.));
-                    self.follow_animated.set(false);
-                    // Enter a freshly created session even from the list; a late
-                    // ticker frame must not pull a user back into an old one.
-                    if self.conversation_route_id().is_some() || opening {
-                        self.set_conversation_route(Some(session.id));
+                    if preserve_draft {
+                        // Switching a draft's workspace or agent keeps the same mounted chat page:
+                        // retain typed text, files, composer height and scroll state, only moving
+                        // the saved draft to the replacement session id.
+                        let text = self.draft.get_untracked();
+                        self.drafts.with(|drafts| {
+                            if text.is_empty() {
+                                drafts.remove(&session.id);
+                            } else {
+                                drafts.insert(session.id, text);
+                            }
+                        });
+                        let files = self.attachments.get_untracked();
+                        self.file_drafts.with(|drafts| {
+                            if files.is_empty() {
+                                drafts.remove(&session.id);
+                            } else {
+                                drafts.insert(session.id, files);
+                            }
+                        });
+                        self.messages.set(messages);
+                        self.has_more.set(has_more);
+                        self.truncated.set(truncated);
+                        if self.conversation_route_id().is_some() || opening {
+                            self.set_conversation_route(Some(session.id));
+                        }
+                    } else {
+                        self.draft.set(
+                            self.drafts.with(|drafts| {
+                                drafts.get(&session.id).cloned().unwrap_or_default()
+                            }),
+                        );
+                        self.attachments.set(
+                            self.file_drafts.with(|drafts| {
+                                drafts.get(&session.id).cloned().unwrap_or_default()
+                            }),
+                        );
+                        self.attach_sheet_open.set(false);
+                        self.pending_pick.replace(None);
+                        self.picking.set(false);
+                        self.voice.stop_for_navigation();
+                        self.messages.set(messages);
+                        self.expanded.set(Default::default());
+                        self.has_more.set(has_more);
+                        self.truncated.set(truncated);
+                        self.sheet_open.set(false);
+                        self.composer_height.set(px(44.));
+                        self.follow_animated.set(false);
+                        // Enter a freshly created session even from the list; a late
+                        // ticker frame must not pull a user back into an old one.
+                        if self.conversation_route_id().is_some() || opening {
+                            self.set_conversation_route(Some(session.id));
+                        }
                     }
                 } else {
                     let old_first = self
@@ -529,14 +577,18 @@ impl Chat {
                 self.apply_workspace_icon(workspace, hash, mime, data);
             }
             View::Error { reason } => {
-                self.opening_new.replace(false);
+                let opening_new = self.opening_new.replace(false);
+                self.preserve_draft_on_open.replace(false);
+                self.new_session_workspace.set(None);
                 let switching = self.workspace_target.replace(None).is_some();
                 self.pending_open.replace(None);
-                self.error.set(if switching && reason == Problem::Missing {
-                    i18n::workspace_unavailable().to_owned()
-                } else {
-                    request_error(reason).to_owned()
-                });
+                self.error.set(
+                    if (switching || opening_new) && reason == Problem::Missing {
+                        i18n::workspace_unavailable().to_owned()
+                    } else {
+                        request_error(reason).to_owned()
+                    },
+                );
                 // Stay on an optimistically opened conversation page so the error
                 // is visible; Back pops normally without being forced.
             }

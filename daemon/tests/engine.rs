@@ -615,6 +615,211 @@ async fn mobile_workspace_settings_update_and_remove() {
 }
 
 #[tokio::test]
+async fn mobile_new_session_can_target_an_existing_workspace() {
+    let dir = temp_dir("mobile-new-in-workspace");
+    for name in ["first", "second"] {
+        std::fs::create_dir_all(dir.join(name)).unwrap();
+    }
+    let _env = configure_fakes(&dir, &dir.join("fake.log")).await;
+    let engine = EngineHandle::spawn(dir.to_path_buf()).unwrap();
+    for name in ["first", "second"] {
+        engine
+            .call(
+                "add_workspace".into(),
+                json!({ "path": dir.join(name).to_string_lossy() }),
+            )
+            .await
+            .unwrap()
+            .result
+            .unwrap();
+    }
+    let initial = engine.latest().await.unwrap();
+    let first = initial.workspaces[0].id;
+    let second = initial.workspaces[1].id;
+    engine
+        .call(
+            "new_session_in_workspace".into(),
+            json!({ "workspace": first }),
+        )
+        .await
+        .unwrap()
+        .result
+        .unwrap();
+    let desktop = engine.latest().await.unwrap();
+    assert_eq!(desktop.active_workspace, Some(0));
+
+    let directory = engine
+        .mobile_command(1, PhoneCommand::Workspaces {})
+        .await
+        .unwrap();
+    assert!(matches!(
+        directory.view,
+        View::Workspaces { active, .. } if active == first
+    ));
+
+    // Create directly in an empty second workspace without selecting it first.
+    let created = engine
+        .mobile_command(
+            1,
+            PhoneCommand::New {
+                agent: Some("claude".into()),
+                workspace: Some(second),
+            },
+        )
+        .await
+        .unwrap();
+    let created_session = match created.view {
+        View::Conversation { session, .. } => {
+            assert_eq!(session.agent_id.as_deref(), Some("claude"));
+            assert!(session.draft, "a new untouched session is a draft");
+            session.id
+        }
+        other => panic!("expected conversation view, got {other:?}"),
+    };
+
+    // The phone link moved to the target workspace, while the desktop window did not.
+    let directory = engine
+        .mobile_command(1, PhoneCommand::Workspaces {})
+        .await
+        .unwrap();
+    let View::Workspaces {
+        active, workspaces, ..
+    } = directory.view
+    else {
+        panic!("expected workspace directory");
+    };
+    assert_eq!(active, second);
+    let first_group = workspaces.iter().find(|w| w.id == first).unwrap();
+    let second_group = workspaces.iter().find(|w| w.id == second).unwrap();
+    assert!(!first_group.sessions.iter().any(|s| s.id == created_session));
+    assert!(
+        second_group
+            .sessions
+            .iter()
+            .any(|s| s.id == created_session)
+    );
+    assert_eq!(engine.latest().await.unwrap().active_workspace, Some(0));
+
+    // Switching agent on an untouched draft replaces it in place and keeps draft=true.
+    let switched = engine
+        .mobile_command(
+            1,
+            PhoneCommand::New {
+                agent: Some("pi".into()),
+                workspace: Some(second),
+            },
+        )
+        .await
+        .unwrap();
+    let switched_session = match switched.view {
+        View::Conversation { session, .. } => {
+            assert_eq!(session.agent_id.as_deref(), Some("pi"));
+            assert!(session.draft);
+            assert_ne!(session.id, created_session);
+            session.id
+        }
+        other => panic!("expected conversation view, got {other:?}"),
+    };
+    let directory = engine
+        .mobile_command(1, PhoneCommand::Workspaces {})
+        .await
+        .unwrap();
+    let View::Workspaces { workspaces, .. } = directory.view else {
+        panic!("expected workspace directory");
+    };
+    let second_group = workspaces.iter().find(|w| w.id == second).unwrap();
+    assert!(
+        second_group
+            .sessions
+            .iter()
+            .any(|s| s.id == switched_session && s.draft)
+    );
+    assert!(
+        !second_group
+            .sessions
+            .iter()
+            .any(|s| s.id == created_session),
+        "the replaced empty draft must not linger"
+    );
+    let created_session = switched_session;
+
+    // A missing target returns `missing` and leaves the open session and link selection intact.
+    engine
+        .mobile_command(
+            1,
+            PhoneCommand::Open {
+                session: created_session,
+            },
+        )
+        .await
+        .unwrap();
+    let missing = engine
+        .mobile_command(
+            1,
+            PhoneCommand::New {
+                agent: Some("claude".into()),
+                workspace: Some(999_999),
+            },
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        missing.view,
+        View::Error {
+            reason: peno_protocol::app::Problem::Missing
+        }
+    ));
+
+    // A failed target leaves the link's currently open session untouched.
+    assert!(matches!(
+        engine.mobile_snapshot(1).await,
+        Some(View::Conversation { session, .. }) if session.id == created_session
+    ));
+
+    // Omitted workspace still creates in the link's selected workspace (now `second`).
+    let _ = engine
+        .mobile_command(1, PhoneCommand::Workspaces {})
+        .await
+        .unwrap();
+    let defaulted = engine
+        .mobile_command(
+            1,
+            PhoneCommand::New {
+                agent: Some("claude".into()),
+                workspace: None,
+            },
+        )
+        .await
+        .unwrap();
+    let defaulted_session = match defaulted.view {
+        View::Conversation { session, .. } => session.id,
+        other => panic!("expected conversation view, got {other:?}"),
+    };
+    let directory = engine
+        .mobile_command(1, PhoneCommand::Workspaces {})
+        .await
+        .unwrap();
+    let View::Workspaces { workspaces, .. } = directory.view else {
+        panic!("expected workspace directory");
+    };
+    let first_group = workspaces.iter().find(|w| w.id == first).unwrap();
+    let second_group = workspaces.iter().find(|w| w.id == second).unwrap();
+    assert!(
+        second_group
+            .sessions
+            .iter()
+            .any(|s| s.id == defaulted_session)
+    );
+    assert!(
+        !first_group
+            .sessions
+            .iter()
+            .any(|s| s.id == defaulted_session)
+    );
+    assert_eq!(engine.latest().await.unwrap().active_workspace, Some(0));
+}
+
+#[tokio::test]
 async fn mobile_commands_dispatch_against_daemon_without_desktop() {
     let dir = temp_dir("mobile");
     let project = dir.join("project");
@@ -663,7 +868,13 @@ async fn mobile_commands_dispatch_against_daemon_without_desktop() {
     assert!(sessions.iter().any(|session| session.writable));
 
     let created = engine
-        .mobile_command(1, PhoneCommand::New { agent: None })
+        .mobile_command(
+            1,
+            PhoneCommand::New {
+                agent: None,
+                workspace: None,
+            },
+        )
         .await
         .unwrap()
         .view;
@@ -676,6 +887,7 @@ async fn mobile_commands_dispatch_against_daemon_without_desktop() {
         panic!("expected conversation view");
     };
     assert!(capabilities.queue);
+    assert!(session.draft, "a new session starts as an untouched draft");
     // A desktop mode change must not revoke the phone's access or be reset on send.
     for mode in ["ask", "accept-edits", "auto", "full-access"] {
         engine
@@ -753,6 +965,10 @@ async fn mobile_commands_dispatch_against_daemon_without_desktop() {
     let row = sessions.iter().find(|row| row.id == session.id).unwrap();
     assert_eq!(row.last_message.as_deref(), Some("Hello, I'm fake claude."));
     assert!(row.writable);
+    assert!(
+        !row.draft,
+        "sending the first message clears the draft flag"
+    );
     assert!(!truncated);
 
     // An unavailable agent still exposes history, but rejects stale phone sends.
@@ -803,6 +1019,7 @@ async fn mobile_commands_dispatch_against_daemon_without_desktop() {
             1,
             PhoneCommand::New {
                 agent: Some("pi".into()),
+                workspace: None,
             },
         )
         .await

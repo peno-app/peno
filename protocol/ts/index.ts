@@ -144,7 +144,7 @@ export type Command =
   | { type: "load_workspace_icon"; workspace: number; hash: string }
   | { type: "remove_workspace"; workspace: number }
   | { type: "open"; session: number }
-  | { type: "new"; agent?: string | null }
+  | { type: "new"; agent?: string | null; workspace?: number | null }
   | { type: "send"; session: number; text: string; picked_skill?: string | null }
   | { type: "send_attachments"; session: number; text?: string; attachments: AttachmentMeta[] }
   | { type: "stop"; session: number }
@@ -316,6 +316,7 @@ export type Session = {
   pinned: boolean;
   updated_at_ms?: number;
   last_message?: string;
+  draft?: boolean;
 };
 
 export type Status = "loading" | "idle" | "running" | "approval";

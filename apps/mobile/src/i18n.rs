@@ -573,10 +573,6 @@ pub fn connection_route_label(relay_url: &str) -> &'static str {
     }
 }
 
-pub fn new_session_empty_action() -> &'static str {
-    tr("Choose an agent for the new session", "为新会话选择智能体")
-}
-
 pub fn new_session_empty_hint() -> &'static str {
     tr(
         "Start a session to let an agent work in this workspace.",
@@ -651,6 +647,10 @@ pub fn session_count(count: usize, truncated: bool) -> String {
     }
 }
 
+pub fn workspace() -> &'static str {
+    tr("Workspace", "工作区")
+}
+
 pub fn workspace_label(name: &str, sessions: Option<&str>) -> String {
     [Some(name), sessions]
         .into_iter()
@@ -701,6 +701,26 @@ pub fn new_session() -> &'static str {
 
 pub fn default_agent() -> &'static str {
     tr("Default", "默认")
+}
+
+pub fn agent() -> &'static str {
+    tr("Agent", "智能体")
+}
+
+pub fn choose_workspace() -> &'static str {
+    tr("Choose workspace", "选择工作区")
+}
+
+pub fn choose_agent() -> &'static str {
+    tr("Choose agent", "选择智能体")
+}
+
+pub fn search_workspaces() -> &'static str {
+    tr("Search workspaces", "搜索工作区")
+}
+
+pub fn no_matching_workspaces() -> &'static str {
+    tr("No matching workspaces", "没有匹配的工作区")
 }
 
 pub fn empty_session_list(filtering: bool, can_create: bool) -> (&'static str, &'static str) {

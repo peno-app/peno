@@ -84,19 +84,74 @@ impl Chat {
         self.request(command);
     }
 
-    pub(in crate::chat) fn create_session(self, id: &str) {
-        if self.phase.get_untracked() == Phase::Online
-            && self
-                .agents
-                .with_untracked(|agents| agents.iter().any(|agent| agent.id == id))
+    /// Opens a fresh draft chat page in the link's active workspace with the default agent.
+    pub(in crate::chat) fn create_default_session(self) {
+        if self.phase.get_untracked() != Phase::Online || self.agents.with_untracked(Vec::is_empty)
         {
-            self.opening_new.replace(true);
-            self.request(Command::New {
-                agent: Some(id.to_owned()),
-            });
-            if !self.pending.get_untracked() {
-                self.opening_new.replace(false);
-            }
+            return;
+        }
+        self.new_session_workspace.set(None);
+        self.preserve_draft_on_open.replace(false);
+        self.opening_new.replace(true);
+        self.request(Command::New {
+            agent: None,
+            workspace: None,
+        });
+        if !self.pending.get_untracked() {
+            self.opening_new.replace(false);
+        }
+    }
+
+    /// Switches an untouched draft to another workspace while keeping typed text.
+    pub(in crate::chat) fn switch_draft_workspace(self, workspace: u64) {
+        let Some(session) = self.current.get_untracked().filter(|s| s.draft) else {
+            return;
+        };
+        if self.phase.get_untracked() != Phase::Online
+            || self.pending.get_untracked()
+            || !self
+                .workspaces
+                .with_untracked(|list| list.iter().any(|w| w.id == workspace))
+        {
+            return;
+        }
+        let agent = session.agent_id.clone().or_else(|| {
+            self.agents.with_untracked(|agents| {
+                agents
+                    .iter()
+                    .find(|a| a.name == session.agent || a.id == session.agent)
+                    .map(|a| a.id.clone())
+            })
+        });
+        let active = self.active_workspace.get_untracked();
+        // Omit `workspace` when targeting the link's current workspace.
+        let wire = (workspace != active).then_some(workspace);
+        self.switch_draft(agent, wire, Some(workspace));
+    }
+
+    /// Switches an untouched draft to another agent in its current workspace, keeping typed text.
+    pub(in crate::chat) fn switch_draft_agent(self, agent: String) {
+        if !self.current.get_untracked().is_some_and(|s| s.draft)
+            || self.phase.get_untracked() != Phase::Online
+            || self.pending.get_untracked()
+            || !self
+                .agents
+                .with_untracked(|agents| agents.iter().any(|a| a.id == agent))
+        {
+            return;
+        }
+        self.switch_draft(Some(agent), None, None);
+    }
+
+    fn switch_draft(self, agent: Option<String>, workspace: Option<u64>, target: Option<u64>) {
+        self.error.set(String::new());
+        self.new_session_workspace.set(target);
+        self.preserve_draft_on_open.replace(true);
+        self.opening_new.replace(true);
+        self.request(Command::New { agent, workspace });
+        if !self.pending.get_untracked() {
+            self.opening_new.replace(false);
+            self.preserve_draft_on_open.replace(false);
         }
     }
 
@@ -363,6 +418,7 @@ impl Chat {
         self.picking.set(false);
         self.pending_open.replace(None);
         self.workspace_target.replace(None);
+        self.draft_picker.set(None);
         self.set_conversation_route(None);
         dismiss_keyboard();
         self.refresh.replace(true);

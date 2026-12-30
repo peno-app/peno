@@ -368,6 +368,7 @@ impl Chat {
                         .text_center()
                     },
                 ))
+                .child(self.draft_selectors())
                 .child(when(
                     move || {
                         self.phase.get() == Phase::Online && self.writable() && self.has_controls()
@@ -894,6 +895,7 @@ impl Chat {
                     .backdrop_style(|s| s.bg(VIEWER.opacity(0.46)))
                     .child(self.session_sheet()),
             )
+            .child(self.draft_picker_sheet())
     }
 }
 
@@ -918,6 +920,7 @@ mod voice_input_tests {
             status: Status::Idle,
             writable: true,
             pinned: false,
+            draft: false,
             updated_at_ms: None,
         }));
         chat.capabilities.set(Capabilities {

@@ -250,6 +250,7 @@ impl Chat {
                 status: Status::Loading,
                 writable: true,
                 pinned: false,
+                draft: false,
                 updated_at_ms: None,
                 last_message: None,
             };

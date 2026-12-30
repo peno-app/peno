@@ -31,6 +31,7 @@ mod controls;
 mod conversation;
 mod devices;
 use devices::{Devices, Target};
+mod draft_session;
 mod index;
 mod latency;
 mod offline_cache;
@@ -50,6 +51,12 @@ mod contrast_tests;
 
 mod attachments;
 use attachments::{DraftAttachment, PendingPick};
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub(super) enum DraftPicker {
+    Workspace,
+    Agent,
+}
 
 const PUSH_TOKEN_KEY: &str = "push_token_v1";
 const DIAG_KEY: &str = "reconnect_diag_v1";
@@ -200,6 +207,9 @@ pub(super) struct Chat {
     workspace_expanded: Signal<HashSet<u64>>,
     workspace_state_initialized: Stored<bool>,
     workspace_settings: Signal<Option<u64>>,
+    new_session_workspace: Signal<Option<u64>>,
+    draft_picker: Signal<Option<DraftPicker>>,
+    preserve_draft_on_open: Stored<bool>,
     workspace_icon_cache: Signal<HashMap<String, SharedString>>,
     workspace_icon_queue: Stored<Vec<(u64, String)>>,
     workspace_icon_attempted: Stored<HashSet<String>>,
@@ -333,6 +343,9 @@ impl Chat {
             workspace_expanded: signal(HashSet::new()),
             workspace_state_initialized: stored(false),
             workspace_settings: signal(None),
+            new_session_workspace: signal(None),
+            draft_picker: signal(None),
+            preserve_draft_on_open: stored(false),
             workspace_icon_cache: signal(HashMap::new()),
             workspace_icon_queue: stored(Vec::new()),
             workspace_icon_attempted: stored(HashSet::new()),

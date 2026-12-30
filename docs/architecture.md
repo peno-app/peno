@@ -882,7 +882,18 @@ The [NSH mobile client](../README.md#mobile-app) saves multiple desktops and con
 open workspaces using [Link v2 application frames](../protocol/frames.md#application-frames).
 Pairing is not bound to a workspace: the session index lists every open non-bot workspace as
 independent inline disclosures. The host selects the first open workspace as active until the phone
-selects another, retaining that selection across transient reconnects. On first load the phone
+selects another (by opening a session in another group or by choosing a target workspace in `new`),
+retaining that selection across transient reconnects. The new-session entry (the header "+" and an
+empty workspace's action) opens a draft chat page directly with the composer and two inline selectors
+above it: the target workspace and the agent, both defaulting to the link's active workspace and
+desktop default agent. Selecting either sends `new { agent, workspace? }` for the untouched draft
+(reusing/replacing the workspace's empty draft), preserving the phone's typed text and attachments,
+and the link's active workspace follows the chosen target. The selectors disappear once the first
+message is sent and the session is no longer a draft. Workspace pickers show the selected workspace
+first and add a search field when the directory is long; no folder creation is offered. Creating in
+an empty or folded group never depends on opening an existing session there first and never mutates
+the desktop window's active workspace. Omitting `workspace` creates in the link's selected workspace
+as before. On first load the phone
 expands the active workspace and any workspaces with `collapsed: false` in the first desktop
 directory. Later refreshes preserve the phone's local disclosure choices.
 A single `workspaces` request subscribes to summaries for all visible workspaces, including
@@ -899,7 +910,7 @@ The daemon projects each session's provider ID and display name plus the selecta
 it never sends provider icon markup in application frames. Desktop and mobile share the
 `apps/peno-provider-icons` crate, which owns editable `.svg` files embedded at compile time and
 resolves marks by stable provider ID (with an exact official display-name fallback for legacy
-summaries without `agent_id`). The same marks serve the session rows, new-session picker,
+summaries without `agent_id`). The same marks serve the session rows, the draft chat agent picker,
 conversation headers and quota cards without frame-budget or version-skew dependencies.
 The session list uses the icon for agent identity and keeps the name for search and accessibility.
 The subtitle previews the latest user or assistant message. For unopened restored sessions, the
@@ -982,7 +993,7 @@ over local loopback IPC, subscribes to state snapshots and commands; it no longe
 running for sessions or phone control. Mobile link commands dispatch directly against the daemon
 session engine, which checks workspace membership and agent availability, uses the provider-neutral
 history and send paths and sends bounded snapshots (sampled every 160 ms). The phone can create
-sessions with any agent selectable on the desktop. A session stays writable in every supported
+sessions with any agent selectable on the desktop in any open non-bot workspace. A session stays writable in every supported
 permission mode; sending does not change its tool approval policy. The phone shows a warning above
 the composer when actions may run automatically or the agent has no approval controls, and asks for
 confirmation before switching to Full access. Unavailable agents still expose history but cannot
