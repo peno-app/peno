@@ -31,14 +31,14 @@ fn fx_provider_chats_switches_models_effort_and_probes_cleanly() {
     open_session_picker(&mut app);
     choose_agent_default(&mut app, "fx");
     wait_for_picker(&mut app, "Agent: fx");
-    app.wait_for("Permissions: Default permissions").unwrap();
+    app.wait_for("Permissions: Auto-review").unwrap();
     app.wait_until(
         "fx catalog probe and configure opt-in",
         std::time::Duration::from_secs(5),
         |_| {
             let logged = std::fs::read_to_string(&log).unwrap_or_default();
             logged.contains("\"configOptionUpdates\": true")
-                && logged.contains("\"--permission-mode\", \"ask\"")
+                && logged.contains("\"--permission-mode\", \"auto\"")
         },
     )
     .unwrap();
@@ -123,11 +123,11 @@ fn fx_provider_chats_switches_models_effort_and_probes_cleanly() {
 
     let logged = std::fs::read_to_string(&log).unwrap_or_default();
     assert!(
-        logged.contains("\"argv\": [\"acp\", \"--permission-mode\", \"ask\"]"),
+        logged.contains("\"argv\": [\"acp\", \"--permission-mode\", \"auto\"]"),
         "fx launch argv: {logged}"
     );
     assert!(
-        logged.contains("\"fx_permission_mode\": \"ask\"")
+        logged.contains("\"fx_permission_mode\": \"auto\"")
             && logged.contains("\"fx_env_permission_mode\": null")
             && logged.contains("\"fx_env_model\": null")
             && logged.contains("\"fx_env_effort\": null"),
@@ -165,7 +165,7 @@ fn fx_permissions_use_native_modes_and_approval_options() {
     open_session_picker(&mut app);
     choose_agent_default(&mut app, "fx");
     wait_for_picker(&mut app, "Agent: fx");
-    app.wait_for("Permissions: Default permissions").unwrap();
+    app.wait_for("Permissions: Auto-review").unwrap();
 
     // fx advertises ask, auto and full-access natively; no accept-edits mode.
     app.press("id:permission-select").unwrap();
@@ -177,7 +177,8 @@ fn fx_permissions_use_native_modes_and_approval_options() {
         std::time::Duration::from_secs(2),
     )
     .unwrap();
-    app.press_key("escape").unwrap();
+    app.press("id:permission-option-ask").unwrap();
+    app.wait_for("Permissions: Default permissions").unwrap();
 
     // Ask mode prompts; Allow once chooses fx's allow_once option.
     let before = std::fs::read_to_string(&log).unwrap_or_default().len();
@@ -383,6 +384,10 @@ fn fx_restores_history_through_session_load_and_cli_json() {
         app.submit(input_selector()).unwrap();
         app.wait_for("Hello, I'm fake fx.").unwrap();
         app.wait_for("Idle · $0.020").unwrap();
+        app.press("id:permission-select").unwrap();
+        app.wait_for("id:permission-option-ask").unwrap();
+        app.press("id:permission-option-ask").unwrap();
+        app.wait_for("Permissions: Default permissions").unwrap();
         app.type_text(input_selector(), "please write note.txt")
             .unwrap();
         app.submit(input_selector()).unwrap();

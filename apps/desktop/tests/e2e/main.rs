@@ -52,8 +52,8 @@ fn opens_folder_and_streams_a_reply() {
     assert!(!first.contains("--resume"), "first launch argv: {first}");
     assert!(first.contains("--permission-prompt-tool"), "argv: {first}");
     assert!(
-        first.contains("\"--permission-mode\"") && first.contains("\"default\""),
-        "default ask permission mode: {first}"
+        first.contains("\"--permission-mode\"") && first.contains("\"auto\""),
+        "default auto permission mode: {first}"
     );
 }
 
@@ -226,12 +226,16 @@ fn permission_allow_runs_tool_and_deny_cancels() {
     app.press("Open Folder").unwrap();
     app.wait_for("New Session").unwrap();
 
-    // 1) Allow once. The default permission mode is Ask for approval;
-    //    canceling the Full access confirmation keeps it.
-    app.wait_for("Permissions: Default permissions").unwrap();
+    // 1) Allow once. New sessions default to Auto; canceling the Full access
+    //    confirmation keeps it, and switching to Ask makes the write prompt.
+    app.wait_for("Permissions: Auto-review").unwrap();
     app.press("id:permission-select").unwrap();
     app.wait_for("Full access").unwrap();
     app.press("id:permission-option-full-access").unwrap();
+    app.wait_for("Permissions: Auto-review").unwrap();
+    app.press("id:permission-select").unwrap();
+    app.wait_for("id:permission-option-ask").unwrap();
+    app.press("id:permission-option-ask").unwrap();
     app.wait_for("Permissions: Default permissions").unwrap();
     app.type_text(input_selector(), "please write note.txt")
         .unwrap();
@@ -248,9 +252,14 @@ fn permission_allow_runs_tool_and_deny_cancels() {
         "permission bar should be gone"
     );
 
-    // 2) Deny: in a new session
+    // 2) Deny: in a new session (new sessions default to Auto, so pick Ask)
     app.press("id:workspace-new-session-0").unwrap();
     app.wait_for("New Session").unwrap();
+    app.wait_for("Permissions: Auto-review").unwrap();
+    app.press("id:permission-select").unwrap();
+    app.wait_for("id:permission-option-ask").unwrap();
+    app.press("id:permission-option-ask").unwrap();
+    app.wait_for("Permissions: Default permissions").unwrap();
     app.type_text(input_selector(), "please write note.txt")
         .unwrap();
     app.submit(input_selector()).unwrap();

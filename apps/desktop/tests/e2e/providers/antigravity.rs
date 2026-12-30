@@ -21,7 +21,7 @@ fn antigravity_permission_modes_switch_natively() {
     open_session_picker(&mut app);
     choose_agent_default(&mut app, "antigravity");
     wait_for_picker(&mut app, "Agent: Antigravity");
-    app.wait_for("Permissions: Default permissions").unwrap();
+    app.wait_for("Permissions: Auto-review").unwrap();
 
     // All four modes come from the agent's ACP mode catalog.
     app.press("id:permission-select").unwrap();
@@ -106,6 +106,10 @@ fn antigravity_provider_chats_switches_models_approves_tools_and_stops() {
     open_session_picker(&mut app);
     choose_agent_default(&mut app, "antigravity");
     wait_for_picker(&mut app, "Agent: Antigravity");
+    app.wait_for("Permissions: Auto-review").unwrap();
+    app.press("id:permission-select").unwrap();
+    app.wait_for("id:permission-option-ask").unwrap();
+    app.press("id:permission-option-ask").unwrap();
     app.wait_for("Permissions: Default permissions").unwrap();
 
     // Models and reasoning effort come from ACP config options.
@@ -178,6 +182,11 @@ fn antigravity_provider_chats_switches_models_approves_tools_and_stops() {
     app.wait_for("New Session").unwrap();
     open_session_picker(&mut app);
     choose_agent_default(&mut app, "antigravity");
+    app.wait_for("Permissions: Auto-review").unwrap();
+    app.press("id:permission-select").unwrap();
+    app.wait_for("id:permission-option-ask").unwrap();
+    app.press("id:permission-option-ask").unwrap();
+    app.wait_for("Permissions: Default permissions").unwrap();
     app.type_text(input_selector(), "please write note.txt")
         .unwrap();
     app.submit(input_selector()).unwrap();

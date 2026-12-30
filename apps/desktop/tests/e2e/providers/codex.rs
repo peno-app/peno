@@ -28,10 +28,11 @@ fn codex_permission_modes_switch_and_auto_approve() {
     open_session_picker(&mut app);
     choose_agent_default(&mut app, "codex");
     wait_for_picker(&mut app, "Agent: Codex");
-    app.wait_for("Permissions: Default permissions").unwrap();
+    app.wait_for("Permissions: Auto-review").unwrap();
 
     // Codex offers three modes: default, auto-review and full access.
     app.press("id:permission-select").unwrap();
+    app.wait_for("id:permission-option-ask").unwrap();
     app.wait_for("id:permission-option-auto").unwrap();
     app.wait_for("id:permission-option-full-access").unwrap();
     assert!(
@@ -42,6 +43,10 @@ fn codex_permission_modes_switch_and_auto_approve() {
         "Codex should not offer accept edits: {:?}",
         app.screen().texts()
     );
+    app.press("id:permission-option-ask").unwrap();
+    app.wait_for("Permissions: Default permissions").unwrap();
+    app.press("id:permission-select").unwrap();
+    app.wait_for("id:permission-option-auto").unwrap();
     app.press("id:permission-option-auto").unwrap();
     app.wait_for("Permissions: Auto-review").unwrap();
 
@@ -107,6 +112,10 @@ fn codex_provider_chats_approves_switches_models_and_stops() {
     open_session_picker(&mut app);
     choose_agent_default(&mut app, "codex");
     wait_for_picker(&mut app, "Agent: Codex");
+    app.wait_for("Permissions: Auto-review").unwrap();
+    app.press("id:permission-select").unwrap();
+    app.wait_for("id:permission-option-ask").unwrap();
+    app.press("id:permission-option-ask").unwrap();
     app.wait_for("Permissions: Default permissions").unwrap();
 
     // Model catalog and switching before the first message.

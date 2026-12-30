@@ -327,7 +327,7 @@ the configured Thinking level seeds new sessions and provider switches. Settings
 uses one composite select for the default agent, model and thinking level, plus a separate
 per-provider default permission select (`default_permission_modes` in `state.json`); the default
 permission seeds new sessions and provider switches, while unsupported modes fall back to the
-provider default. There is no automatic
+provider default (Auto where offered, otherwise Ask). There is no automatic
 third-party wrapper detection; Antigravity sends ACP `gemini-api-key` authentication only when
 `GEMINI_API_KEY` comes from the environment or the launch override.
 
@@ -402,10 +402,11 @@ bottom-left selector. Only modes a provider advertises are shown (the per-sessio
 narrow further from the agent's handshake); switching to Full access asks for a native
 confirmation first.
 
-- **Ask (default):** every provider asks through its approval protocol; "Always Allow for Session"
+- **Ask:** every provider asks through its approval protocol; "Always Allow for Session"
   keeps a per-session tool allow-list.
 - **Accept edits:** the agent approves file edits automatically while other tools still ask.
-- **Auto:** the agent decides safe actions itself and asks only for riskier ones.
+- **Auto (default):** the agent decides safe actions itself and asks only for riskier ones.
+  Providers that do not offer Auto (Command Code, OpenCode, DeepSeek Harness) fall back to Ask.
 - **Full access:** Claude launches with `--permission-mode bypassPermissions`; Codex uses
   `approvalPolicy: never` + `sandbox: danger-full-access`; Qoder, CodeBuddy, Antigravity and Command Code keep
   their ACP transport and resolve access through their native modes, while OpenCode keeps its ACP
@@ -424,7 +425,7 @@ config option: switching falls back to `session/set_mode`); `dontAsk`, `plan` an
 `full-access` through its `mode` config option (with `session/set_mode` as fallback), reports
 `usage_update` (`used`/`size`/`cost`) for turn usage, supports inline images, and restores history
 from `fx session <id> --json` while `session/load` replays are suppressed. Its catalog probe launches
-with `--permission-mode ask` and never needs `session/delete`. OpenCode leaves its
+with `--permission-mode auto` and never needs `session/delete`. OpenCode leaves its
 `build`/`plan` agent `mode` config option unmapped (it selects primary agents, not permission
 levels), so only Ask and Full access are offered and Full access is host-enforced. DeepSeek Harness
 advertises no native permission modes over ACP, so it offers the same Ask + host-enforced Full access

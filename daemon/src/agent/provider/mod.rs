@@ -321,7 +321,7 @@ pub trait Provider: Send + Sync {
 
     /// Permission mode for new sessions unless the user picks another.
     fn default_permission_mode(&self) -> PermissionMode {
-        PermissionMode::Ask
+        PermissionMode::Auto
     }
 
     /// Whether the permission mode is applied when the process starts (launch

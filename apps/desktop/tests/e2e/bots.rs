@@ -641,7 +641,7 @@ fn editing_bot_defaults_and_name_updates_the_home_chat() {
     app.wait_for("Hello, I'm fake claude.").unwrap();
     wait_for_user_text(&mut app, &log, "hello before settings");
     wait_for_state(&mut app, &data_dir, "\"bot_home\": true");
-    assert_eq!(bot_home_session(&data_dir)["permission_mode"], "ask");
+    assert_eq!(bot_home_session(&data_dir)["permission_mode"], "auto");
 
     // Switching the bot's default permission mode must re-configure the
     // existing Home chat and spawn its next process with the new mode.

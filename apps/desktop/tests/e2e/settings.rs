@@ -557,6 +557,15 @@ fn exercise_mobile_session(desktop: &mut Headless, phone: &mut Headless) {
     phone.wait_for("Renamed from phone").unwrap();
     desktop.wait_for("Renamed from phone").unwrap();
     // Follow-ups go to the same desktop session; the phone can resolve the approval.
+    phone.press("id:chat-options-pill").unwrap();
+    phone.wait_for("id:chat-options-home").unwrap();
+    phone.press("id:chat-options-permission").unwrap();
+    phone.wait_for("id:chat-permission-ask").unwrap();
+    phone.press("id:chat-permission-ask").unwrap();
+    phone
+        .wait_for_gone("id:chat-permission-ask", std::time::Duration::from_secs(2))
+        .unwrap();
+    phone.press("id:chat-sheet-done").unwrap();
     phone
         .type_text("id:chat-input", "please write note.txt")
         .unwrap();
@@ -1123,7 +1132,7 @@ fn default_thinking_and_permission_for_new_sessions_persist() {
         app.press("id:settings-open").unwrap();
         app.press("id:settings-nav-agents").unwrap();
         app.wait_for("text:Default configuration").unwrap();
-        app.wait_for("text:Default permissions").unwrap();
+        app.wait_for("text:Auto-review").unwrap();
         app.press("id:default-config-select").unwrap();
         app.press("id:model-effort-trigger-__default__").unwrap();
         app.wait_for("id:model-effort-menu-__default__").unwrap();

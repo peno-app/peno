@@ -140,6 +140,12 @@ fn qoder_provider_chats_switches_models_approves_tools_and_stops() {
     app.wait_for("Idle").unwrap();
     assert_agent_locked(&mut app);
 
+    // Switch to Ask so the tool call waits for approval.
+    app.press("id:permission-select").unwrap();
+    app.wait_for("id:permission-option-ask").unwrap();
+    app.press("id:permission-option-ask").unwrap();
+    app.wait_for("Permissions: Default permissions").unwrap();
+
     let logged = std::fs::read_to_string(&log).unwrap_or_default();
     let first = logged.lines().next().unwrap_or("");
     assert!(
@@ -267,7 +273,7 @@ fn qoder_permission_modes_switch_natively() {
     open_session_picker(&mut app);
     choose_agent_default(&mut app, "qoder");
     wait_for_picker(&mut app, "Agent: Qoder");
-    app.wait_for("Permissions: Default permissions").unwrap();
+    app.wait_for("Permissions: Auto-review").unwrap();
 
     app.press("id:permission-select").unwrap();
     app.wait_for("id:permission-option-accept-edits").unwrap();
