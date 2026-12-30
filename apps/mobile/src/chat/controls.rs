@@ -1062,7 +1062,7 @@ mod tests {
         for (mode, warning) in [
             ("accept-edits", "Auto accept edits:"),
             ("auto", "Auto-review:"),
-            ("full-access", "Full access:"),
+            ("full-access", ""),
             ("ask", ""),
         ] {
             app.press("id:chat-options-pill")?;

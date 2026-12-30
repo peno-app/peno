@@ -792,10 +792,7 @@ pub fn permission_notice(mode: &str, has_modes: bool) -> Option<&'static str> {
             "Auto-review: the agent can approve actions on its own.",
             "自动审批：智能体可自行批准部分操作。",
         )),
-        "full-access" => Some(tr(
-            "Full access: commands and file changes won’t ask for approval.",
-            "完全访问：执行命令和修改文件无需审批。",
-        )),
+        "full-access" => None,
         _ if !has_modes => Some(tr(
             "This agent can run tools without asking for approval.",
             "此智能体可直接使用工具，无需审批。",
