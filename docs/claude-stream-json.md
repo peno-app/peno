@@ -16,6 +16,11 @@ claude --print --verbose \
   [--model <alias-or-id>]
 ```
 
+- `--model` carries the session's selected model on every launch. A resumed session does not
+  reliably keep its model: with model overrides in `~/.claude/settings.json`, `--resume` without
+  the flag ran the global `model` (observed with 2.1.358).
+- A live switch uses the `set_model` control request. A rejected one is answered with
+  `subtype: "error"` and the previous model stays in force; the daemon restores the selection.
 - `--permission-mode` carries the session permission mode: `default` (Ask), `acceptEdits`
   (Accept edits), `auto` (Auto-review) and `bypassPermissions` (Full access). The CLI's
   `system/init` frame reports the active `permissionMode`.

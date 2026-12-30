@@ -246,9 +246,24 @@ impl Provider for ClaudeProvider {
 
     fn set_model_line(&self, _session_id: Option<&str>, model: &ModelInfo) -> Option<String> {
         Some(encode(&protocol::set_model_request(
-            &protocol::new_request_id(),
+            &format!(
+                "{}{}",
+                protocol::SET_MODEL_ID_PREFIX,
+                protocol::new_request_id()
+            ),
             &model.id,
         )))
+    }
+
+    fn model_launch_args(&self, model: &ModelInfo) -> Vec<String> {
+        if model.id.is_empty() {
+            return Vec::new();
+        }
+        vec!["--model".to_owned(), model.id.clone()]
+    }
+
+    fn reports_model_switch(&self) -> bool {
+        true
     }
 
     fn default_effort_state(&self) -> EffortState {

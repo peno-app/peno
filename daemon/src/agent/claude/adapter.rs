@@ -184,8 +184,23 @@ impl ClaudeAdapter {
             }],
             Event::CanUseTool(request) => self.can_use_tool_events(request),
             Event::ControlResponse {
-                success, response, ..
-            } => models_from_control_response(success, &response),
+                request_id,
+                success,
+                response,
+            } => {
+                if request_id.is_some_and(|id| id.starts_with(protocol::SET_MODEL_ID_PREFIX)) {
+                    let error = (!success).then(|| {
+                        response
+                            .get("error")
+                            .and_then(Value::as_str)
+                            .unwrap_or("unknown error")
+                            .to_owned()
+                    });
+                    vec![AgentEvent::ModelSwitchSettled { error }]
+                } else {
+                    models_from_control_response(success, &response)
+                }
+            }
             Event::Result(result) => vec![AgentEvent::TurnFinished(self.turn_finished(result))],
             Event::Unknown => Vec::new(),
         }

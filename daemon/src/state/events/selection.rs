@@ -203,6 +203,54 @@ impl Store {
         }
     }
 
+    /// Drop the answered switch; when rejected, restore the selection the
+    /// provider is still running and say so. Returns whether metadata changed.
+    pub(super) fn handle_model_switch_settled(
+        &self,
+        session_id: SessionId,
+        model: SessionModel,
+        error: Option<String>,
+    ) -> bool {
+        let rejected = self.inner.with(|i| {
+            let rt = i.runtime.get_mut(&session_id)?;
+            let switch = rt.model_switches.pop_front()?;
+            error.as_ref()?;
+            // A later switch started from the rejected model must fall back
+            // past it.
+            if let Some(next) = rt.model_switches.front_mut() {
+                next.previous = switch.previous;
+                return Some((switch.requested, None));
+            }
+            Some((switch.requested, Some(switch.previous)))
+        });
+        let Some((requested, restore)) = rejected else {
+            return false;
+        };
+        let name = &requested.name;
+        let error = error.unwrap_or_default();
+        self.push_notice(
+            session_id,
+            model,
+            if crate::i18n::chinese() {
+                format!("切换到模型 {name} 失败：{error}")
+            } else {
+                format!("Failed to switch to model {name}: {error}")
+            },
+            NoticeTone::Error,
+        );
+        let Some(previous) = restore else {
+            return false;
+        };
+        model.meta.update(|m| {
+            m.model = previous.model;
+            m.context_window = previous.context_window;
+        });
+        model
+            .effort
+            .update(|state| state.selected = previous.effort);
+        true
+    }
+
     /// Apply pending model/effort selections after the session handshake and
     /// finish permission setup. Returns whether metadata changed.
     pub(super) fn handle_session_started(

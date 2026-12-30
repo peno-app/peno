@@ -80,7 +80,7 @@ impl Store {
             .and_then(|session| session.meta.get_untracked().model);
         let launch = self.agent_launch_config(prov.kind());
         let proxy = self.proxy_config();
-        let resolved = provider::resolve_launch(
+        let mut resolved = provider::resolve_launch(
             prov,
             &launch,
             detect::detected_path(prov.kind()).map(|path| path.to_string_lossy().into_owned()),
@@ -89,6 +89,10 @@ impl Store {
             launch_permission_mode,
             proxy.as_ref(),
         );
+        // After the user's own arguments, so the session's choice wins.
+        if let Some(model) = &model_choice {
+            resolved.args.extend(prov.model_launch_args(model));
+        }
         let adapter = prov.adapter_for(resume.as_deref(), &launch);
         let (handle, events) = spawn_process(
             resolved.program,
@@ -113,6 +117,7 @@ impl Store {
                 return false;
             };
             rt.process = Some(handle);
+            rt.model_switches.clear();
             rt.session_ready = false;
             rt.spawned_effort = launch_effort;
             rt.spawned_permission_mode = Some(launch_permission_mode);
@@ -219,7 +224,9 @@ impl Store {
                     .get_mut(&session_id)
                     .and_then(|rt| rt.pending_model.take())
             });
+            // A model carried by the launch arguments needs no switch.
             if let Some(model) = pending
+                && prov.model_launch_args(&model).is_empty()
                 && let Some(line) = prov.set_model_line(resume, &model)
             {
                 handle.send_line(line);

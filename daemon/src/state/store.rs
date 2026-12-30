@@ -53,6 +53,19 @@ pub(crate) struct PendingQuestion {
     pub answer_as_message: bool,
 }
 
+/// A live model switch and the selection to restore if it is rejected.
+pub(super) struct ModelSwitch {
+    pub requested: ModelInfo,
+    pub previous: ModelSelection,
+}
+
+#[derive(Clone)]
+pub(super) struct ModelSelection {
+    pub model: Option<ModelInfo>,
+    pub context_window: Option<u64>,
+    pub effort: Option<String>,
+}
+
 /// Non-reactive session runtime data.
 pub(crate) struct SessionRuntime {
     pub model: SessionModel,
@@ -70,6 +83,8 @@ pub(crate) struct SessionRuntime {
     pub(super) history_preview: super::mobile::HistoryPreview,
     /// Model selected before a process exists; applied right after spawn.
     pub pending_model: Option<ModelInfo>,
+    /// Live model switches awaiting the provider's answer, oldest first.
+    pub(super) model_switches: std::collections::VecDeque<ModelSwitch>,
     /// User messages waiting for a session id before they can be sent (Codex).
     pub pending_texts: Vec<PendingPrompt>,
     /// Keep file references valid until the session runtime is released.

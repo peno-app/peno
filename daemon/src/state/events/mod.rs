@@ -123,6 +123,10 @@ impl Store {
             AgentEvent::ModelsListed { models } => Some(models.clone()),
             _ => None,
         };
+        let settled_model_switch = match &event {
+            AgentEvent::ModelSwitchSettled { error } => Some(error.clone()),
+            _ => None,
+        };
         let listed_commands = match &event {
             AgentEvent::SlashCommandsListed { commands } => Some(commands.clone()),
             _ => None,
@@ -174,6 +178,9 @@ impl Store {
         let mut persist_selection = false;
         if let Some(models) = listed_models {
             persist_selection |= self.handle_models_listed(session_id, model, session_kind, models);
+        }
+        if let Some(error) = settled_model_switch {
+            persist_selection |= self.handle_model_switch_settled(session_id, model, error);
         }
         if let Some(commands) = listed_commands {
             model.slash_commands.set(commands);

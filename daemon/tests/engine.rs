@@ -1376,6 +1376,124 @@ async fn claude_steer_injects_into_running_turn() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// `--model` of the process that served each prompt sent to the fake CLI.
+/// Catalog probes never receive one, so they are not counted.
+fn prompted_models(log: &Path) -> Vec<Option<String>> {
+    let mut launched = None;
+    let mut prompted = Vec::new();
+    for entry in std::fs::read_to_string(log)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+    {
+        if let Some(argv) = entry.get("argv").and_then(|argv| argv.as_array()) {
+            launched = argv
+                .iter()
+                .position(|arg| arg == "--model")
+                .and_then(|flag| argv.get(flag + 1)?.as_str().map(str::to_owned));
+        } else if entry.get("user").is_some() {
+            prompted.push(launched.clone());
+        }
+    }
+    prompted
+}
+
+#[tokio::test]
+async fn claude_keeps_the_session_model_across_restarts_and_rejected_switches() {
+    let dir = temp_dir("model-claude");
+    let project = dir.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    let log = dir.join("fake.log");
+    let _env = configure_fakes(&dir, &log).await;
+    let engine = peno_daemon::local::spawn_background(dir.to_path_buf()).unwrap();
+    let endpoint = wait_endpoint(&dir).await;
+    let (_, session_id) = open_session(&endpoint, &project, None).await;
+    let idle_with_replies = |replies: usize| {
+        move |snapshot: &peno_daemon::state::snapshot::StateSnapshot| {
+            snapshot.sessions.iter().any(|session| {
+                session.id == session_id
+                    && session.meta.status == peno_daemon::state::SessionStatus::Idle
+                    && session
+                        .items
+                        .iter()
+                        .filter(|item| {
+                            matches!(
+                                item.data,
+                                peno_daemon::state::snapshot::TimelineItemData::Assistant { .. }
+                            )
+                        })
+                        .count()
+                        >= replies
+            })
+        }
+    };
+    let select = |id: &str| json!({ "session": session_id, "model": { "id": id, "name": id } });
+    let selected = |snapshot: &peno_daemon::state::snapshot::StateSnapshot| {
+        snapshot
+            .sessions
+            .iter()
+            .find(|session| session.id == session_id)
+            .and_then(|session| session.meta.model.as_ref().map(|model| model.id.clone()))
+    };
+
+    call(&endpoint, "set_session_model", select("sonnet")).await;
+    call(&endpoint, "send_composer", json!({ "draft": draft("one") })).await;
+    wait_snapshot(&endpoint, Duration::from_secs(10), idle_with_replies(1)).await;
+
+    // A rejected live switch restores the model the process still runs.
+    call(&endpoint, "set_session_model", select("rejected-model")).await;
+    wait_snapshot(&endpoint, Duration::from_secs(5), |snapshot| {
+        selected(snapshot).as_deref() == Some("sonnet")
+    })
+    .await;
+
+    // Changing the effort replaces the process; it must keep the model.
+    call(
+        &endpoint,
+        "set_session_effort",
+        json!({ "session": session_id, "effort": "high" }),
+    )
+    .await;
+    call(&endpoint, "send_composer", json!({ "draft": draft("two") })).await;
+    wait_snapshot(&endpoint, Duration::from_secs(10), idle_with_replies(2)).await;
+
+    assert_eq!(
+        prompted_models(&log),
+        vec![Some("sonnet".to_owned()), Some("sonnet".to_owned())]
+    );
+
+    // A restarted daemon resumes the saved session with the saved model.
+    drop(engine);
+    let _ = std::fs::remove_file(dir.join("endpoint.json"));
+    let engine = peno_daemon::local::spawn_background(dir.to_path_buf()).unwrap();
+    let endpoint = wait_endpoint(&dir).await;
+    let restored = wait_snapshot(&endpoint, Duration::from_secs(5), |snapshot| {
+        !snapshot.sessions.is_empty()
+    })
+    .await;
+    let workspace_id = restored.workspaces[0].id;
+    let session_id = restored.sessions[0].id;
+    call(
+        &endpoint,
+        "select_in_workspace",
+        json!({ "workspace": workspace_id, "session": session_id }),
+    )
+    .await;
+    call(
+        &endpoint,
+        "send_composer",
+        json!({ "draft": draft("three") }),
+    )
+    .await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while prompted_models(&log).len() < 3 && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(40)).await;
+    }
+    assert_eq!(prompted_models(&log), vec![Some("sonnet".to_owned()); 3]);
+    drop(engine);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[tokio::test]
 async fn claude_promote_queued_steer_removes_queue_entry() {
     let dir = temp_dir("steer-claude-queued");

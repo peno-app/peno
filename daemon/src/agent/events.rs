@@ -502,6 +502,9 @@ pub enum AgentEvent {
     },
     /// A system notice for the timeline.
     Notice { text: String, tone: NoticeTone },
+    /// The provider answered the oldest unanswered model switch; `error` is
+    /// set when it kept the previous model.
+    ModelSwitchSettled { error: Option<String> },
     /// The provider answered with its model catalog.
     ModelsListed { models: Vec<ModelInfo> },
     /// The provider reported the reasoning effort choices for the current model.

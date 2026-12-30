@@ -483,6 +483,19 @@ pub trait Provider: Send + Sync {
     /// instead (Codex) or before the session id is known.
     fn set_model_line(&self, session_id: Option<&str>, model: &ModelInfo) -> Option<String>;
 
+    /// Launch arguments selecting the session's model. Providers that do not
+    /// keep the model across a process restart return them; the default
+    /// (empty) leaves startup to [`Provider::set_model_line`].
+    fn model_launch_args(&self, _model: &ModelInfo) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// Whether every live [`Provider::set_model_line`] is answered, in order,
+    /// with [`AgentEvent::ModelSwitchSettled`].
+    fn reports_model_switch(&self) -> bool {
+        false
+    }
+
     /// Wire line switching the reasoning effort for subsequent turns, when
     /// the provider supports changing it live. `config_id` is the live config
     /// option id reported by ACP providers. `None` for providers whose effort

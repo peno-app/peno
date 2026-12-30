@@ -545,6 +545,9 @@ pub fn list_models_request(request_id: &str) -> Value {
     })
 }
 
+/// Request id prefix that marks the reply to a `set_model` request.
+pub const SET_MODEL_ID_PREFIX: &str = "set-model-";
+
 /// Switch the session's model (`control_request` / `set_model`).
 pub fn set_model_request(request_id: &str, model: &str) -> Value {
     json!({

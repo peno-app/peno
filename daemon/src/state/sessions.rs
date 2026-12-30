@@ -241,6 +241,7 @@ impl Store {
                     history_loading: false,
                     history_preview: mobile::HistoryPreview::Unread,
                     pending_model,
+                    model_switches: Default::default(),
                     pending_texts: Vec::new(),
                     mobile_uploads: Vec::new(),
                     current_turn_id: None,

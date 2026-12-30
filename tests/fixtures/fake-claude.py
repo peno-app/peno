@@ -624,6 +624,18 @@ def main():
                             json.dumps({"control": "set_model", "model": request.get("model")})
                             + "\n"
                         )
+                if request.get("model") == "rejected-model":
+                    send(
+                        {
+                            "type": "control_response",
+                            "response": {
+                                "subtype": "error",
+                                "request_id": msg.get("request_id", ""),
+                                "error": "model is not available",
+                            },
+                        }
+                    )
+                    continue
                 send(
                     {
                         "type": "control_response",

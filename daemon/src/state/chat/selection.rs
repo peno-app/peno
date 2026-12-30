@@ -30,6 +30,7 @@ impl Store {
             rt.reducer = Reducer::new();
             rt.allowed_tools.clear();
             rt.pending_model = None;
+            rt.model_switches.clear();
             rt.pending_texts.clear();
             rt.current_turn_id = None;
             rt.pending_steer = None;
@@ -211,6 +212,12 @@ impl Store {
     ) {
         let kind = model.meta.get_untracked().provider;
         let target_key = effort_map_key(kind, &chosen);
+        let meta = model.meta.get_untracked();
+        let previous = ModelSelection {
+            model: meta.model,
+            context_window: meta.context_window,
+            effort: model.effort.with_untracked(|state| state.selected.clone()),
+        };
         self.capture_current_model_effort(model);
         let explicit = explicit_effort.is_some();
         let desired = match explicit_effort {
@@ -251,6 +258,12 @@ impl Store {
                 let mut lines = Vec::new();
                 if let Some(line) = rt.provider.set_model_line(stored_id.as_deref(), &chosen) {
                     lines.push(line);
+                    if rt.provider.reports_model_switch() {
+                        rt.model_switches.push_back(ModelSwitch {
+                            requested: chosen.clone(),
+                            previous,
+                        });
+                    }
                     if let Some(efforts_line) = rt.provider.efforts_request_line() {
                         lines.push(efforts_line);
                     }
