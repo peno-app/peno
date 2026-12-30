@@ -360,13 +360,21 @@ fn mobile_sessions_connect_directly_on_lan() {
             desktop
                 .wait_for("id:share-device-name-1 >> text:Work phone")
                 .unwrap();
-            // Only Claude has a session. The picker must still render every provider's SVG.
+            // Only Claude has a session. The draft agent picker must still render every provider's SVG.
             phone.press("id:chat-new").unwrap();
+            phone.wait_for("id:chat-options-pill").unwrap();
+            phone.press("id:chat-options-pill").unwrap();
+            phone.wait_for("id:chat-options-home").unwrap();
+            phone.press("id:chat-options-agent").unwrap();
             for kind in nsh_app_peno::agent::provider::ALL_PROVIDERS {
-                let svg = format!("id:chat-agent-{} >> id:chat-agent-svg", kind.as_str());
+                let svg = format!("id:chat-draft-agent-{} >> id:chat-agent-svg", kind.as_str());
                 phone.wait_for(&svg).unwrap();
             }
-            phone.press("id:chat-new-close").unwrap();
+            phone.press("id:chat-sheet-done").unwrap();
+            phone
+                .wait_for_gone("id:chat-options-sheet", std::time::Duration::from_secs(2))
+                .unwrap();
+            phone.back().unwrap();
             phone.press("id:chat-devices").unwrap();
             phone.wait_for("LAN direct · Connected").unwrap();
             phone
@@ -436,16 +444,18 @@ fn exercise_mobile_permissions(desktop: &mut Headless, phone: &mut Headless) {
     desktop.wait_for("Full access").unwrap();
     desktop.press("id:permission-option-full-access").unwrap();
     desktop.wait_for("Permissions: Full access").unwrap();
-    phone.wait_for("id:chat-permission-notice").unwrap();
+    phone
+        .wait_for_gone("id:chat-permission-notice", Duration::from_secs(2))
+        .unwrap();
     phone
         .type_text("id:chat-input", "continue from phone")
         .unwrap();
     phone.press("id:chat-send").unwrap();
     desktop.wait_for("Received: continue from phone").unwrap();
     phone.wait_for("Received: continue from phone").unwrap();
-    phone.press("id:chat-controls").unwrap();
-    phone.wait_for("id:chat-permission-trigger").unwrap();
-    phone.press("id:chat-permission-trigger").unwrap();
+    phone.press("id:chat-options-pill").unwrap();
+    phone.wait_for("id:chat-options-home").unwrap();
+    phone.press("id:chat-options-permission").unwrap();
     phone.wait_for("id:chat-permission-ask").unwrap();
     phone.press("id:chat-permission-ask").unwrap();
     phone
@@ -564,8 +574,6 @@ fn exercise_mobile_session(desktop: &mut Headless, phone: &mut Headless) {
         })
         .unwrap();
     phone.press("id:chat-new").unwrap();
-    phone.wait_for("id:chat-agent-claude").unwrap();
-    phone.press("id:chat-agent-claude").unwrap();
     phone.wait_for("id:chat-input").unwrap();
     phone
         .type_text("id:chat-input", "from the phone: slow")
@@ -840,7 +848,9 @@ fn agent_launch_overrides_persist_and_apply_to_sessions() {
         logged.lines().any(|line| {
             line.starts_with("--custom-flag ")
                 && line.contains("--effort high")
-                && line.ends_with("--custom-arg extra|from-settings")
+                && line.contains("--custom-arg extra")
+                && line.contains("--model sonnet")
+                && line.ends_with("|from-settings")
         }),
         "custom command prefix and env override should reach the process: {logged}"
     );

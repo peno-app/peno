@@ -36,8 +36,8 @@ fn model_selector_lists_and_switches_models_mid_session() {
     assert!(
         logged
             .lines()
-            .any(|line| line.contains("\"set_model\"") && line.contains("\"sonnet\"")),
-        "claude set_model sonnet log: {logged}"
+            .any(|line| line.contains("\"--model\"") && line.contains("\"sonnet\"")),
+        "claude launch model sonnet log: {logged}"
     );
     assert!(
         logged
