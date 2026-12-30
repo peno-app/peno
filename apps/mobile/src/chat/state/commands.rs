@@ -418,7 +418,7 @@ impl Chat {
         self.picking.set(false);
         self.pending_open.replace(None);
         self.workspace_target.replace(None);
-        self.draft_picker.set(None);
+        self.options_page.set(OptionsPage::Home);
         self.set_conversation_route(None);
         dismiss_keyboard();
         self.refresh.replace(true);

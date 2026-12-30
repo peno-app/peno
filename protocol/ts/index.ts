@@ -283,7 +283,7 @@ export type Workspace = {
 
 export type AgentOption = { id: string; name: string };
 
-export type ModelOption = { id: string; provider: string | null; name: string };
+export type ModelOption = { id: string; provider: string | null; name: string; credit_multiplier?: string | null };
 
 export type EffortOption = { id: string; name: string };
 

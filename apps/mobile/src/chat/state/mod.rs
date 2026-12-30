@@ -88,7 +88,7 @@ view_reset_fields! {
     signal workspace_expanded => HashSet::new(),
     signal workspace_settings => None,
     signal new_session_workspace => None,
-    signal draft_picker => None,
+    signal options_page => OptionsPage::Home,
     stored preserve_draft_on_open => false,
     signal current => None,
     signal messages => Vec::new(),

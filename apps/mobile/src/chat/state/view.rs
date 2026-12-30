@@ -8,7 +8,7 @@ impl Chat {
         self.pending_usage.set(Vec::new());
         self.workspace_settings.set(None);
         self.new_session_workspace.set(None);
-        self.draft_picker.set(None);
+        self.options_page.set(OptionsPage::Home);
         self.preserve_draft_on_open.replace(false);
         self.workspace_icon_queue.replace(Vec::new());
         self.workspace_icon_attempted.replace(HashSet::new());
@@ -155,7 +155,7 @@ impl Chat {
             self.queued.set(Vec::new());
             self.controls.set(empty_controls());
             self.sheet_open.set(false);
-            self.draft_picker.set(None);
+            self.options_page.set(OptionsPage::Home);
             self.follow_animated.set(false);
         }
         // Placeholder session metadata renders the header and loading state

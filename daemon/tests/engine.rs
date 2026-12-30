@@ -33,6 +33,8 @@ async fn configure_fakes(home: &Path, log: &Path) -> tokio::sync::MutexGuard<'st
         std::env::set_var("NSH_CLAUDE_BIN", fixture("fake-claude.py"));
         std::env::set_var("NSH_PI_BIN", fixture("fake-pi.py"));
         std::env::set_var("NSH_CODEX_BIN", fixture("fake-codex.py"));
+        std::env::set_var("NSH_QODER_BIN", fixture("fake-qoder.py"));
+        std::env::set_var("NSH_CODEBUDDY_BIN", fixture("fake-codebuddy.py"));
         std::env::set_var("NSH_PENO_HOME", home);
         std::env::set_var("DSH_HOME", home.join(".dsh"));
         std::env::remove_var("NSH_PENO_NO_STATE");
@@ -611,6 +613,104 @@ async fn mobile_workspace_settings_update_and_remove() {
             reason: peno_protocol::app::Problem::Missing
         }
     ));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn mobile_qoder_model_switch_reports_effort_and_multiplier() {
+    let dir = temp_dir("mobile-qoder");
+    let project = dir.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    let log = dir.join("fake.log");
+    let _env = configure_fakes(&dir, &log).await;
+    let engine = EngineHandle::spawn(dir.to_path_buf()).unwrap();
+    let reply = engine
+        .call(
+            "add_workspace".into(),
+            json!({ "path": project.to_string_lossy() }),
+        )
+        .await
+        .unwrap();
+    let workspace_id = reply.snapshot.workspaces[0].id;
+    reply.result.unwrap();
+
+    let created = engine
+        .mobile_command(
+            1,
+            PhoneCommand::New {
+                agent: Some("qoder".into()),
+                workspace: Some(workspace_id),
+            },
+        )
+        .await
+        .unwrap()
+        .view;
+    let session_id = match created {
+        View::Conversation { session, .. } => session.id,
+        other => panic!("expected conversation view, got {other:?}"),
+    };
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(8);
+    let models = loop {
+        if let Some(View::Conversation { controls, .. }) = engine.mobile_snapshot(1).await
+            && controls
+                .models
+                .iter()
+                .any(|model| model.id == "fake-qoder-two")
+        {
+            break controls.models;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "Qoder model catalog did not reach the phone"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    let one = models.iter().find(|m| m.id == "fake-qoder-one").unwrap();
+    let two = models.iter().find(|m| m.id == "fake-qoder-two").unwrap();
+    assert_eq!(one.credit_multiplier.as_deref(), Some("0.30x"));
+    assert_eq!(two.credit_multiplier.as_deref(), Some("1.50x"));
+
+    engine
+        .mobile_command(
+            1,
+            PhoneCommand::SetModel {
+                session: session_id,
+                id: "fake-qoder-two".into(),
+                provider: None,
+            },
+        )
+        .await
+        .unwrap();
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(8);
+    loop {
+        if let Some(View::Conversation { controls, .. }) = engine.mobile_snapshot(1).await
+            && !controls.effort_options.is_empty()
+        {
+            let ids: Vec<_> = controls
+                .effort_options
+                .iter()
+                .map(|option| option.id.as_str())
+                .collect();
+            assert_eq!(ids, ["low", "medium", "high"]);
+            assert_eq!(
+                controls
+                    .model
+                    .as_ref()
+                    .unwrap()
+                    .credit_multiplier
+                    .as_deref(),
+                Some("1.50x")
+            );
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "Qoder reasoning effort options did not reach the phone"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
 

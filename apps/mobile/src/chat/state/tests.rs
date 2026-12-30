@@ -61,7 +61,7 @@ fn populate_dirty_view_state(chat: Chat) {
     chat.workspace_expanded.set(HashSet::from([3]));
     chat.workspace_settings.set(Some(3));
     chat.new_session_workspace.set(Some(3));
-    chat.draft_picker.set(Some(DraftPicker::Workspace));
+    chat.options_page.set(OptionsPage::Workspace);
     chat.preserve_draft_on_open.replace(true);
 
     // Also covered by reset_index() and set_conversation_route(None).
@@ -172,10 +172,7 @@ fn reset_view_restores_declared_view_defaults() {
             assert!(chat.workspace_expanded.get_untracked().contains(&3));
             assert_eq!(chat.workspace_settings.get_untracked(), Some(3));
             assert_eq!(chat.new_session_workspace.get_untracked(), Some(3));
-            assert_eq!(
-                chat.draft_picker.get_untracked(),
-                Some(DraftPicker::Workspace)
-            );
+            assert_eq!(chat.options_page.get_untracked(), OptionsPage::Workspace);
             assert!(chat.preserve_draft_on_open.get());
             assert!(chat.pending_open.get().is_some());
             assert!(chat.opening_new.get());
@@ -235,7 +232,7 @@ fn reset_view_restores_declared_view_defaults() {
         assert!(chat.workspace_expanded.get_untracked().is_empty());
         assert_eq!(chat.workspace_settings.get_untracked(), None);
         assert_eq!(chat.new_session_workspace.get_untracked(), None);
-        assert_eq!(chat.draft_picker.get_untracked(), None);
+        assert_eq!(chat.options_page.get_untracked(), OptionsPage::Home);
         assert!(!chat.preserve_draft_on_open.get());
         assert_eq!(chat.current.get_untracked(), None);
         assert!(chat.messages.get_untracked().is_empty());
@@ -290,7 +287,7 @@ fn reset_view_restores_declared_view_defaults() {
             "workspace_expanded",
             "workspace_settings",
             "new_session_workspace",
-            "draft_picker",
+            "options_page",
             "preserve_draft_on_open",
             "current",
             "messages",

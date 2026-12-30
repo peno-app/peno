@@ -707,12 +707,12 @@ pub fn agent() -> &'static str {
     tr("Agent", "智能体")
 }
 
-pub fn choose_workspace() -> &'static str {
-    tr("Choose workspace", "选择工作区")
-}
-
-pub fn choose_agent() -> &'static str {
-    tr("Choose agent", "选择智能体")
+pub fn start_chat_with(agent: &str) -> String {
+    if chinese() {
+        format!("与 {agent} 开始聊天")
+    } else {
+        format!("Start a chat with {agent}")
+    }
 }
 
 pub fn search_workspaces() -> &'static str {

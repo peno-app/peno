@@ -20,22 +20,26 @@ available models and quota windows come from the connected desktop.
     0 ms with reduced motion.
   - New-session entry: pressing "+" or the empty-workspace action sends `new` and pushes the draft
     conversation page through the native nav stack; there is no intermediate picker sheet.
-  - Draft selectors: two static rows above the composer (`chat-draft-workspace`, `chat-draft-agent`)
-    use the existing `row_control` press wash (`feedback_ms`, 0 ms with reduced motion) and show a
-    persistent selected value; they appear with the draft page and disappear once the first message
-    is sent (draft flag clears).
-  - Workspace / agent picker sheets: native NSH `sheet` slide and backdrop fade; Escape, back,
-    backdrop and close button share dismissal. Workspace rows show the selected workspace first so
-    no scroll animation is needed; choosing a row closes the sheet and updates the inline label in
-    place after the daemon replies (`new` replaces the draft). Text already typed in the composer
-    stays mounted and unchanged; only the agent/workspace labels and subtitle swap.
-  - Picker rows: `row_control` press wash and `ACCENT_TINT` selected wash at `feedback_ms`, 0 ms with
-    reduced motion; check glyphs update in place, no height or spatial travel.
-  - Busy / error: while a draft switch is pending, the composer send and selectors disable; a
+  - Empty state: the agent mark and "Start a chat with {agent}" title (Orca style) replace the old
+    selector cards and Session controls button; the composer sits directly below.
+  - Composer pill: a single Chat options pill sits in the action row with `row_control` press
+    wash (`feedback_ms`, 0 ms with reduced motion). It shows the agent's provider mark, the current
+    model and the reasoning effort (e.g. `Sonnet · High`), falling back to permission/agent when no
+    model catalog is loaded, and updates in place; the draft workspace stays in the header subtitle
+    and the first Chat options row, so the action row never wraps. Long labels truncate within the
+    pill's max width. The pill disappears when the session has neither controls nor draft choices
+    left.
+  - Options sheet: one native NSH `sheet` (slide + backdrop fade, shared Escape/back/backdrop
+    dismissal) with in-sheet pages: Home rows (Workspace/Agent on drafts, Model, Reasoning effort,
+    Permissions) navigate to subpages; Back returns Home and Done closes. Choice rows are radios
+    with `ACCENT_TINT` checked wash and a check glyph (`feedback_ms`, 0 ms with reduced motion).
+    Model/effort/permission picks return Home; workspace/agent picks close the sheet and replace the
+    draft after the daemon replies, keeping the mounted chat page, typed text and attachments.
+  - Busy / error: while a draft switch is pending, the composer send and option pills disable; a
     missing target reports the localized workspace-unavailable line in the notices area without
     moving the selected workspace or clearing typed text. No spinner or sound is added.
-  - Search field in long workspace pickers: native input focus ring; filtered rows update in place
-    without animation (recycled rows are keyed by workspace id).
+  - Search field in long workspace pages: native input focus ring; filtered rows update in place
+    without animation.
 - Conversation: use an orange-tinted user bubble and unboxed agent text. Give tappable
   process rows a 120 ms press wash and a 140 ms rotating chevron. Pair it with an explicit
   Expand / Collapse action on thoughts. Change the content height in one layout pass,
@@ -128,20 +132,27 @@ connected computer to revoke the pairing. It does not delete desktop sessions.
 viewport. Publish the complete directory snapshot together. The first snapshot expands the
 active workspace and any workspace open on the desktop. Later refreshes preserve local folds.
 Opening a session in another workspace selects that workspace before sending the open request.
-The new-session entry opens a draft chat page directly: two inline selector rows (workspace and
-agent) sit above the composer, defaulting to the link's active workspace and the desktop default
-agent. Tapping a selector opens a full-height picker sheet; workspaces include folded and empty
+The new-session entry opens a draft chat page directly in Orca's chat style: the empty state shows
+the agent mark and "Start a chat with {agent}", and the composer's action row holds a single Chat
+options pill showing the current model (or permission/agent when no model catalog is loaded). The
+draft workspace stays visible in the header subtitle (`workspace · agent`) and as the first Chat
+options row, so the action row never wraps. Tapping the pill opens a single options sheet with
+in-sheet pages: Home lists Workspace and Agent on drafts plus Model, Reasoning effort and
+Permissions, each with a leading icon and right-aligned value; subpages offer icon-led radio
+choices with Back/Done and generous row spacing. Workspaces include folded and empty
 groups, put the selected workspace first, and add a search field when there are more than five
-folders. It never offers adding a folder. Choosing either sends `new { agent, workspace? }` for the
-untouched draft with `workspace` omitted when targeting the link's active workspace, preserving any
-typed text and attachments; on success the labels, conversation subtitle and link active workspace
-follow the target. If the target workspace was removed meanwhile, the page reports the localized
-workspace-unavailable message without moving the selected workspace or clearing the draft. The
-selectors stay until the first message is sent; there is no separate one-tap shortcut.
+folders; adding a folder is never offered. Workspace and agent picks close the sheet and send
+`new { agent, workspace? }` for the untouched draft with `workspace` omitted when targeting the
+link's active workspace, preserving typed text and attachments and keeping the mounted chat page;
+model/effort/permission picks return Home and keep the sheet open. If the target workspace was
+removed meanwhile, the page reports the localized workspace-unavailable message without moving the
+selected workspace or clearing the draft. The options pill stays until the session has no
+controls or draft choices left; there is no separate one-tap shortcut and no duplicate Session
+controls entry.
 
 Each row has a 40 pt agent tile with a bundled provider mark resolved by stable provider ID
 (never fetched from daemon frames; unknown IDs use a name-initial fallback), 14 pt gap, stable
-trailing age, title, status and preview. The draft agent picker and usage cards resolve from the
+trailing age, title, status and preview. The options agent page and usage cards resolve from the
 same local mark set.
 The spoken label includes agent, status, age and preview. Align separators with the preview,
 not the tile. Search covers titles, agents and workspace names, including folded groups;

@@ -223,17 +223,32 @@ impl Store {
         key: String,
         options: Option<Vec<EffortOption>>,
     ) {
+        let has_options = options.as_ref().is_some_and(|options| !options.is_empty());
         self.agent_models_signal().update(|catalogs| {
             let entry = catalogs.entry(kind).or_default();
             match options {
                 Some(options) => {
-                    entry.model_efforts.insert(key, Some(options));
+                    entry.model_efforts.insert(key.clone(), Some(options));
                 }
                 None => {
                     entry.model_efforts.remove(&key);
                 }
             }
         });
+        if has_options {
+            let sessions: Vec<SessionModel> = self
+                .inner
+                .with(|inner| inner.runtime.values().map(|rt| rt.model).collect());
+            for session in sessions {
+                let matches = session.meta.with_untracked(|meta| {
+                    meta.provider == kind
+                        && meta.model.as_ref().is_some_and(|model| model.key() == key)
+                });
+                if matches {
+                    self.sync_tracked_effort_from_catalog(session);
+                }
+            }
+        }
         self.save_state();
     }
 }

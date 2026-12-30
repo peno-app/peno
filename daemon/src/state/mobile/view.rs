@@ -378,13 +378,28 @@ fn model_option(model: &ModelInfo) -> ModelOption {
         } else {
             model.name.clone()
         },
+        credit_multiplier: model.credit_multiplier.clone(),
     }
 }
 
-pub(super) fn controls(model: SessionModel) -> SessionControls {
-    let (current, permission_mode) = model
+pub(super) fn controls(store: Store, model: SessionModel) -> SessionControls {
+    let (current, permission_mode, kind) = model
         .meta
-        .with_untracked(|meta| (meta.model.clone(), meta.permission_mode));
+        .with_untracked(|meta| (meta.model.clone(), meta.permission_mode, meta.provider));
+    if model
+        .effort
+        .with_untracked(|state| state.options.is_empty())
+        && let Some(current) = current.as_ref()
+    {
+        store.sync_tracked_effort_from_catalog(model);
+        if model
+            .effort
+            .with_untracked(|state| state.options.is_empty())
+            && crate::agent::provider::provider(kind).effort_tracks_model_config()
+        {
+            store.ensure_agent_model_efforts_loaded(kind, current);
+        }
+    }
     let mut models: Vec<ModelOption> = model
         .models
         .with_untracked(|catalog| catalog.iter().map(model_option).collect());

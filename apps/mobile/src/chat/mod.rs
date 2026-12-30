@@ -52,10 +52,14 @@ mod contrast_tests;
 mod attachments;
 use attachments::{DraftAttachment, PendingPick};
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub(super) enum DraftPicker {
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum OptionsPage {
+    Home,
     Workspace,
     Agent,
+    Model,
+    Effort,
+    Permission,
 }
 
 const PUSH_TOKEN_KEY: &str = "push_token_v1";
@@ -208,7 +212,7 @@ pub(super) struct Chat {
     workspace_state_initialized: Stored<bool>,
     workspace_settings: Signal<Option<u64>>,
     new_session_workspace: Signal<Option<u64>>,
-    draft_picker: Signal<Option<DraftPicker>>,
+    options_page: Signal<OptionsPage>,
     preserve_draft_on_open: Stored<bool>,
     workspace_icon_cache: Signal<HashMap<String, SharedString>>,
     workspace_icon_queue: Stored<Vec<(u64, String)>>,
@@ -344,7 +348,7 @@ impl Chat {
             workspace_state_initialized: stored(false),
             workspace_settings: signal(None),
             new_session_workspace: signal(None),
-            draft_picker: signal(None),
+            options_page: signal(OptionsPage::Home),
             preserve_draft_on_open: stored(false),
             workspace_icon_cache: signal(HashMap::new()),
             workspace_icon_queue: stored(Vec::new()),
@@ -847,7 +851,6 @@ fn format_attachment_size(bytes: usize) -> String {
 const ICON_ARROW_UP: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>"#;
 const ICON_LIST_PLUS: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M3 12h10"/><path d="M3 18h18"/><path d="M18 10v4"/><path d="M16 12h4"/></svg>"#;
 const ICON_STOP: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2.5" fill="currentColor"/></svg>"#;
-const ICON_SLIDERS: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h9"/><path d="M17 7h3"/><circle cx="15" cy="7" r="2"/><path d="M4 17h3"/><path d="M11 17h9"/><circle cx="9" cy="17" r="2"/></svg>"#;
 const ICON_MORE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="19" cy="12" r="1.9"/></svg>"#;
 const ICON_IMAGE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>"#;
 const ICON_FILE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h8"/></svg>"#;

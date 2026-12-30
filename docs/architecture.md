@@ -884,16 +884,22 @@ Pairing is not bound to a workspace: the session index lists every open non-bot 
 independent inline disclosures. The host selects the first open workspace as active until the phone
 selects another (by opening a session in another group or by choosing a target workspace in `new`),
 retaining that selection across transient reconnects. The new-session entry (the header "+" and an
-empty workspace's action) opens a draft chat page directly with the composer and two inline selectors
-above it: the target workspace and the agent, both defaulting to the link's active workspace and
-desktop default agent. Selecting either sends `new { agent, workspace? }` for the untouched draft
-(reusing/replacing the workspace's empty draft), preserving the phone's typed text and attachments,
-and the link's active workspace follows the chosen target. The selectors disappear once the first
-message is sent and the session is no longer a draft. Workspace pickers show the selected workspace
-first and add a search field when the directory is long; no folder creation is offered. Creating in
-an empty or folded group never depends on opening an existing session there first and never mutates
-the desktop window's active workspace. Omitting `workspace` creates in the link's selected workspace
-as before. On first load the phone
+empty workspace's action) opens a draft chat page directly in Orca's chat style: the empty state
+shows the agent mark and "Start a chat with {agent}", and the composer action row holds one Chat
+options pill showing the agent's provider mark, current model and reasoning effort (or
+permission/agent fallback). The draft workspace stays in the header subtitle and as the first Chat
+options row, so the action row never wraps. Tapping the pill opens one options sheet with in-sheet
+pages: Home lists Workspace and Agent on drafts, plus Model, Reasoning effort and Permissions, each
+with a leading icon; choices are radio rows with Back/Done.
+Choosing workspace or agent sends `new { agent, workspace? }` for the untouched draft
+(reusing/replacing the workspace's empty draft), preserving typed text and attachments and keeping
+the mounted chat page; the link's active workspace follows the chosen target. Model/effort/
+permission picks return Home with the sheet open. The options pill disappears once the session has
+no controls or draft choices left. Workspace pages show the selected workspace first and
+add a search field when the directory is long; no folder creation is offered. Creating in an empty
+or folded group never depends on opening an existing session there first and never mutates the
+desktop window's active workspace. Omitting `workspace` creates in the link's selected workspace as
+before. On first load the phone
 expands the active workspace and any workspaces with `collapsed: false` in the first desktop
 directory. Later refreshes preserve the phone's local disclosure choices.
 A single `workspaces` request subscribes to summaries for all visible workspaces, including

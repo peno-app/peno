@@ -1,9 +1,18 @@
-//! Session-scoped settings and commands. Only expose choices advertised by the desktop.
+//! Session options and commands. Only expose choices advertised by the desktop.
 use super::*;
-use crate::ui::{ICON_CHECK, ICON_SHIELD_CHECK, feedback_ms, icon_control, row_control};
+use crate::ui::{
+    ICON_CHECK, ICON_CHEVRON_RIGHT, ICON_FOLDER, ICON_RETRY, ICON_SHIELD_CHECK, ICON_SPARK,
+    feedback_ms, icon_control, row_control,
+};
+use nsh_core::element::AnyElement;
 
 const MODEL: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 10 5-10 5L2 8zM2 12l10 5 10-5M2 16l10 5 10-5"/></svg>"#;
 const EFFORT: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12h5l3-9 4 18 3-9h5"/></svg>"#;
+const ICON_SHIELD: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/></svg>"#;
+const ICON_EDIT: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>"#;
+const ICON_SHIELD_ALERT: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="M12 8v4M12 16h.01"/></svg>"#;
+
+const ICON_CHEVRON_LEFT: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 6-6 6 6 6"/></svg>"#;
 pub(super) const PIN: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12M8 3v7l-4 5h16l-4-5V3M12 15v7"/></svg>"#;
 const ARCHIVE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3h18v5H3zM5 8v13h14V8M10 12h4"/></svg>"#;
 const TRASH: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/></svg>"#;
@@ -120,53 +129,111 @@ fn sheet_menu(
         )
 }
 
-fn choice_item(
-    test_id: String,
-    selected: impl Fn() -> bool + Copy + 'static,
-    title: impl Fn() -> String + Copy + 'static,
-    description: Option<String>,
-    on_choose: impl Fn() + 'static,
+fn option_summary_row(
+    id: &'static str,
+    leading: AnyElement,
+    label: impl Fn() -> String + 'static,
+    value: impl Fn() -> String + 'static,
+    disabled: impl Fn() -> bool + Copy + 'static,
+    on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
-    menu_item()
-        .test_id(&test_id)
-        .role(AccessibilityRole::MenuItemRadio)
-        .checked(selected)
-        .accessibility_label(move || Some(SharedString::from(title())))
-        .on_select(on_choose)
+    view()
         .w_full()
-        .min_h(px(66.))
-        .mb(px(9.))
-        .px(px(18.))
-        .py_2()
-        .rounded(px(14.))
-        .flex_row()
-        .items_center()
-        .gap_3()
-        .transition_colors()
-        .duration(feedback_ms)
-        .ease_out()
-        .hover(|s| s.bg(QUIET))
-        .active(|s| s.bg(OUTLINE))
-        .checked_style(|s| s.bg(ACCENT_TINT))
-        .focus_visible(|s| s.outline(px(2.)).outline_color(FOCUS))
+        .child(
+            row_control(id)
+                .w_full()
+                .min_h(px(58.))
+                .px_3()
+                .gap_3()
+                .rounded_xl()
+                .disabled(disabled)
+                .on_press(on_press)
+                .child(leading)
+                .child(text(label).flex_1().min_w_0().text_base().text_color(INK))
+                .child(
+                    text(value)
+                        .test_id(&format!("{id}-value"))
+                        .flex_shrink(1.)
+                        .min_w_0()
+                        .truncate()
+                        .text_size(px(15.))
+                        .text_color(MUTED),
+                )
+                .child(icon(ICON_CHEVRON_RIGHT, 18., MUTED)),
+        )
         .child(
             view()
-                .flex_1()
-                .min_w_0()
-                .gap_1()
-                .child(
-                    text(title)
-                        .text_base()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(INK),
-                )
-                .child(
-                    description
-                        .filter(|s| !s.is_empty())
-                        .map(|s| text(s).text_sm().text_color(MUTED)),
-                ),
+                .w_full()
+                .px_3()
+                .child(view().w_full().h(px(1.)).bg(BORDER)),
         )
-        .child(when(selected, || icon(ICON_CHECK, 20., BLUE)))
+}
+
+pub(super) fn option_radio(
+    test_id: String,
+    checked: impl Fn() -> bool + Copy + 'static,
+    disabled: impl Fn() -> bool + Copy + 'static,
+    title: impl Fn() -> String + Copy + 'static,
+    description: impl Fn() -> String + Copy + 'static,
+    leading: Option<&'static str>,
+    on_pick: impl Fn() + Copy + 'static,
+) -> impl IntoElement {
+    view()
+        .w_full()
+        .child(
+            nsh_base::radio()
+                .test_id(&test_id)
+                .checked(checked)
+                .disabled(disabled)
+                .on_change(move |_: &bool| on_pick())
+                .w_full()
+                .min_h(px(64.))
+                .px_4()
+                .py_3()
+                .rounded(px(14.))
+                .flex_row()
+                .items_center()
+                .gap_3()
+                .transition_colors()
+                .duration(feedback_ms)
+                .ease_out()
+                .hover(|s| s.bg(QUIET))
+                .active(|s| s.bg(OUTLINE))
+                .checked_style(|s| s.bg(ACCENT_TINT))
+                .focus_visible(|s| s.outline(px(2.)).outline_color(FOCUS))
+                .when_some(leading, |v, mark| v.child(icon(mark, 20., MUTED)))
+                .child(
+                    view()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_1()
+                        .child(
+                            text(title)
+                                .min_w_0()
+                                .truncate()
+                                .text_base()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(INK),
+                        )
+                        .child(when(
+                            move || !description().is_empty(),
+                            move || {
+                                text(description)
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_sm()
+                                    .text_color(MUTED)
+                            },
+                        )),
+                )
+                .child(when(checked, || icon(ICON_CHECK, 20., BLUE))),
+        )
+        .child(
+            view()
+                .w_full()
+                .px_4()
+                .child(view().w_full().h(px(1.)).bg(BORDER)),
+        )
 }
 
 impl Chat {
@@ -180,266 +247,430 @@ impl Chat {
             })
     }
 
-    fn picker(
-        self,
-        key: &'static str,
-        title: &'static str,
-        glyph: &'static str,
-        value: impl Fn() -> String + Copy + 'static,
-        items: impl IntoElement,
-        on_open: impl Fn() + 'static,
-    ) -> impl IntoElement {
-        let open = signal(false);
-        let trigger = row_control(&format!("chat-{key}-trigger"))
-            .accessibility_label(title)
-            .accessibility_hint(move || Some(SharedString::from(value())))
-            .w_full()
-            .min_h(px(70.))
-            .px_4()
-            .py_2()
-            .gap_3()
-            .rounded_xl()
-            .selected(open)
-            .selected_style(|s| s.bg(QUIET))
-            .disabled(move || self.pending.get())
-            .child(icon(glyph, 21., INK))
-            .child(dynamic(move || {
-                let inline = font_scale() <= 1.15 && window().width >= px(360.);
-                view()
-                    .flex_1()
-                    .min_w_0()
-                    .ml(px(10.))
-                    .gap_2()
-                    .when(inline, |s| s.flex_row().items_center())
-                    .child(
-                        text(title)
-                            .text_base()
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(INK),
-                    )
-                    .child(
-                        text(value)
-                            .min_w_0()
-                            .truncate()
-                            .text_size(px(15.))
-                            .text_color(MUTED)
-                            .when(inline, |s| s.flex_1().text_right()),
-                    )
-            }))
-            .child(icon(ICON_CHEVRON_RIGHT, 17., MUTED));
-        view()
-            .w_full()
-            .child(sheet_menu(
-                &format!("chat-{key}-menu"),
-                title,
-                open,
-                trigger,
-                items,
-                on_open,
-            ))
-            .child(view().ml(px(60.)).mr_2().h(px(1.)).bg(BORDER))
+    pub(super) fn has_options(self) -> bool {
+        self.has_controls() || self.current.with(|s| s.as_ref().is_some_and(|s| s.draft))
     }
 
-    fn controls_panel(self) -> impl IntoElement {
+    pub(super) fn open_options(self, page: OptionsPage) {
+        dismiss_keyboard();
+        self.show_options_page(page);
+        self.sheet_open.set(true);
+    }
+
+    pub(super) fn show_options_page(self, page: OptionsPage) {
+        if page == OptionsPage::Model
+            && let Some(session) = self.current.get_untracked()
+        {
+            self.request(Command::RefreshModels {
+                session: session.id,
+                force: false,
+            });
+        }
+        self.options_page.set(page);
+    }
+
+    pub(super) fn close_options(self) {
+        self.sheet_open.set(false);
+        self.options_page.set(OptionsPage::Home);
+    }
+
+    fn options_title(page: OptionsPage) -> &'static str {
+        match page {
+            OptionsPage::Home => tr("Chat options", "聊天选项"),
+            OptionsPage::Workspace => i18n::workspace(),
+            OptionsPage::Agent => i18n::agent(),
+            OptionsPage::Model => tr("Model", "模型"),
+            OptionsPage::Effort => tr("Reasoning effort", "思考强度"),
+            OptionsPage::Permission => tr("Permissions", "权限"),
+        }
+    }
+
+    fn options_header(self) -> impl IntoElement {
+        let page = move || self.options_page.get();
         view()
             .w_full()
+            .flex_row()
+            .items_center()
+            .gap_1()
+            .pl(px(6.))
+            .pb_3()
             .child(when(
-                move || self.controls.with(|c| !c.models.is_empty()),
+                move || page() != OptionsPage::Home,
                 move || {
-                    self.picker(
-                        "model",
-                        tr("Model", "模型"),
-                        MODEL,
-                        move || {
-                            self.controls.with(|c| {
-                                c.model
-                                    .as_ref()
-                                    .map(|m| m.name.clone())
-                                    .unwrap_or_else(|| tr("Default", "默认").to_owned())
-                            })
-                        },
-                        view()
+                    icon_control("chat-options-back")
+                        .accessibility_label(tr("Back", "返回"))
+                        .on_press(move || self.show_options_page(OptionsPage::Home))
+                        .child(icon(ICON_CHEVRON_LEFT, 20., INK))
+                },
+            ))
+            .child(
+                text(move || Self::options_title(page()))
+                    .role(AccessibilityRole::Header)
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(19.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(INK),
+            )
+            .child(
+                row_control("chat-sheet-done")
+                    .min_w_12()
+                    .px_2()
+                    .justify_center()
+                    .rounded_xl()
+                    .accessibility_label(tr("Done", "完成"))
+                    .on_press(move || self.close_options())
+                    .child(
+                        text(|| tr("Done", "完成"))
+                            .text_base()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(BLUE),
+                    ),
+            )
+    }
+
+    pub(super) fn model_summary(self) -> String {
+        self.controls.with(|c| {
+            c.model
+                .as_ref()
+                .map(|m| match &m.credit_multiplier {
+                    Some(multiplier) => format!("{} · {multiplier}", m.name),
+                    None => m.name.clone(),
+                })
+                .unwrap_or_else(|| tr("Default", "默认").to_owned())
+        })
+    }
+
+    pub(super) fn effort_summary(self) -> String {
+        self.controls.with(|c| match &c.effort {
+            Some(id) => c
+                .effort_options
+                .iter()
+                .find(|option| option.id == *id)
+                .map(|option| effort_display_name(&option.id, &option.name))
+                .unwrap_or_else(|| effort_display_name(id, id)),
+            None => tr("Default", "默认").to_owned(),
+        })
+    }
+
+    pub(super) fn permission_summary(self) -> String {
+        self.controls.with(|c| permission_label(&c.permission_mode))
+    }
+
+    fn options_disabled(self) -> impl Fn() -> bool + Copy + 'static {
+        move || self.pending.get() || self.phase.get() != Phase::Online
+    }
+
+    fn options_home(self) -> impl IntoElement {
+        let disabled = self.options_disabled();
+        let draft = move || self.current.with(|s| s.as_ref().is_some_and(|s| s.draft));
+        let models = move || self.controls.with(|c| !c.models.is_empty());
+        let efforts = move || {
+            self.controls
+                .with(|c| c.allow_default_effort || !c.effort_options.is_empty())
+        };
+        let permissions = move || self.controls.with(|c| !c.permission_modes.is_empty());
+        scroll()
+            .test_id("chat-options-home")
+            .w_full()
+            .max_h(move || window().height * 0.72)
+            .child(
+                view()
+                    .w_full()
+                    .pt_1()
+                    .pb_4()
+                    .child(when(draft, move || {
+                        option_summary_row(
+                            "chat-options-workspace",
+                            icon(ICON_FOLDER, 20., MUTED).into_element(),
+                            || i18n::workspace().to_owned(),
+                            move || self.workspace.get(),
+                            disabled,
+                            move || self.show_options_page(OptionsPage::Workspace),
+                        )
+                    }))
+                    .child(when(draft, move || {
+                        option_summary_row(
+                            "chat-options-agent",
+                            view()
+                                .flex_none()
+                                .size(px(20.))
+                                .items_center()
+                                .justify_center()
+                                .child(rows::agent_mark(self, 20.))
+                                .into_element(),
+                            || i18n::agent().to_owned(),
+                            move || {
+                                self.current.with(|s| {
+                                    s.as_ref().map(|s| s.agent.clone()).unwrap_or_default()
+                                })
+                            },
+                            disabled,
+                            move || self.show_options_page(OptionsPage::Agent),
+                        )
+                    }))
+                    .child(when(models, move || {
+                        option_summary_row(
+                            "chat-options-model",
+                            icon(MODEL, 20., MUTED).into_element(),
+                            || tr("Model", "模型").to_owned(),
+                            move || self.model_summary(),
+                            disabled,
+                            move || self.show_options_page(OptionsPage::Model),
+                        )
+                    }))
+                    .child(when(efforts, move || {
+                        option_summary_row(
+                            "chat-options-effort",
+                            icon(EFFORT, 20., MUTED).into_element(),
+                            || tr("Reasoning effort", "思考强度").to_owned(),
+                            move || self.effort_summary(),
+                            disabled,
+                            move || self.show_options_page(OptionsPage::Effort),
+                        )
+                    }))
+                    .child(when(permissions, move || {
+                        option_summary_row(
+                            "chat-options-permission",
+                            icon(ICON_SHIELD_CHECK, 20., MUTED).into_element(),
+                            || tr("Permissions", "权限").to_owned(),
+                            move || self.permission_summary(),
+                            disabled,
+                            move || self.show_options_page(OptionsPage::Permission),
+                        )
+                    })),
+            )
+    }
+
+    fn options_model_page(self) -> impl IntoElement {
+        let disabled = self.options_disabled();
+        scroll()
+            .test_id("chat-options-models")
+            .w_full()
+            .pb_4()
+            .max_h(move || window().height * 0.72)
+            .child(
+                view()
+                    .w_full()
+                    .child(
+                        nsh_base::radio_group()
                             .w_full()
+                            .accessibility_label(tr("Model", "模型"))
                             .child(each(
                                 move || self.controls.with(|c| c.models.clone()),
                                 |model: &ModelOption| (model.provider.clone(), model.id.clone()),
                                 move |model, _| {
-                                    let initial = model.get_untracked();
-                                    choice_item(
-                                        format!("chat-model-{}", initial.id),
-                                        move || {
-                                            model.with(|m| {
-                                                self.controls.with(|c| {
-                                                    c.model.as_ref().is_some_and(|chosen| {
-                                                        chosen.id == m.id
-                                                            && chosen.provider == m.provider
-                                                    })
+                                    let test_id =
+                                        format!("chat-model-{}", model.get_untracked().id);
+                                    let checked = move || {
+                                        model.with(|m| {
+                                            self.controls.with(|c| {
+                                                c.model.as_ref().is_some_and(|chosen| {
+                                                    chosen.id == m.id
+                                                        && chosen.provider == m.provider
                                                 })
                                             })
-                                        },
-                                        move || model.get().name,
-                                        if initial.id == "default" {
-                                            Some(
-                                                tr("Use the agent’s default", "使用智能体默认模型")
-                                                    .into(),
-                                            )
-                                        } else {
-                                            initial.provider
-                                        },
-                                        move || self.set_model(model.get_untracked()),
-                                    )
-                                },
-                            ))
-                            .child(
-                                menu_item()
-                                    .test_id("chat-model-refresh")
-                                    .on_select(move || {
-                                        if let Some(session) = self.current.get_untracked() {
-                                            self.request(Command::RefreshModels {
-                                                session: session.id,
-                                                force: true,
-                                            });
+                                        })
+                                    };
+                                    let title = move || {
+                                        let m = model.get();
+                                        match &m.credit_multiplier {
+                                            Some(multiplier) => {
+                                                format!("{} · {multiplier}", m.name)
+                                            }
+                                            None => m.name.clone(),
                                         }
-                                    })
-                                    .w_full()
-                                    .min_h(px(56.))
-                                    .mb(px(9.))
-                                    .px_4()
-                                    .py_2()
-                                    .rounded(px(14.))
-                                    .flex_row()
-                                    .items_center()
-                                    .hover(|s| s.bg(QUIET))
-                                    .active(|s| s.bg(OUTLINE))
-                                    .child(
-                                        text(|| tr("Refresh models", "刷新模型"))
-                                            .text_base()
-                                            .font_weight(FontWeight::MEDIUM)
-                                            .text_color(INK),
-                                    ),
-                            ),
-                        move || {
-                            if let Some(session) = self.current.get_untracked() {
-                                self.request(Command::RefreshModels {
-                                    session: session.id,
-                                    force: false,
-                                });
-                            }
-                        },
-                    )
-                },
-            ))
-            .child(when(
-                move || {
-                    self.controls
-                        .with(|c| c.allow_default_effort || !c.effort_options.is_empty())
-                },
-                move || {
-                    self.picker(
-                        "effort",
-                        tr("Reasoning effort", "思考强度"),
-                        EFFORT,
-                        move || {
-                            self.controls.with(|c| match &c.effort {
-                                Some(id) => c
-                                    .effort_options
-                                    .iter()
-                                    .find(|option| option.id == *id)
-                                    .map(|option| effort_display_name(&option.id, &option.name))
-                                    .unwrap_or_else(|| effort_display_name(id, id)),
-                                None => tr("Default", "默认").to_owned(),
-                            })
-                        },
-                        view()
-                            .w_full()
-                            .child(when(
-                                move || self.controls.with(|c| c.allow_default_effort),
-                                move || {
-                                    choice_item(
-                                        "chat-effort-default".into(),
-                                        move || self.controls.with(|c| c.effort.is_none()),
-                                        || tr("Default", "默认").to_owned(),
-                                        Some(
-                                            tr("Use the model’s default", "使用模型默认的思考深度")
-                                                .into(),
-                                        ),
-                                        move || self.set_effort(None),
-                                    )
-                                },
-                            ))
-                            .child(each(
-                                move || self.controls.with(|c| c.effort_options.clone()),
-                                |opt: &probe::app::EffortOption| opt.id.clone(),
-                                move |option, _| {
-                                    let id = option.get_untracked().id;
-                                    choice_item(
-                                        format!("chat-effort-{id}"),
+                                    };
+                                    let description = move || {
+                                        let m = model.get();
+                                        if m.id == "default" {
+                                            tr("Use the agent’s default", "使用智能体默认模型")
+                                                .to_owned()
+                                        } else {
+                                            m.provider.unwrap_or_default()
+                                        }
+                                    };
+                                    option_radio(
+                                        test_id,
+                                        checked,
+                                        disabled,
+                                        title,
+                                        description,
+                                        Some(MODEL),
                                         move || {
-                                            option.with(|o| {
-                                                self.controls
-                                                    .with(|c| c.effort.as_ref() == Some(&o.id))
-                                            })
+                                            self.set_model(model.get_untracked());
+                                            self.show_options_page(OptionsPage::Home);
                                         },
-                                        move || {
-                                            option.with(|o| effort_display_name(&o.id, &o.name))
-                                        },
-                                        effort_hint_for(&id).map(str::to_owned),
-                                        move || self.set_effort(Some(option.get_untracked().id)),
                                     )
                                 },
                             )),
-                        || {},
                     )
-                },
-            ))
-            .child(when(
-                move || self.controls.with(|c| !c.permission_modes.is_empty()),
-                move || {
-                    self.picker(
-                        "permission",
-                        tr("Permissions", "权限模式"),
-                        ICON_SHIELD_CHECK,
-                        move || self.controls.with(|c| permission_label(&c.permission_mode)),
-                        each(
-                            move || self.controls.with(|c| c.permission_modes.clone()),
-                            |mode| mode.clone(),
-                            move |mode, _| {
-                                let id = mode.get_untracked();
-                                choice_item(
-                                    format!("chat-permission-{id}"),
-                                    move || self.controls.with(|c| c.permission_mode == mode.get()),
-                                    move || permission_label(&mode.get()),
-                                    permission_description(&id).map(str::to_owned),
-                                    move || self.set_permission_mode(mode.get_untracked()),
-                                )
-                            },
-                        ),
-                        || {},
-                    )
-                },
-            ))
+                    .child(
+                        row_control("chat-model-refresh")
+                            .w_full()
+                            .min_h(px(56.))
+                            .mt_1()
+                            .px_4()
+                            .gap_3()
+                            .rounded_xl()
+                            .disabled(disabled)
+                            .on_press(move || {
+                                if let Some(session) = self.current.get_untracked() {
+                                    self.request(Command::RefreshModels {
+                                        session: session.id,
+                                        force: true,
+                                    });
+                                }
+                            })
+                            .child(icon(ICON_RETRY, 20., MUTED))
+                            .child(
+                                text(|| tr("Refresh models", "刷新模型"))
+                                    .text_base()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(INK),
+                            ),
+                    ),
+            )
+    }
+
+    fn options_effort_page(self) -> impl IntoElement {
+        let disabled = self.options_disabled();
+        scroll()
+            .test_id("chat-options-efforts")
+            .w_full()
+            .pb_4()
+            .max_h(move || window().height * 0.72)
+            .child(
+                nsh_base::radio_group()
+                    .w_full()
+                    .accessibility_label(tr("Reasoning effort", "思考强度"))
+                    .child(when(
+                        move || self.controls.with(|c| c.allow_default_effort),
+                        move || {
+                            option_radio(
+                                "chat-effort-default".into(),
+                                move || self.controls.with(|c| c.effort.is_none()),
+                                disabled,
+                                || tr("Default", "默认").to_owned(),
+                                || {
+                                    tr("Use the model’s default", "使用模型默认的思考深度")
+                                        .to_owned()
+                                },
+                                None,
+                                move || {
+                                    self.set_effort(None);
+                                    self.show_options_page(OptionsPage::Home);
+                                },
+                            )
+                        },
+                    ))
+                    .child(each(
+                        move || self.controls.with(|c| c.effort_options.clone()),
+                        |opt: &probe::app::EffortOption| opt.id.clone(),
+                        move |option, _| {
+                            let id = option.get_untracked().id;
+                            let test_id = format!("chat-effort-{id}");
+                            let checked = move || {
+                                option.with(|o| {
+                                    self.controls.with(|c| c.effort.as_ref() == Some(&o.id))
+                                })
+                            };
+                            let title =
+                                move || option.with(|o| effort_display_name(&o.id, &o.name));
+                            let description = move || {
+                                effort_hint_for(&option.get_untracked().id)
+                                    .map(str::to_owned)
+                                    .unwrap_or_default()
+                            };
+                            option_radio(
+                                test_id,
+                                checked,
+                                disabled,
+                                title,
+                                description,
+                                Some(EFFORT),
+                                move || {
+                                    self.set_effort(Some(option.get_untracked().id));
+                                    self.show_options_page(OptionsPage::Home);
+                                },
+                            )
+                        },
+                    )),
+            )
+    }
+
+    fn options_permission_page(self) -> impl IntoElement {
+        let disabled = self.options_disabled();
+        scroll()
+            .test_id("chat-options-permissions")
+            .w_full()
+            .pb_4()
+            .max_h(move || window().height * 0.72)
+            .child(
+                nsh_base::radio_group()
+                    .w_full()
+                    .accessibility_label(tr("Permissions", "权限"))
+                    .child(each(
+                        move || self.controls.with(|c| c.permission_modes.clone()),
+                        |mode| mode.clone(),
+                        move |mode, _| {
+                            let id = mode.get_untracked();
+                            let test_id = format!("chat-permission-{id}");
+                            let checked =
+                                move || self.controls.with(|c| c.permission_mode == mode.get());
+                            let title = move || permission_label(&mode.get());
+                            let description = move || {
+                                permission_description(&mode.get_untracked())
+                                    .map(str::to_owned)
+                                    .unwrap_or_default()
+                            };
+                            let leading = permission_icon(&id);
+                            option_radio(
+                                test_id,
+                                checked,
+                                disabled,
+                                title,
+                                description,
+                                Some(leading),
+                                move || {
+                                    self.set_permission_mode(mode.get_untracked());
+                                    self.show_options_page(OptionsPage::Home);
+                                },
+                            )
+                        },
+                    )),
+            )
     }
 
     pub(super) fn session_sheet(self) -> impl IntoElement {
-        let context = move || {
-            let agent = self
-                .current
-                .with(|s| s.as_ref().map(|s| s.agent.clone()).unwrap_or_default());
-            [agent, self.workspace.get()]
-                .into_iter()
-                .filter(|s| !s.is_empty())
-                .collect::<Vec<_>>()
-                .join("  ·  ")
-        };
-        sheet_body().test_id("chat-session-sheet")
-            .child(sheet_heading(tr("Session controls", "会话控制"), "chat-sheet-done", self.sheet_open, true))
-            .child(when(move || self.has_controls(), move || {
-                scroll().w_full().max_h(move || window().height * 0.72).child(view().w_full()
-                    .child(when(move || !context().is_empty(), move || text(context).px_2().pb_4().text_size(px(15.)).text_color(MUTED)))
-                    .child(self.controls_panel())
-                    .child(text(|| tr("Changes apply only to this session. Your draft stays in place.", "设置仅对本次会话生效，草稿会保留。"))
-                        .px_2().pt_5().text_sm().line_height(px(19.)).text_color(MUTED)))
-            }))
+        sheet_body()
+            .test_id("chat-options-sheet")
+            .child(self.options_header())
+            .child(when(
+                move || self.options_page.get() == OptionsPage::Home,
+                move || self.options_home(),
+            ))
+            .child(when(
+                move || self.options_page.get() == OptionsPage::Workspace,
+                move || self.options_workspace_page(),
+            ))
+            .child(when(
+                move || self.options_page.get() == OptionsPage::Agent,
+                move || self.options_agent_page(),
+            ))
+            .child(when(
+                move || self.options_page.get() == OptionsPage::Model,
+                move || self.options_model_page(),
+            ))
+            .child(when(
+                move || self.options_page.get() == OptionsPage::Effort,
+                move || self.options_effort_page(),
+            ))
+            .child(when(
+                move || self.options_page.get() == OptionsPage::Permission,
+                move || self.options_permission_page(),
+            ))
     }
 
     pub(super) fn more_menu(self) -> impl IntoElement {
@@ -556,6 +787,15 @@ fn permission_label(mode: &str) -> String {
     peno_chat_presentation::permission_mode_label(mode, i18n::chinese())
 }
 
+fn permission_icon(mode: &str) -> &'static str {
+    match mode {
+        "accept-edits" => ICON_EDIT,
+        "auto" => ICON_SPARK,
+        "full-access" => ICON_SHIELD_ALERT,
+        _ => ICON_SHIELD,
+    }
+}
+
 fn permission_description(mode: &str) -> Option<&'static str> {
     Some(match mode {
         "ask" => tr("Review each tool request.", "操作按需由你审批"),
@@ -580,6 +820,18 @@ mod tests {
     use super::*;
     use nsh_engine::{ColorScheme, EngineConfig};
     use nsh_testing::Headless;
+
+    #[test]
+    fn permission_modes_use_distinct_icons() {
+        let icons = ["ask", "accept-edits", "auto", "full-access"].map(permission_icon);
+        for (index, icon) in icons.iter().enumerate() {
+            assert!(!icon.is_empty());
+            assert!(
+                icons[index + 1..].iter().all(|other| other != icon),
+                "permission icons must differ: {icons:?}"
+            );
+        }
+    }
 
     #[test]
     fn permission_and_effort_labels_match_desktop_labels() {
@@ -639,17 +891,20 @@ mod tests {
                 id: "sonnet".into(),
                 name: "Claude Sonnet".into(),
                 provider: None,
+                credit_multiplier: None,
             }),
             models: vec![
                 ModelOption {
                     id: "sonnet".into(),
                     name: "Claude Sonnet".into(),
                     provider: None,
+                    credit_multiplier: None,
                 },
                 ModelOption {
                     id: "opus".into(),
                     name: "Claude Opus".into(),
                     provider: None,
+                    credit_multiplier: Some("0.30x".into()),
                 },
             ],
             effort: Some("high".into()),
@@ -696,7 +951,6 @@ mod tests {
                 chat.pending.set(false);
             }
         });
-        chat.sheet_open.set(true);
         view().flex_1().child(chat.conversation())
     }
 
@@ -724,11 +978,13 @@ mod tests {
                     id: "sonnet".into(),
                     name: "Claude Sonnet".into(),
                     provider: None,
+                    credit_multiplier: None,
                 }),
                 models: vec![ModelOption {
                     id: "sonnet".into(),
                     name: "Claude Sonnet".into(),
                     provider: None,
+                    credit_multiplier: None,
                 }],
                 effort: None,
                 effort_options: vec![],
@@ -747,7 +1003,6 @@ mod tests {
                     chat.pending.set(false);
                 }
             });
-            chat.sheet_open.set(true);
             view()
                 .flex_1()
                 .child(chat.conversation())
@@ -756,8 +1011,10 @@ mod tests {
         let mut config = EngineConfig::new(nsh_testing::windowed_root::<ModelRefreshFixture>());
         config.environment.reduce_motion = true;
         let mut app = Headless::start(config).unwrap();
-        app.wait_for("id:chat-model-trigger")?;
-        app.press("id:chat-model-trigger")?;
+        app.wait_for("id:chat-options-pill")?;
+        app.press("id:chat-options-pill")?;
+        app.wait_for("id:chat-options-home")?;
+        app.press("id:chat-options-model")?;
         app.wait_for("id:chat-model-refresh")?;
         app.wait_for("text:7:false")?;
         app.press("id:chat-model-refresh")?;
@@ -906,9 +1163,6 @@ mod tests {
         config.viewport = Size::new(px(390.), px(844.));
         let mut app = Headless::start(config).map_err(|e| e.to_string())?;
         let notice = "id:chat-permission-notice";
-        app.wait_for("id:chat-sheet-done")?;
-        app.press("id:chat-sheet-done")?;
-        app.wait_for_gone("id:chat-session-sheet", Duration::from_secs(2))?;
         app.wait_for("id:chat-input")?;
         app.type_text("id:chat-input", "keep this draft")?;
         assert!(!app.screen().matches(notice)?);
@@ -918,16 +1172,16 @@ mod tests {
             ("full-access", "Full access:"),
             ("ask", ""),
         ] {
-            app.press("id:chat-controls")?;
-            app.wait_for("id:chat-permission-trigger")?;
-            app.press("id:chat-permission-trigger")?;
+            app.press("id:chat-options-pill")?;
+            app.wait_for("id:chat-options-home")?;
+            app.press("id:chat-options-permission")?;
             app.wait_for("id:chat-permission-full-access")?;
             if mode == "full-access" {
                 app.on_dialog(|_| DialogAnswer::Press("Cancel".into()));
                 app.press("id:chat-permission-full-access")?;
-                app.wait_for_gone("id:chat-permission-full-access", Duration::from_secs(2))?;
+                app.wait_for("id:chat-options-home")?;
                 assert_eq!(app.screen().dialogs().len(), 1);
-                app.press("id:chat-permission-trigger")?;
+                app.press("id:chat-options-permission")?;
                 app.wait_for("id:chat-permission-auto")?;
                 assert_eq!(
                     app.screen()
@@ -939,9 +1193,9 @@ mod tests {
             }
             let option = format!("id:chat-permission-{mode}");
             app.press(&option)?;
-            app.wait_for_gone(&option, Duration::from_secs(2))?;
+            app.wait_for("id:chat-options-home")?;
             app.press("id:chat-sheet-done")?;
-            app.wait_for_gone("id:chat-session-sheet", Duration::from_secs(2))?;
+            app.wait_for_gone("id:chat-options-sheet", Duration::from_secs(2))?;
             if warning.is_empty() {
                 app.wait_for_gone(notice, Duration::from_secs(2))?;
             } else {
@@ -959,15 +1213,116 @@ mod tests {
     }
 
     #[test]
+    fn long_model_name_stays_inside_the_composer_pill() -> Result<(), String> {
+        #[component]
+        fn LongModelFixture() -> impl IntoElement {
+            let chat = Chat::new(signal(vec![Route::Home]));
+            chat.phase.set(Phase::Online);
+            chat.workspace.set("beta-api".into());
+            chat.capabilities.update(|c| c.controls = true);
+            chat.current.set(Some(Session {
+                id: 7,
+                title: "New Session".into(),
+                agent: "OpenCode".into(),
+                agent_id: Some("opencode".into()),
+                last_message: None,
+                status: Status::Idle,
+                writable: true,
+                pinned: false,
+                draft: true,
+                updated_at_ms: None,
+            }));
+            let long =
+                "magpie / DeepSeek V4.1 Flash Eco 1214 · Open Design System Very Long Model Name";
+            chat.controls.set(SessionControls {
+                model: Some(ModelOption {
+                    id: "long".into(),
+                    name: long.into(),
+                    provider: None,
+                    credit_multiplier: None,
+                }),
+                models: vec![ModelOption {
+                    id: "long".into(),
+                    name: long.into(),
+                    provider: None,
+                    credit_multiplier: None,
+                }],
+                effort: None,
+                effort_options: vec![],
+                allow_default_effort: false,
+                permission_mode: "ask".into(),
+                permission_modes: vec!["ask".into()],
+            });
+            view().flex_1().child(chat.conversation())
+        }
+        let mut config = EngineConfig::new(nsh_testing::windowed_root::<LongModelFixture>());
+        config.environment.reduce_motion = true;
+        config.viewport = Size::new(px(390.), px(844.));
+        let mut app = Headless::start(config).unwrap();
+        app.wait_for("id:chat-options-pill")?;
+        let composer = app.screen().layout("id:chat-composer")?.unwrap().bounds;
+        let pill = app.screen().layout("id:chat-options-pill")?.unwrap();
+        assert!(
+            pill.bounds.right() <= composer.right(),
+            "model pill overflows composer: pill={pill:?} composer={composer:?}"
+        );
+        assert!(
+            pill.bounds.size.width <= px(230.),
+            "pill too wide: {pill:?}"
+        );
+        let label = app
+            .screen()
+            .layout("id:chat-options-pill >> id:chat-pill-label")?
+            .unwrap();
+        assert!(
+            label.bounds.right() <= pill.bounds.right() + px(1.),
+            "model label overflows pill: label={label:?} pill={pill:?}"
+        );
+        app.press("id:chat-options-pill")?;
+        app.wait_for("id:chat-options-home")?;
+        let row = app
+            .screen()
+            .layout("id:chat-options-model")?
+            .unwrap()
+            .bounds;
+        let value = app.screen().layout("id:chat-options-model-value")?.unwrap();
+        assert!(
+            value.bounds.right() <= row.right() + px(1.),
+            "model value overflows options row: value={value:?} row={row:?}"
+        );
+        app.press("id:chat-options-model")?;
+        app.wait_for("id:chat-model-long")?;
+        let option = app.screen().layout("id:chat-model-long")?.unwrap();
+        assert!(!option.clipped, "long model option clipped: {option:?}");
+        Ok(())
+    }
+
+    #[test]
     fn session_control_secondary_sheets_open_and_dismiss_cleanly() -> Result<(), String> {
         let mut config = EngineConfig::new(nsh_testing::windowed_root::<ControlsFixture>());
         config.environment.locale = nsh_core::platform::Locale::parse("zh-CN").unwrap();
         config.environment.locale_settings.languages =
             nsh_core::platform::Languages::one(config.environment.locale);
         let mut app = Headless::start(config).unwrap();
-        app.wait_for("id:chat-model-trigger")?;
-        app.wait_for("Claude  ·  Workbench")?;
-        app.press("id:chat-model-trigger")?;
+        app.wait_for("id:chat-options-pill")?;
+        app.wait_for("id:chat-pill-agent-icon")?;
+        app.wait_for("id:chat-options-pill >> text:Claude Sonnet · 高")?;
+        let pill = app.screen().layout("id:chat-options-pill")?.unwrap();
+        assert!(
+            pill.bounds.size.width < px(220.),
+            "short model pill should hug its label: {pill:?}"
+        );
+        app.press("id:chat-options-pill")?;
+        app.wait_for("id:chat-options-home")?;
+        assert!(app.shows("聊天选项"));
+        assert!(!app.screen().matches("id:chat-options-back")?);
+        let title = app.screen().layout("text:聊天选项")?.unwrap();
+        assert!(
+            title.bounds.origin.x <= px(30.),
+            "options title should start at the sheet leading edge: {title:?}"
+        );
+        assert!(app.shows("模型"));
+        app.press("id:chat-options-model")?;
         app.wait_for("id:chat-model-opus")?;
         assert_eq!(app.screen().count("id:chat-model-opus")?, 1);
         let selected = "id:chat-model-sonnet";
@@ -975,33 +1330,24 @@ mod tests {
             app.screen().accessibility_state(selected)?.checked,
             Some(nsh_core::Checked::True)
         );
-        assert!(app.screen().layout(selected)?.unwrap().bounds.size.height >= px(66.));
-        assert!(
-            app.screen()
-                .layout("id:chat-model-menu-close")?
-                .unwrap()
-                .bounds
-                .size
-                .width
-                >= px(48.)
-        );
+        assert!(app.screen().layout(selected)?.unwrap().bounds.size.height >= px(64.));
         app.press("id:chat-model-opus")?;
-        app.wait(Duration::from_millis(350))?;
-        assert_eq!(app.screen().count("id:chat-model-opus")?, 0);
-        app.wait_for("id:chat-model-trigger >> text:Claude Opus")?;
-        app.press("id:chat-effort-trigger")?;
+        app.wait_for("id:chat-options-home")?;
+        app.wait_for("id:chat-options-model >> text:Claude Opus · 0.30x")?;
+        app.press("id:chat-options-effort")?;
         app.wait_for("id:chat-effort-low")?;
         assert!(app.shows("低"));
         app.press("id:chat-effort-default")?;
-        app.wait(Duration::from_millis(350))?;
-        assert_eq!(app.screen().count("id:chat-effort-low")?, 0);
-        app.wait_for("id:chat-effort-trigger >> text:默认")?;
-        app.press("id:chat-permission-trigger")?;
+        app.wait_for("id:chat-options-home")?;
+        app.wait_for("id:chat-options-effort >> text:默认")?;
+        app.press("id:chat-options-permission")?;
         app.wait_for("id:chat-permission-full-access")?;
         assert!(app.shows("文件编辑直接允许，其他操作按需审批"));
-        app.press("id:chat-permission-menu-close")?;
-        app.wait(Duration::from_millis(350))?;
+        app.press("id:chat-options-back")?;
+        app.wait_for("id:chat-options-home")?;
         assert_eq!(app.screen().count("id:chat-permission-full-access")?, 0);
+        app.press("id:chat-sheet-done")?;
+        app.wait_for_gone("id:chat-options-sheet", Duration::from_secs(2))?;
         Ok(())
     }
 }

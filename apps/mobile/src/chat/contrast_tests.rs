@@ -314,6 +314,7 @@ fn SheetsOpenCase() -> impl IntoElement {
             id: "sonnet".into(),
             name: "Claude Sonnet".into(),
             provider: None,
+            credit_multiplier: None,
         }],
         effort: None,
         effort_options: vec![],

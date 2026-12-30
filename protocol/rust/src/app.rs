@@ -486,6 +486,9 @@ pub struct ModelOption {
     pub id: String,
     pub provider: Option<String>,
     pub name: String,
+    /// Credit usage multiplier reported by subscription providers (e.g. `0.30x`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub credit_multiplier: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

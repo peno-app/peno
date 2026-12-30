@@ -1226,21 +1226,16 @@ fn new_session_opens_draft_chat_and_switches_workspace_and_agent_preserving_text
 -> Result<(), String> {
     let mut app = start_draft();
     app.press("id:chat-new")?;
-    app.wait_for("id:chat-draft-selectors")?;
+    app.wait_for("id:chat-options-pill")?;
+    assert!(!app.screen().matches("id:chat-workspace-pill")?);
+    app.wait_for("text:Start a chat with Future Agent")?;
     app.wait_for("text:Demo · Future Agent")?;
     assert_eq!(
         app.screen()
-            .accessibility(Some("id:chat-draft-workspace"))?
+            .accessibility(Some("id:chat-options-pill"))?
             .unwrap()
             .name,
-        "Workspace: Demo"
-    );
-    assert_eq!(
-        app.screen()
-            .accessibility(Some("id:chat-draft-agent"))?
-            .unwrap()
-            .name,
-        "Agent: Future Agent"
+        "Chat options: Future Agent"
     );
     assert!(app.screen().matches("id:chat-composer")?);
 
@@ -1251,13 +1246,20 @@ fn new_session_opens_draft_chat_and_switches_workspace_and_agent_preserving_text
     );
     let input_node = app.screen().id("id:chat-input")?;
 
-    // Switch workspace; the typed text and current agent stay, without remounting the page.
-    app.press("id:chat-draft-workspace")?;
-    app.wait_for("id:chat-draft-workspace-picker")?;
-    assert!(app.screen().selected("id:chat-draft-workspace-1")?);
+    // Workspace lives in the header subtitle and the first Chat options row.
+    app.press("id:chat-options-pill")?;
+    app.wait_for("id:chat-options-home")?;
+    app.wait_for("id:chat-options-workspace >> text:Demo")?;
+    app.press("id:chat-options-workspace")?;
+    app.wait_for("id:chat-options-workspaces")?;
+    assert_eq!(
+        app.screen()
+            .accessibility_state("id:chat-draft-workspace-1")?
+            .checked,
+        Some(nsh_core::Checked::True)
+    );
     app.press("id:chat-draft-workspace-2")?;
-    app.wait_for_gone("id:chat-draft-workspace-picker", Duration::from_secs(2))?;
-    app.wait_for("id:chat-draft-workspace >> text:Studio")?;
+    app.wait_for_gone("id:chat-options-sheet", Duration::from_secs(2))?;
     app.wait_for("text:Studio · Future Agent")?;
     app.wait_for("active 2")?;
     assert_eq!(
@@ -1270,13 +1272,16 @@ fn new_session_opens_draft_chat_and_switches_workspace_and_agent_preserving_text
         "switching workspace must not remount the draft chat page"
     );
 
-    // Switch agent in the same workspace; the typed text stays.
-    app.press("id:chat-draft-agent")?;
-    app.wait_for("id:chat-draft-agent-picker")?;
+    // The options pill opens Chat options; its Agent row opens the agent page.
+    app.press("id:chat-options-pill")?;
+    app.wait_for("id:chat-options-home")?;
+    app.press("id:chat-options-agent")?;
+    app.wait_for("id:chat-options-agents")?;
     app.press("id:chat-draft-agent-other")?;
-    app.wait_for_gone("id:chat-draft-agent-picker", Duration::from_secs(2))?;
-    app.wait_for("id:chat-draft-agent >> text:Other Agent")?;
+    app.wait_for_gone("id:chat-options-sheet", Duration::from_secs(2))?;
+    app.wait_for("id:chat-options-pill >> text:Other Agent")?;
     app.wait_for("text:Studio · Other Agent")?;
+    app.wait_for("text:Start a chat with Other Agent")?;
     assert_eq!(
         app.screen().input_text("id:chat-input")?,
         Some("draft text")
@@ -1287,9 +1292,9 @@ fn new_session_opens_draft_chat_and_switches_workspace_and_agent_preserving_text
         "switching agent must not remount the draft chat page"
     );
 
-    // Sending the first message leaves the draft state, so the selectors disappear.
+    // Sending the first message leaves the draft state, so the draft pill disappears.
     app.press("id:chat-send")?;
-    app.wait_for_gone("id:chat-draft-selectors", Duration::from_secs(2))?;
+    app.wait_for_gone("id:chat-options-pill", Duration::from_secs(2))?;
     app.wait_for("text:draft text")?;
     app.wait_for("text:send:102:draft text")?;
     Ok(())
@@ -1300,23 +1305,27 @@ fn draft_workspace_switch_error_keeps_current_workspace_and_draft() -> Result<()
     let mut app = start_draft();
     app.press("Fail Studio")?;
     app.press("id:chat-new")?;
-    app.wait_for("id:chat-draft-selectors")?;
+    app.wait_for("id:chat-options-pill")?;
+    app.wait_for("text:Demo · Future Agent")?;
     app.type_text("id:chat-input", "keep me")?;
 
-    app.press("id:chat-draft-workspace")?;
-    app.wait_for("id:chat-draft-workspace-picker")?;
+    app.press("id:chat-options-pill")?;
+    app.wait_for("id:chat-options-home")?;
+    app.press("id:chat-options-workspace")?;
+    app.wait_for("id:chat-draft-workspace-2")?;
     app.press("id:chat-draft-workspace-2")?;
     app.wait_for("Workspace unavailable. Choose another workspace.")?;
     app.wait_for("active 1")?;
-    assert!(app.screen().matches("id:chat-draft-selectors")?);
-    app.wait_for("id:chat-draft-workspace >> text:Demo")?;
+    app.wait_for("text:Demo · Future Agent")?;
     assert_eq!(app.screen().input_text("id:chat-input")?, Some("keep me"));
 
     // The next attempt succeeds and switches the active workspace.
-    app.press("id:chat-draft-workspace")?;
-    app.wait_for("id:chat-draft-workspace-picker")?;
+    app.press("id:chat-options-pill")?;
+    app.wait_for("id:chat-options-home")?;
+    app.press("id:chat-options-workspace")?;
+    app.wait_for("id:chat-draft-workspace-2")?;
     app.press("id:chat-draft-workspace-2")?;
-    app.wait_for("id:chat-draft-workspace >> text:Studio")?;
+    app.wait_for("text:Studio · Future Agent")?;
     app.wait_for("active 2")?;
     assert_eq!(app.screen().input_text("id:chat-input")?, Some("keep me"));
     Ok(())
@@ -1327,25 +1336,32 @@ fn draft_workspace_picker_supports_many_workspaces_with_search() -> Result<(), S
     let mut app = start_draft();
     app.press("Many folders")?;
     app.press("id:chat-new")?;
-    app.wait_for("id:chat-draft-selectors")?;
-    app.wait_for("id:chat-draft-workspace >> text:Folder 1")?;
+    app.wait_for("id:chat-options-pill")?;
+    app.wait_for("text:Folder 1 · Future Agent")?;
 
-    app.press("id:chat-draft-workspace")?;
-    app.wait_for("id:chat-draft-workspace-picker")?;
+    app.press("id:chat-options-pill")?;
+    app.wait_for("id:chat-options-home")?;
+    app.press("id:chat-options-workspace")?;
+    app.wait_for("id:chat-options-workspaces")?;
     app.wait_for("id:chat-draft-workspace-search")?;
-    assert!(app.screen().selected("id:chat-draft-workspace-1")?);
+    assert_eq!(
+        app.screen()
+            .accessibility_state("id:chat-draft-workspace-1")?
+            .checked,
+        Some(nsh_core::Checked::True)
+    );
     app.type_text("id:chat-draft-workspace-search", "11")?;
     app.wait_for("id:chat-draft-workspace-11")?;
     assert!(!app.screen().matches("id:chat-draft-workspace-2")?);
     app.press("id:chat-draft-workspace-11")?;
-    app.wait_for_gone("id:chat-draft-workspace-picker", Duration::from_secs(2))?;
-    app.wait_for("id:chat-draft-workspace >> text:Folder 11")?;
+    app.wait_for_gone("id:chat-options-sheet", Duration::from_secs(2))?;
+    app.wait_for("text:Folder 11 · Future Agent")?;
     app.wait_for("active 11")?;
     Ok(())
 }
 
 #[test]
-fn draft_selectors_and_pickers_fit_narrow_dark_zh_large_type() -> Result<(), String> {
+fn draft_pills_and_option_pages_fit_narrow_dark_zh_large_type() -> Result<(), String> {
     let mut config = EngineConfig::new(nsh_testing::windowed_root::<DraftFlow>());
     config.environment.color_scheme = ColorScheme::Dark;
     config.environment.locale = Locale::parse("zh-CN").unwrap();
@@ -1357,13 +1373,13 @@ fn draft_selectors_and_pickers_fit_narrow_dark_zh_large_type() -> Result<(), Str
     let mut app = Headless::start(config).map_err(|e| e.to_string())?;
     app.wait_for("id:chat-new")?;
     app.press("id:chat-new")?;
-    app.wait_for("id:chat-draft-selectors")?;
-    for selector in ["id:chat-draft-workspace", "id:chat-draft-agent"] {
-        let row = app.screen().layout(selector)?.unwrap();
-        assert!(!row.clipped, "{selector} must not clip: {row:?}");
-        assert!(row.bounds.size.height >= px(48.));
-    }
-    app.press("id:chat-draft-workspace")?;
+    app.wait_for("text:与 Future Agent 开始聊天")?;
+    let pill = app.screen().layout("id:chat-options-pill")?.unwrap();
+    assert!(!pill.clipped, "options pill must not clip: {pill:?}");
+    assert!(pill.bounds.size.height >= px(44.));
+    app.press("id:chat-options-pill")?;
+    app.wait_for("id:chat-options-home")?;
+    app.press("id:chat-options-workspace")?;
     app.wait_for("id:chat-draft-workspace-2")?;
     let option = app.screen().layout("id:chat-draft-workspace-2")?.unwrap();
     assert!(
@@ -1371,13 +1387,15 @@ fn draft_selectors_and_pickers_fit_narrow_dark_zh_large_type() -> Result<(), Str
         "workspace option must not clip: {option:?}"
     );
     assert!(option.bounds.size.height >= px(48.));
-    app.press("id:chat-draft-workspace-close")?;
-    app.wait_for_gone("id:chat-draft-workspace-picker", Duration::from_secs(2))?;
-    app.press("id:chat-draft-agent")?;
+    app.press("id:chat-options-back")?;
+    app.wait_for("id:chat-options-home")?;
+    app.press("id:chat-options-agent")?;
     app.wait_for("id:chat-draft-agent-other")?;
     let agent = app.screen().layout("id:chat-draft-agent-other")?.unwrap();
     assert!(!agent.clipped, "agent option must not clip: {agent:?}");
     assert!(agent.bounds.size.height >= px(48.));
+    app.press("id:chat-sheet-done")?;
+    app.wait_for_gone("id:chat-options-sheet", Duration::from_secs(2))?;
     Ok(())
 }
 
@@ -1700,8 +1718,10 @@ fn bundled_icons_render_for_all_known_agents_in_draft_agent_picker() -> Result<(
         config.environment.reduce_motion = true;
         config.viewport = Size::new(px(390.), px(844.));
         let mut app = Headless::start(config).map_err(|e| e.to_string())?;
-        app.wait_for("id:chat-draft-selectors")?;
-        app.press("id:chat-draft-agent")?;
+        app.wait_for("id:chat-options-pill")?;
+        app.press("id:chat-options-pill")?;
+        app.wait_for("id:chat-options-home")?;
+        app.press("id:chat-options-agent")?;
         for id in peno_provider_icons::PROVIDER_IDS {
             app.wait_for(&format!("id:chat-draft-agent-{id} >> id:chat-agent-svg"))?;
         }

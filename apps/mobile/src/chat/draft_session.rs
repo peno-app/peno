@@ -1,189 +1,17 @@
-//! Workspace and agent pickers on a fresh draft chat page.
+//! Draft workspace/agent pages and the composer's option pills.
 
-use super::controls::sheet_body;
+use super::controls::option_radio;
 use super::*;
-use crate::ui::{ICON_CHECK, ICON_CHEVRON_RIGHT, ICON_FOLDER, icon_control, row_control};
+use crate::ui::{ICON_CHECK, ICON_FOLDER, feedback_ms, row_control};
+use nsh_core::element::AnyElement;
+
+const ICON_CHEVRON_DOWN: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>"#;
 
 impl Chat {
-    pub(super) fn open_draft_picker(self, picker: DraftPicker) {
-        if self.pending.get_untracked() || self.phase.get_untracked() != Phase::Online {
-            return;
-        }
-        dismiss_keyboard();
-        self.draft_picker.set(Some(picker));
-    }
-
-    /// The two inline selectors shown above the composer on an untouched draft.
-    pub(super) fn draft_selectors(self) -> impl IntoElement {
-        when(
-            move || {
-                self.current
-                    .with(|s| s.as_ref().is_some_and(|s| s.draft && s.writable))
-            },
-            move || {
-                let workspace_name = move || self.workspace.get();
-                let agent_name = move || {
-                    self.current
-                        .with(|s| s.as_ref().map(|s| s.agent.clone()).unwrap_or_default())
-                };
-                let offline = move || self.pending.get() || self.phase.get() != Phase::Online;
-                view()
-                    .test_id("chat-draft-selectors")
-                    .w_full()
-                    .gap_2()
-                    .child(
-                        row_control("chat-draft-workspace")
-                            .w_full()
-                            .min_h(px(56.))
-                            .px_4()
-                            .py_2()
-                            .gap_3()
-                            .rounded_xl()
-                            .bg(PANEL)
-                            .border_1()
-                            .border_color(OUTLINE)
-                            .accessibility_label(move || {
-                                Some(SharedString::from(format!(
-                                    "{}: {}",
-                                    i18n::workspace(),
-                                    workspace_name()
-                                )))
-                            })
-                            .accessibility_hint(tr("Change workspace", "切换工作区"))
-                            .disabled(offline)
-                            .on_press(move || self.open_draft_picker(DraftPicker::Workspace))
-                            .child(icon(ICON_FOLDER, 20., MUTED))
-                            .child(
-                                text(i18n::workspace)
-                                    .flex_none()
-                                    .text_sm()
-                                    .text_color(MUTED),
-                            )
-                            .child(
-                                text(workspace_name)
-                                    .flex_1()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_base()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(INK),
-                            )
-                            .child(icon(ICON_CHEVRON_RIGHT, 18., MUTED)),
-                    )
-                    .child(
-                        row_control("chat-draft-agent")
-                            .w_full()
-                            .min_h(px(56.))
-                            .px_4()
-                            .py_2()
-                            .gap_3()
-                            .rounded_xl()
-                            .bg(PANEL)
-                            .border_1()
-                            .border_color(OUTLINE)
-                            .accessibility_label(move || {
-                                Some(SharedString::from(format!(
-                                    "{}: {}",
-                                    i18n::agent(),
-                                    agent_name()
-                                )))
-                            })
-                            .accessibility_hint(tr("Change agent", "切换智能体"))
-                            .disabled(offline)
-                            .on_press(move || self.open_draft_picker(DraftPicker::Agent))
-                            .child(
-                                view()
-                                    .flex_none()
-                                    .size(px(20.))
-                                    .items_center()
-                                    .justify_center()
-                                    .child(rows::agent_mark(self, 20.)),
-                            )
-                            .child(text(i18n::agent).flex_none().text_sm().text_color(MUTED))
-                            .child(
-                                text(agent_name)
-                                    .flex_1()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_base()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(INK),
-                            )
-                            .child(icon(ICON_CHEVRON_RIGHT, 18., MUTED)),
-                    )
-            },
-        )
-    }
-
-    pub(super) fn draft_picker_sheet(self) -> impl IntoElement {
-        let open = computed(move || self.draft_picker.with(Option::is_some));
-        sheet()
-            .test_id("chat-draft-picker-sheet")
-            .open(move || Some(open.get()))
-            .on_open_change(move |event: &SheetEvent| {
-                if let SheetEvent::OpenChange(next, _) = event
-                    && !*next
-                {
-                    self.draft_picker.set(None);
-                }
-            })
-            .close_on_swipe(true)
-            .accessibility_label(move || {
-                Some(SharedString::from(match self.draft_picker.get() {
-                    Some(DraftPicker::Agent) => i18n::choose_agent(),
-                    _ => i18n::choose_workspace(),
-                }))
-            })
-            .backdrop_style(|s| s.bg(VIEWER.opacity(0.46)))
-            .child(when(
-                move || self.draft_picker.with(Option::is_some),
-                move || self.draft_picker_content(),
-            ))
-    }
-
-    fn draft_picker_content(self) -> impl IntoElement {
-        match self.draft_picker.get_untracked() {
-            Some(DraftPicker::Agent) => self.agent_picker_content().into_element(),
-            _ => self.workspace_picker_content().into_element(),
-        }
-    }
-
-    fn picker_heading(self, title: &'static str, close_id: &'static str) -> impl IntoElement {
-        view()
-            .w_full()
-            .flex_row()
-            .items_center()
-            .pl(px(6.))
-            .gap_2()
-            .pb_3()
-            .child(
-                text(title)
-                    .flex_1()
-                    .min_w_0()
-                    .role(AccessibilityRole::Header)
-                    .text_size(px(19.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(INK),
-            )
-            .child(
-                icon_control(close_id)
-                    .accessibility_label(tr("Close", "关闭"))
-                    .on_press(move || self.draft_picker.set(None))
-                    .child(
-                        view()
-                            .size(px(34.))
-                            .rounded_full()
-                            .bg(QUIET)
-                            .items_center()
-                            .justify_center()
-                            .child(icon(crate::ui::ICON_CLOSE, 17., MUTED)),
-                    ),
-            )
-    }
-
-    fn workspace_picker_content(self) -> impl IntoElement {
+    pub(super) fn options_workspace_page(self) -> impl IntoElement {
         let query = signal(String::new());
         let show_search = move || self.workspaces.with(|list| list.len() > 5);
+        let disabled = move || self.pending.get() || self.phase.get() != Phase::Online;
         let filtered = computed(move || {
             let needle = query.get().trim().to_lowercase();
             let active = self.active_workspace.get();
@@ -201,37 +29,36 @@ impl Chat {
             }
             list
         });
-        sheet_body()
-            .test_id("chat-draft-workspace-picker")
-            .child(self.picker_heading(i18n::choose_workspace(), "chat-draft-workspace-close"))
-            .child(when(show_search, move || {
-                view().w_full().pb_2().child(
-                    input()
-                        .test_id("chat-draft-workspace-search")
-                        .label(i18n::search_workspaces())
-                        .placeholder(i18n::search_workspaces())
-                        .placeholder_color(|| color(MUTED))
-                        .caret_color(|| color(FOCUS))
-                        .value(move || query.get())
-                        .on_change(move |value: &str| query.set(value.to_owned()))
-                        .auto_capitalize(AutoCapitalize::None)
-                        .auto_correct(false)
-                        .w_full()
-                        .min_h(px(48.))
-                        .px_3()
-                        .rounded_xl()
-                        .bg(PANEL)
-                        .border_1()
-                        .border_color(OUTLINE)
-                        .text_base()
-                        .text_color(INK),
-                )
-            }))
+        scroll()
+            .test_id("chat-options-workspaces")
+            .w_full()
+            .max_h(move || px((window().height.0 - safe_area().top.0 - 190.).max(160.)))
             .child(
-                scroll()
-                    .test_id("chat-draft-workspaces")
+                view()
                     .w_full()
-                    .max_h(move || px((window().height.0 - safe_area().top.0 - 190.).max(160.)))
+                    .child(when(show_search, move || {
+                        view().w_full().pb_2().child(
+                            input()
+                                .test_id("chat-draft-workspace-search")
+                                .label(i18n::search_workspaces())
+                                .placeholder(i18n::search_workspaces())
+                                .placeholder_color(|| color(MUTED))
+                                .caret_color(|| color(FOCUS))
+                                .value(move || query.get())
+                                .on_change(move |value: &str| query.set(value.to_owned()))
+                                .auto_capitalize(AutoCapitalize::None)
+                                .auto_correct(false)
+                                .w_full()
+                                .min_h(px(48.))
+                                .px_3()
+                                .rounded_xl()
+                                .bg(PANEL)
+                                .border_1()
+                                .border_color(OUTLINE)
+                                .text_base()
+                                .text_color(INK),
+                        )
+                    }))
                     .child(
                         when(
                             move || filtered.with(Vec::is_empty),
@@ -246,51 +73,37 @@ impl Chat {
                             },
                         )
                         .otherwise(move || {
-                            view().w_full().gap_1().child(each(
-                                move || filtered.get(),
-                                |w: &probe::app::Workspace| w.id,
-                                move |workspace, _| {
-                                    let id = workspace.get_untracked().id;
-                                    let selected = move || self.active_workspace.get() == id;
-                                    row_control(&format!("chat-draft-workspace-{id}"))
-                                        .w_full()
-                                        .min_h(px(56.))
-                                        .px_4()
-                                        .py_2()
-                                        .gap_3()
-                                        .rounded_xl()
-                                        .selected(selected)
-                                        .selected_style(|s| s.bg(ACCENT_TINT))
-                                        .accessibility_label(move || {
-                                            Some(SharedString::from(
-                                                workspace.with(|w| w.name.clone()),
-                                            ))
-                                        })
-                                        .on_press(move || {
-                                            self.draft_picker.set(None);
-                                            self.switch_draft_workspace(id);
-                                        })
-                                        .child(icon(ICON_FOLDER, 20., MUTED))
-                                        .child(
-                                            text(move || workspace.with(|w| w.name.clone()))
-                                                .flex_1()
-                                                .min_w_0()
-                                                .truncate()
-                                                .text_base()
-                                                .text_color(INK),
+                            nsh_base::radio_group()
+                                .w_full()
+                                .accessibility_label(i18n::workspace())
+                                .child(each(
+                                    move || filtered.get(),
+                                    |w: &probe::app::Workspace| w.id,
+                                    move |workspace, _| {
+                                        let id = workspace.get_untracked().id;
+                                        let checked = move || self.active_workspace.get() == id;
+                                        let title = move || workspace.with(|w| w.name.clone());
+                                        option_radio(
+                                            format!("chat-draft-workspace-{id}"),
+                                            checked,
+                                            disabled,
+                                            title,
+                                            String::new,
+                                            Some(ICON_FOLDER),
+                                            move || {
+                                                self.close_options();
+                                                self.switch_draft_workspace(id);
+                                            },
                                         )
-                                        .child(when(
-                                            move || self.active_workspace.get() == id,
-                                            || icon(ICON_CHECK, 20., BLUE),
-                                        ))
-                                },
-                            ))
+                                    },
+                                ))
                         }),
                     ),
             )
     }
 
-    fn agent_picker_content(self) -> impl IntoElement {
+    pub(super) fn options_agent_page(self) -> impl IntoElement {
+        let disabled = move || self.pending.get() || self.phase.get() != Phase::Online;
         let ordered = computed(move || {
             let current = self
                 .current
@@ -308,47 +121,55 @@ impl Chat {
             }
             agents
         });
-        sheet_body()
-            .test_id("chat-draft-agent-picker")
-            .child(self.picker_heading(i18n::choose_agent(), "chat-draft-agent-close"))
+        scroll()
+            .test_id("chat-options-agents")
+            .w_full()
+            .max_h(move || px((window().height.0 - safe_area().top.0 - 150.).max(160.)))
             .child(
-                scroll()
-                    .test_id("chat-draft-agents")
+                nsh_base::radio_group()
                     .w_full()
-                    .max_h(move || px((window().height.0 - safe_area().top.0 - 150.).max(160.)))
-                    .child(view().w_full().gap_1().child(each(
+                    .accessibility_label(i18n::agent())
+                    .child(each(
                         move || ordered.get(),
                         |entry: &AgentOption| entry.id.clone(),
                         move |entry, _| {
                             let id = entry.get_untracked().id;
-                            let selected_id = id.clone();
-                            let selected = move || {
-                                self.current.with(|s| {
-                                    s.as_ref().is_some_and(|s| {
-                                        s.agent_id.as_deref() == Some(selected_id.as_str())
-                                            || s.agent == selected_id
+                            let checked = move || {
+                                entry.with(|e| {
+                                    self.current.with(|s| {
+                                        s.as_ref().is_some_and(|s| {
+                                            s.agent_id.as_deref() == Some(e.id.as_str())
+                                                || s.agent == e.id
+                                        })
                                     })
                                 })
                             };
-                            let check_id = id.clone();
                             let press_id = id.clone();
                             let mark = peno_provider_icons::svg(&id).map(ImageSrc::svg_markup);
-                            row_control(&format!("chat-draft-agent-{id}"))
-                                .w_full()
-                                .min_h(px(64.))
-                                .px_4()
-                                .py_2()
-                                .gap_3()
-                                .rounded_xl()
-                                .selected(selected)
-                                .selected_style(|s| s.bg(ACCENT_TINT))
-                                .accessibility_label(move || {
-                                    Some(SharedString::from(entry.with(|e| e.name.clone())))
-                                })
-                                .on_press(move || {
-                                    self.draft_picker.set(None);
+                            nsh_base::radio()
+                                .test_id(&format!("chat-draft-agent-{id}"))
+                                .checked(checked)
+                                .disabled(disabled)
+                                .on_change(move |_: &bool| {
+                                    self.close_options();
                                     self.switch_draft_agent(press_id.clone());
                                 })
+                                .w_full()
+                                .min_h(px(64.))
+                                .mb_1()
+                                .px_4()
+                                .py_2()
+                                .rounded(px(14.))
+                                .flex_row()
+                                .items_center()
+                                .gap_3()
+                                .transition_colors()
+                                .duration(feedback_ms)
+                                .ease_out()
+                                .hover(|s| s.bg(QUIET))
+                                .active(|s| s.bg(OUTLINE))
+                                .checked_style(|s| s.bg(ACCENT_TINT))
+                                .focus_visible(|s| s.outline(px(2.)).outline_color(FOCUS))
                                 .child(
                                     view()
                                         .test_id("chat-agent-icon")
@@ -409,19 +230,99 @@ impl Chat {
                                             },
                                         )),
                                 )
-                                .child(when(
-                                    move || {
-                                        self.current.with(|s| {
-                                            s.as_ref().is_some_and(|s| {
-                                                s.agent_id.as_deref() == Some(check_id.as_str())
-                                                    || s.agent == check_id
-                                            })
-                                        })
-                                    },
-                                    || icon(ICON_CHECK, 20., BLUE),
-                                ))
+                                .child(when(checked, || icon(ICON_CHECK, 20., BLUE)))
                         },
-                    ))),
+                    )),
             )
     }
+
+    /// Orca-style single composer pill: agent mark + model + reasoning effort opens Chat options.
+    /// The draft workspace stays visible in the header subtitle and the first Chat options row.
+    pub(super) fn composer_pills(self) -> impl IntoElement {
+        let disabled = move || self.pending.get() || self.phase.get() != Phase::Online;
+        let options_label = move || {
+            if self.controls.with(|c| !c.models.is_empty()) {
+                let model = self.model_summary();
+                if self
+                    .controls
+                    .with(|c| c.allow_default_effort || !c.effort_options.is_empty())
+                {
+                    format!("{} · {}", model, self.effort_summary())
+                } else {
+                    model
+                }
+            } else if self.controls.with(|c| !c.permission_modes.is_empty()) {
+                self.permission_summary()
+            } else {
+                self.current
+                    .with(|s| s.as_ref().map(|s| s.agent.clone()).unwrap_or_default())
+            }
+        };
+        view()
+            .test_id("chat-composer-pills")
+            .flex_1()
+            .min_w_0()
+            .flex_row()
+            .items_center()
+            .gap_2()
+            .child(when(
+                move || self.has_options(),
+                move || {
+                    composer_pill(
+                        "chat-options-pill",
+                        Some(
+                            view()
+                                .test_id("chat-pill-agent-icon")
+                                .flex_none()
+                                .size(px(16.))
+                                .items_center()
+                                .justify_center()
+                                .child(rows::agent_mark(self, 16.))
+                                .into_element(),
+                        ),
+                        options_label,
+                        move || format!("{}: {}", tr("Chat options", "聊天选项"), options_label()),
+                        disabled,
+                        move || self.open_options(OptionsPage::Home),
+                    )
+                },
+            ))
+    }
+}
+
+fn composer_pill(
+    id: &'static str,
+    leading: Option<AnyElement>,
+    label: impl Fn() -> String + Copy + 'static,
+    accessibility: impl Fn() -> String + Copy + 'static,
+    disabled: impl Fn() -> bool + Copy + 'static,
+    on_press: impl Fn() + Copy + 'static,
+) -> impl IntoElement {
+    let pill = row_control(id)
+        .flex_shrink(1.)
+        .min_w_0()
+        .max_w(px(220.))
+        .min_h(px(44.))
+        .px_3()
+        .gap_2()
+        .rounded_full()
+        .bg(SIDE)
+        .accessibility_label(move || Some(SharedString::from(accessibility())))
+        .disabled(disabled)
+        .on_press(on_press);
+    let pill = match leading {
+        Some(mark) => pill.child(mark),
+        None => pill,
+    };
+    pill.child(
+        text(label)
+            .test_id("chat-pill-label")
+            .flex_1()
+            .min_w_0()
+            .truncate()
+            .text_size(px(15.))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(INK),
+    )
+    .child(icon(ICON_CHEVRON_DOWN, 14., MUTED))
 }

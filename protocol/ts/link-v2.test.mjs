@@ -105,9 +105,10 @@ test("app v2 fixtures satisfy the wire types and round-trip", async () => {
     type MissingCapability = AssertNever<Exclude<keyof Wire.Capabilities, keyof Extract<Views, {type: "sessions"}>["capabilities"]>>;
     type Controls = Extract<Views, {type: "conversation"}>["controls"];
     type MissingControl = AssertNever<Exclude<keyof Wire.SessionControls, keyof Controls>>;
-    type MissingControlModel = AssertNever<Exclude<keyof Wire.ModelOption, keyof Controls["models"][number]>>;
+    type MissingControlModel = AssertNever<Exclude<Exclude<keyof Wire.ModelOption, "credit_multiplier">, keyof Controls["models"][number]>>;
     type MissingAgent = AssertNever<Exclude<keyof Wire.AgentOption, keyof Extract<Views, {type: "sessions"}>["agents"][number]>>;
 
+    const creditModel: Wire.ModelOption = { id: "sonnet", provider: null, name: "Sonnet", credit_multiplier: "0.30x" };
     // @ts-expect-error Unexpected query field.
     const extraQuery: Wire.Query = { id: 1, command: { type: "list" }, extra: true };
     // @ts-expect-error List takes no session.

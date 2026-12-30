@@ -244,19 +244,14 @@ impl Chat {
                         chat_button("chat-permission-details")
                             .rounded_2xl()
                             .bg(ACCENT_TINT)
-                            .accessibility_hint(tr("Session controls", "会话控制"))
-                            .on_press(move || self.open_controls())
+                            .accessibility_hint(tr("Chat options", "聊天选项"))
+                            .on_press(move || self.open_options(OptionsPage::Permission))
                             .child(content())
                     },
                 )
                 .otherwise(move || view().rounded_2xl().bg(ACCENT_TINT).child(content()))
             },
         )
-    }
-
-    fn open_controls(self) {
-        dismiss_keyboard();
-        self.sheet_open.set(true);
     }
 
     fn writable(self) -> bool {
@@ -307,92 +302,54 @@ impl Chat {
             },
         )
         .otherwise(move || {
+            let offline_empty = move || {
+                self.phase.get() != Phase::Online
+                    && self.current.with(Option::is_some)
+                    && self.messages.with(Vec::is_empty)
+            };
+            let title = move || {
+                if offline_empty() {
+                    tr("No saved messages", "没有已保存的消息").to_owned()
+                } else if self.writable() {
+                    let agent = self
+                        .current
+                        .with(|s| s.as_ref().map(|s| s.agent.clone()).unwrap_or_default());
+                    if agent.is_empty() {
+                        tr("Start a session", "开始会话").to_owned()
+                    } else {
+                        i18n::start_chat_with(&agent)
+                    }
+                } else {
+                    i18n::no_messages().to_owned()
+                }
+            };
             view()
                 .w_full()
                 .items_center()
                 .px_8()
-                .gap_6()
-                .pt(move || px(((window().height.0 - keyboard_height().0) * 0.2).min(176.)))
-                .child(rows::agent_mark(self, 54.))
+                .gap_4()
+                .pt(move || px(((window().height.0 - keyboard_height().0) * 0.22).min(176.)))
+                .child(rows::agent_mark(self, 48.))
                 .child(
-                    text(move || {
-                        if self.phase.get() != Phase::Online
-                            && self.current.with(Option::is_some)
-                            && self.messages.with(Vec::is_empty)
-                        {
-                            tr("No saved messages", "没有已保存的消息")
-                        } else if self.writable() {
-                            tr("Start a session", "开始会话")
-                        } else {
-                            i18n::no_messages()
-                        }
-                    })
-                    .role(AccessibilityRole::Header)
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_2xl()
-                    .text_color(INK)
-                    .text_center(),
+                    text(title)
+                        .role(AccessibilityRole::Header)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_2xl()
+                        .text_color(INK)
+                        .text_center(),
                 )
-                .child(when(
-                    move || self.writable(),
-                    move || {
-                        text(move || {
-                            if self.phase.get() != Phase::Online
-                                && self.current.with(Option::is_some)
-                                && self.messages.with(Vec::is_empty)
-                            {
-                                return tr(
-                                    "Open this session while connected to save its messages.",
-                                    "连接桌面端后打开此会话即可保存消息。",
-                                )
-                                .to_owned();
-                            }
-                            let workspace = self.workspace.get();
-                            if workspace.is_empty() {
-                                return tr(
-                                    "Send a message to start this session.",
-                                    "发送消息，开始这次会话。",
-                                )
-                                .to_owned();
-                            }
-                            let desktop = self.active_desktop_label();
-                            if i18n::chinese() {
-                                format!("消息将在 {desktop} 的 {workspace} 工作区中执行。")
-                            } else {
-                                format!("Your message will run in {workspace} on {desktop}.")
-                            }
-                        })
-                        .text_base()
-                        .line_height(px(23.))
-                        .text_color(MUTED)
-                        .text_center()
-                    },
-                ))
-                .child(self.draft_selectors())
-                .child(when(
-                    move || {
-                        self.phase.get() == Phase::Online && self.writable() && self.has_controls()
-                    },
-                    move || {
-                        chat_button("chat-empty-controls")
-                            .flex_row()
-                            .justify_center()
-                            .gap_2()
-                            .px_4()
-                            .py_2()
-                            .bg(PANEL)
-                            .border_1()
-                            .border_color(OUTLINE)
-                            .on_press(move || self.open_controls())
-                            .child(icon(ICON_SLIDERS, 20., INK))
-                            .child(
-                                text(|| tr("Session controls", "会话控制"))
-                                    .text_base()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(INK),
-                            )
-                    },
-                ))
+                .child(when(offline_empty, move || {
+                    text(|| {
+                        tr(
+                            "Open this session while connected to save its messages.",
+                            "连接桌面端后打开此会话即可保存消息。",
+                        )
+                    })
+                    .text_base()
+                    .line_height(px(23.))
+                    .text_color(MUTED)
+                    .text_center()
+                }))
         })
     }
 
@@ -556,46 +513,27 @@ impl Chat {
     fn composer_tools(self) -> impl IntoElement {
         let attach = move || self.capabilities.with(|c| c.attachments);
         when(
-            move || !self.voice.active.get() && (self.has_controls() || attach()),
+            move || !self.voice.active.get() && attach(),
             move || {
-                view()
-                    .flex_none()
-                    .flex_row()
-                    .items_center()
-                    .child(when(
-                        move || self.has_controls(),
-                        move || {
-                            chat_button("chat-controls")
-                                .size(px(48.))
-                                .rounded_full()
-                                .justify_center()
-                                .selected(self.sheet_open)
-                                .selected_style(|s| s.bg(QUIET))
-                                .accessibility_label(tr("Session controls", "会话控制"))
-                                .on_press(move || self.open_controls())
-                                .child(icon(ICON_SLIDERS, 21., MUTED))
-                        },
-                    ))
-                    .child(when(attach, move || {
-                        chat_button("chat-attach")
-                            .size(px(48.))
-                            .rounded_full()
-                            .justify_center()
-                            .selected(self.attach_sheet_open)
-                            .selected_style(|s| s.bg(QUIET))
-                            .disabled(move || {
-                                self.pending.get()
-                                    || self.picking.get()
-                                    || self.attachments.with(Vec::len) >= MAX_ATTACHMENTS
-                            })
-                            .accessibility_label(tr("Attach files and images", "添加文件和图片"))
-                            .on_press(move || {
-                                dismiss_keyboard();
-                                self.attach_sheet_open.set(true);
-                            })
-                            .child(icon(ICON_PLUS, 22., INK))
-                    }))
-                    .child(view().w(px(1.)).h(px(22.)).bg(BORDER))
+                view().flex_none().flex_row().items_center().child(
+                    chat_button("chat-attach")
+                        .size(px(48.))
+                        .rounded_full()
+                        .justify_center()
+                        .selected(self.attach_sheet_open)
+                        .selected_style(|s| s.bg(QUIET))
+                        .disabled(move || {
+                            self.pending.get()
+                                || self.picking.get()
+                                || self.attachments.with(Vec::len) >= MAX_ATTACHMENTS
+                        })
+                        .accessibility_label(tr("Attach files and images", "添加文件和图片"))
+                        .on_press(move || {
+                            dismiss_keyboard();
+                            self.attach_sheet_open.set(true);
+                        })
+                        .child(icon(ICON_PLUS, 22., INK)),
+                )
             },
         )
     }
@@ -730,21 +668,36 @@ impl Chat {
                     }
                 })
                 .focus_within(|s| s.border_color(FOCUS))
-                .pl(move || if active.get() { px(20.) } else { px(2.) })
+                .pl(move || if active.get() { px(20.) } else { px(6.) })
                 .pr(move || if active.get() { px(16.) } else { px(6.) })
-                .min_h(px(64.))
-                .justify_center()
                 .py(move || if active.get() { px(12.) } else { px(6.) })
                 .child(self.recording_status())
-                // Preserve a single native field and its selection while the toolbar changes around it.
                 .child(
                     view()
                         .w_full()
-                        .flex_row()
-                        .items_center()
-                        .child(self.composer_tools())
-                        .child(self.draft_input(picker))
-                        .child(self.composer_action()),
+                        .gap_1()
+                        // Preserve a single native field and its selection while the toolbar changes around it.
+                        .child(
+                            view()
+                                .w_full()
+                                .flex_row()
+                                .items_center()
+                                .child(self.draft_input(picker)),
+                        )
+                        .child(when(
+                            move || !active.get(),
+                            move || {
+                                view()
+                                    .test_id("chat-composer-actions")
+                                    .w_full()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap_1()
+                                    .child(self.composer_tools())
+                                    .child(self.composer_pills())
+                                    .child(self.composer_action())
+                            },
+                        )),
                 )
                 .child(self.recording_actions()),
         )
@@ -888,14 +841,16 @@ impl Chat {
                     .on_open_change(move |event: &SheetEvent| {
                         if let SheetEvent::OpenChange(open, _) = event {
                             self.sheet_open.set(*open);
+                            if !*open {
+                                self.options_page.set(OptionsPage::Home);
+                            }
                         }
                     })
                     .close_on_swipe(true)
-                    .accessibility_label(tr("Session controls", "会话控制"))
+                    .accessibility_label(tr("Chat options", "聊天选项"))
                     .backdrop_style(|s| s.bg(VIEWER.opacity(0.46)))
                     .child(self.session_sheet()),
             )
-            .child(self.draft_picker_sheet())
     }
 }
 
@@ -951,7 +906,7 @@ mod voice_input_tests {
         let composer = app.screen().layout("id:chat-composer")?.unwrap().bounds;
         assert_eq!(composer.origin.x, px(14.));
         assert_eq!(composer.size.width, px(362.));
-        assert!((composer.size.height.0 - 64.).abs() <= 1., "{composer:?}");
+        assert!(composer.size.height.0 >= 96., "{composer:?}");
         let mic = app.screen().layout("id:chat-voice-start")?.unwrap().bounds;
         assert_eq!(mic.size, Size::new(px(48.), px(48.)));
         app.press("id:chat-voice-start")?;

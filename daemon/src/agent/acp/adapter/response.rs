@@ -150,7 +150,6 @@ impl AcpAdapter {
         }
         if (id.starts_with(protocol::SET_MODEL_ID_PREFIX)
             || id.starts_with(protocol::SET_CONFIG_ID_PREFIX))
-            && matches!(self.flavor, AcpFlavor::Dsh | AcpFlavor::Fx)
             && let Some(options) = result.get("configOptions").and_then(Value::as_array)
         {
             return self.config_options_events(options);

@@ -298,8 +298,16 @@ impl Store {
             }
         }
         if tracking {
-            // ACP-style effort menus depend on the active model's config, so
-            // start/refresh the session process to report the new choices.
+            // ACP-style effort menus depend on the active model's config: use the
+            // catalog's learned choices right away, probe them when unknown, and
+            // start/refresh the session process to report live choices.
+            self.sync_tracked_effort_from_catalog(model);
+            if model
+                .effort
+                .with_untracked(|state| state.options.is_empty())
+            {
+                self.ensure_agent_model_efforts_loaded(kind, &chosen);
+            }
             self.ensure_process(session_id);
         }
         self.save_state();
@@ -424,6 +432,44 @@ impl Store {
                 .find(|model| model.id == current.id || model.key() == current.key())
                 .and_then(|model| model.default_effort.clone())
         })
+    }
+
+    /// ACP providers whose effort choices depend on the active model (Qoder,
+    /// CodeBuddy, ...) can reuse choices learned by the shared model catalog
+    /// before the live session reports them (or when the phone never opened the
+    /// desktop picker that normally triggers the probe).
+    pub(in crate::state) fn sync_tracked_effort_from_catalog(&self, model: SessionModel) {
+        let meta = model.meta.get_untracked();
+        let kind = meta.provider;
+        if !provider::provider(kind).effort_tracks_model_config() {
+            return;
+        }
+        let Some(current) = meta.model.as_ref() else {
+            return;
+        };
+        let catalog = self.agent_model_catalog(kind);
+        let options = self.agent_model_effort_options(kind, Some(current));
+        if options.is_empty() {
+            return;
+        }
+        let existing = model.effort.get_untracked();
+        if !existing.options.is_empty() {
+            // Live options from the running session take precedence over cached ones.
+            return;
+        }
+        let desired = existing.selected.clone().or_else(|| {
+            catalog
+                .effort_selected
+                .clone()
+                .filter(|id| options.iter().any(|option| option.id == *id))
+        });
+        let selected = desired.filter(|id| options.iter().any(|option| option.id == *id));
+        model.effort.set(EffortState {
+            options,
+            selected,
+            allow_default: catalog.effort_allow_default,
+            config_id: existing.config_id,
+        });
     }
 
     /// Keep Codex's effort choices in sync with the active model catalog.
