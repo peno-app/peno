@@ -1,9 +1,7 @@
 //! Composer, attachments, timeline rendering and image viewer end-to-end tests.
 
 use super::support::*;
-use nsh_app_peno::App;
 use nsh_core::prelude::*;
-use nsh_engine::EngineConfig;
 
 #[test]
 fn composer_shows_git_branch_and_context_usage() {
@@ -1257,7 +1255,7 @@ fn model_effort_levels_are_remembered_per_model_across_restarts() {
         unsafe {
             std::env::set_var("NSH_FAKE_CLAUDE_LOG", log);
         }
-        let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+        let mut config = app_config();
         config.viewport = Size {
             width: px(1180.0),
             height: px(780.0),

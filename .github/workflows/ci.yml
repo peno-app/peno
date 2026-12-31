@@ -258,6 +258,14 @@ jobs:
         with:
           toolchain: stable
           components: clippy
+      - name: Read NSH version
+        id: nsh-version
+        run: echo "version=$(tr -d '[:space:]' < .nsh_version)" >> "$GITHUB_OUTPUT"
+      # The e2e suite builds App.tsx with `nsh build`.
+      - name: Set up NSH
+        uses: native-shell/setup-nsh@1c198b17b9d7af36855917cf8c1934652c70e54c # v1.0.0
+        with:
+          version: ${{ steps.nsh-version.outputs.version }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: apps/desktop -> target

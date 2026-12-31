@@ -2,13 +2,14 @@
 //! the first NSH or daemon thread starts. No real install or network access.
 #![cfg(unix)]
 
+#[path = "common/tsx_app.rs"]
+mod tsx_app;
+
 use std::fs;
 use std::path::Path;
 use std::time::Duration;
 
-use nsh_app_peno::App;
 use nsh_core::prelude::*;
-use nsh_engine::EngineConfig;
 use nsh_testing::Headless;
 
 // The fixture writes its marker outside NSH. A UI-only wait can block until
@@ -73,7 +74,7 @@ fn local_agent_install_flow() -> Result<(), String> {
             std::env::set_var(format!("NSH_{key}_BIN"), bin.join(command));
         }
     }
-    let mut config = EngineConfig::new(nsh_core::element::Root::of::<App>());
+    let mut config = tsx_app::app_config();
     config.viewport = Size {
         width: px(1180.0),
         height: px(780.0),

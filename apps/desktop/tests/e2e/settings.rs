@@ -1,7 +1,6 @@
 //! Settings, appearance, language and mobile diagnostics end-to-end tests.
 
 use super::support::*;
-use nsh_app_peno::App;
 use nsh_core::prelude::*;
 use nsh_engine::EngineConfig;
 use nsh_testing::DialogAnswer;
@@ -661,7 +660,7 @@ fn exercise_mobile_session(desktop: &mut Headless, phone: &mut Headless) {
 #[test]
 fn agent_disclosure_covers_the_header_but_not_the_enable_switch() -> Result<(), String> {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let (mut app, _, _) = start_app_direct("agent-row", Some(nsh_core::platform::Os::MacOs));
+    let (mut app, _, _) = start_app_with_os("agent-row", Some(nsh_core::platform::Os::MacOs));
     app.wait_for("id:settings-open")?;
     app.press("id:settings-open")?;
     app.press("id:settings-nav-agents")?;
@@ -819,7 +818,7 @@ fn agent_launch_overrides_persist_and_apply_to_sessions() {
         std::env::remove_var("NSH_FAKE_PI_LOG");
         std::env::remove_var("NSH_FAKE_CODEX_LOG");
     }
-    let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+    let mut config = app_config();
     config.viewport = Size {
         width: px(1180.0),
         height: px(780.0),
@@ -905,7 +904,7 @@ fn disabled_agent_persists_across_restarts() {
         std::env::remove_var("NSH_FAKE_CODEX_LOG");
     }
     let start = || {
-        let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+        let mut config = app_config();
         config.viewport = Size {
             width: px(1180.0),
             height: px(780.0),
@@ -966,7 +965,7 @@ fn default_agent_for_new_sessions_can_be_set_and_persists() {
         std::env::remove_var("NSH_FAKE_CODEX_LOG");
     }
     let start = || {
-        let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+        let mut config = app_config();
         config.viewport = Size {
             width: px(1180.0),
             height: px(780.0),
@@ -1029,7 +1028,7 @@ fn default_model_for_new_sessions_follows_agent_and_persists() {
         std::env::remove_var("NSH_FAKE_TITLE_FAIL");
     }
     let start = || {
-        let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+        let mut config = app_config();
         config.viewport = Size {
             width: px(1180.0),
             height: px(780.0),
@@ -1135,7 +1134,7 @@ fn default_thinking_and_permission_for_new_sessions_persist() {
         std::env::remove_var("NSH_FAKE_TITLE_FAIL");
     }
     let start = || {
-        let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+        let mut config = app_config();
         config.viewport = Size {
             width: px(1180.0),
             height: px(780.0),
@@ -1310,7 +1309,7 @@ fn switching_agent_applies_configured_default_model() {
         std::env::remove_var("NSH_FAKE_CODEX_LOG");
         std::env::remove_var("NSH_FAKE_ACP_LOG");
     }
-    let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+    let mut config = app_config();
     config.viewport = Size {
         width: px(1180.0),
         height: px(780.0),
@@ -1369,7 +1368,7 @@ fn model_catalog_is_shared_across_sessions_and_persisted() {
         std::env::remove_var("NSH_FAKE_TITLE_FAIL");
     }
     let start = || {
-        let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+        let mut config = app_config();
         config.viewport = Size {
             width: px(1180.0),
             height: px(780.0),
@@ -1460,7 +1459,7 @@ fn appearance_setting_switches_and_persists() {
         std::env::remove_var("NSH_FAKE_PI_LOG");
         std::env::remove_var("NSH_FAKE_CODEX_LOG");
     }
-    let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+    let mut config = app_config();
     config.viewport = Size {
         width: px(1180.0),
         height: px(780.0),
@@ -1514,7 +1513,7 @@ fn language_switching_and_auto_persist() {
     // UI preferences live in local Storage, not the incoming daemon snapshot.
     let storage = nsh_testing::MemoryStorage::new([]);
     let start = || {
-        let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+        let mut config = app_config();
         config.viewport = Size {
             width: px(1180.0),
             height: px(780.0),
@@ -1596,7 +1595,7 @@ fn prevent_sleep_setting_toggles_helper_and_persists() {
         std::env::set_var("NSH_FAKE_KEEP_AWAKE_LOG", &log);
     }
     let start = || {
-        let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+        let mut config = app_config();
         config.viewport = Size {
             width: px(1180.0),
             height: px(780.0),
@@ -1782,7 +1781,7 @@ fn http_proxy_setting_validates_persists_and_reaches_agent_processes() {
         }
     };
 
-    let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+    let mut config = app_config();
     config.viewport = Size {
         width: px(1180.0),
         height: px(780.0),

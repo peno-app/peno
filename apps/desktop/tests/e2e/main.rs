@@ -3,10 +3,7 @@
 //! and `tests/fixtures/fake-pi.py` stand in for the real CLIs.
 
 use nsh_core::prelude::*;
-use nsh_engine::EngineConfig;
 use nsh_testing::DialogAnswer;
-
-use nsh_app_peno::App;
 
 mod automations;
 mod bots;
@@ -22,6 +19,8 @@ mod workspace;
 mod workspace_drop;
 
 mod support;
+#[path = "../common/tsx_app.rs"]
+mod tsx_app;
 
 use support::*;
 
@@ -304,7 +303,7 @@ fn persists_workspace_and_resumes_with_resume_flag() {
         unsafe {
             std::env::set_var("NSH_FAKE_CLAUDE_LOG", log);
         }
-        let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+        let mut config = app_config();
         config.viewport = Size {
             width: px(1180.0),
             height: px(780.0),
@@ -406,7 +405,8 @@ fn windows_keeps_native_frames_and_a_single_settings_close_button() -> Result<()
     };
 
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let (mut app, _, _) = start_app_direct("windows-frames", Some(nsh_core::platform::Os::Windows));
+    let (mut app, _, _) =
+        start_app_with_os("windows-frames", Some(nsh_core::platform::Os::Windows));
     app.wait_for("id:settings-open")?;
     app.press("id:settings-open")?;
     app.wait_for("id:settings-header")?;
@@ -483,7 +483,7 @@ fn windows_keeps_native_frames_and_a_single_settings_close_button() -> Result<()
 fn dock_reopen_restores_the_main_window_after_close() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let (mut app, _project, _log) =
-        start_app_direct("window-reopen", Some(nsh_core::platform::Os::MacOs));
+        start_app_with_os("window-reopen", Some(nsh_core::platform::Os::MacOs));
 
     app.wait_for("Open Folder").unwrap();
     assert_eq!(app.window_ids().unwrap(), ["main"], "the main window opens");

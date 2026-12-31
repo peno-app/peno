@@ -1,9 +1,7 @@
 //! Session title generation, refinement and renaming end-to-end tests.
 
 use super::support::*;
-use nsh_app_peno::App;
 use nsh_core::prelude::*;
-use nsh_engine::EngineConfig;
 
 #[test]
 fn manual_regenerate_title_uses_provider_and_persists() {
@@ -33,7 +31,7 @@ fn manual_regenerate_title_uses_provider_and_persists() {
         std::env::remove_var("NSH_FAKE_ACP_LOG");
     }
     let start = || {
-        let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+        let mut config = app_config();
         config.viewport = Size {
             width: px(1180.0),
             height: px(780.0),
@@ -177,7 +175,7 @@ fn auto_title_refinement_is_off_by_default_and_can_be_enabled() {
         std::env::remove_var("NSH_FAKE_ACP_LOG");
     }
     let start = || {
-        let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+        let mut config = app_config();
         config.viewport = Size {
             width: px(1180.0),
             height: px(780.0),
@@ -306,7 +304,7 @@ fn session_rename_from_menu_persists() {
         std::env::remove_var("NSH_FAKE_CODEX_LOG");
     }
     let start = || {
-        let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+        let mut config = app_config();
         config.viewport = Size {
             width: px(1180.0),
             height: px(780.0),

@@ -1,9 +1,7 @@
 //! Pi provider end-to-end tests.
 
 use super::super::support::*;
-use nsh_app_peno::App;
 use nsh_core::prelude::*;
-use nsh_engine::EngineConfig;
 
 static PI_SESSION_ID: &str = "22222222-3333-4444-8555-666666666666";
 
@@ -203,7 +201,7 @@ fn pi_session_persists_and_resumes_with_session_flag() {
         unsafe {
             std::env::set_var("NSH_FAKE_PI_LOG", log);
         }
-        let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+        let mut config = app_config();
         config.viewport = Size {
             width: px(1180.0),
             height: px(780.0),

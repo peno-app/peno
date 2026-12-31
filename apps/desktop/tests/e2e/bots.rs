@@ -1,13 +1,10 @@
 //! Local bots end-to-end: create a bot, chat with its hidden preamble,
 //! restart, edit its docs and delete it.
 
+use nsh_core::prelude::*;
+use nsh_testing::DialogAnswer;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-
-use nsh_app_peno::App;
-use nsh_core::prelude::*;
-use nsh_engine::EngineConfig;
-use nsh_testing::DialogAnswer;
 
 use super::support::*;
 
@@ -44,7 +41,7 @@ fn start_bot_app(tag: &str) -> (Headless, TestTemp, PathBuf, PathBuf) {
 }
 
 fn start_headless(data_dir: &Path) -> Headless {
-    let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+    let mut config = app_config();
     config.environment.os = nsh_core::platform::Os::MacOs;
     config.environment.idiom = nsh_core::platform::Idiom::Desktop;
     config.viewport = Size {

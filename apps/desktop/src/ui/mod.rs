@@ -14,6 +14,7 @@ mod remote;
 mod settings;
 mod sidebar;
 pub(crate) mod theme;
+pub use settings::{AboutTab, AgentsTab};
 pub use theme::brand_tokens;
 mod usage;
 mod workspace_settings;
@@ -21,7 +22,6 @@ mod workspace_settings;
 use nsh_base::button;
 use nsh_base::theme;
 use nsh_core::LiveRegion;
-use nsh_core::desktop::{WindowKind, WindowPosition};
 use nsh_core::element::desktop::{current_window, title_bar};
 use nsh_core::prelude::*;
 
@@ -126,34 +126,6 @@ pub fn shell(store: Store) -> impl IntoElement {
                 0.01
             })
         }))
-        .child(
-            nsh_core::element::desktop::window()
-                .id("settings")
-                .kind(WindowKind::Dialog)
-                .parent("main")
-                .default_position(WindowPosition::ParentCenter)
-                .default_size(Size {
-                    width: px(896.0),
-                    height: px(732.0),
-                })
-                .title(move || tr("Settings", "设置"))
-                .attributes({
-                    let mut attributes = crate::window_chrome(WindowKind::Dialog);
-                    attributes.min_size = Some(Some(Size {
-                        width: px(780.0),
-                        height: px(560.0),
-                    }));
-                    attributes.close_on_escape = Some(true);
-                    attributes
-                })
-                .open(move || store.settings_open_signal().get())
-                .on_open_change(move |event| {
-                    if !event.open {
-                        store.close_settings();
-                    }
-                })
-                .content(move || settings::settings_panel(store)),
-        )
         .child(dynamic(move || {
             let Some(id) = store.workspace_settings_signal().get() else {
                 return view().into_element();

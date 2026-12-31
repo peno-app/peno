@@ -10,18 +10,19 @@ use nsh_base::theme;
 use nsh_core::element::{AdaptiveColor, Tokens};
 use nsh_core::prelude::*;
 
-/// `Registry::tokens_from` entry point: base shadcn tokens plus Peno's brand roles.
+/// The brand palette, shared with the TSX screens (`nsh.json` `"theme"`).
+const BRAND_THEME: &str = include_str!("../../theme.json");
+
+/// `Registry::tokens_from` entry point: the app's theme file, else the brand one.
 pub fn tokens_source(json: Option<&str>) -> Result<(Tokens, Vec<String>), String> {
-    let mut tokens = nsh_base::tokens_of(json).map_err(|e| e.to_string())?;
-    apply_brand(&mut tokens);
+    let tokens =
+        nsh_base::tokens_of(Some(json.unwrap_or(BRAND_THEME))).map_err(|e| e.to_string())?;
     Ok((tokens, Vec::new()))
 }
 
-/// Standalone `Tokens` for `Root::tokens(...)` and the test fallback.
+/// Standalone brand `Tokens` for the test fallback.
 pub fn brand_tokens() -> Tokens {
-    let mut tokens = nsh_base::tokens_of(None).unwrap_or_default();
-    apply_brand(&mut tokens);
-    tokens
+    nsh_base::tokens_of(Some(BRAND_THEME)).unwrap_or_default()
 }
 
 /// Ensures the brand tokens are active in environments whose `ui_sets` list is
@@ -38,67 +39,6 @@ const FOG: AdaptiveColor = AdaptiveColor::rgb(0xC9C3B9, 0xC9C3B9);
 const ORANGE: AdaptiveColor = AdaptiveColor::rgb(0xFF8001, 0xFF8001);
 pub(crate) const WHITE: AdaptiveColor = AdaptiveColor::rgb(0xFFFFFF, 0xFFFFFF);
 pub(crate) const SCRIM: AdaptiveColor = AdaptiveColor::rgb(0x11100F, 0x11100F);
-
-fn apply_brand(t: &mut Tokens) {
-    let ink = AdaptiveColor::rgb(0x312F2C, 0xFFF9EF);
-    let side = AdaptiveColor::rgb(0xF6F4EE, 0x292825);
-    let surface = AdaptiveColor::rgb(0xFFFFFF, 0x302E2B);
-    let tint = AdaptiveColor::rgb(0xFFEBD2, 0x4A3523);
-    let selection = AdaptiveColor::rgb(0xFFE3BF, 0x57391E);
-    let divider = AdaptiveColor::rgb(0xE4E1D9, 0x48453F);
-    let focus = AdaptiveColor::rgb(0xAD5509, 0xFF9F44);
-    let danger = AdaptiveColor::rgb(0xAD3733, 0xFFADA5);
-    for (name, value) in [
-        ("background", AdaptiveColor::rgb(0xFFFEFC, 0x232220)),
-        ("foreground", ink),
-        ("card", surface),
-        ("card-foreground", ink),
-        ("popover", surface),
-        ("popover-foreground", ink),
-        ("primary", ink),
-        ("primary-foreground", AdaptiveColor::rgb(0xFFF9EF, 0x312F2C)),
-        ("secondary", tint),
-        ("secondary-foreground", ink),
-        ("muted", AdaptiveColor::rgb(0xEFEDE7, 0x403D38)),
-        ("muted-foreground", AdaptiveColor::rgb(0x68645D, 0xC3BDB3)),
-        ("accent", tint),
-        ("accent-foreground", ink),
-        ("destructive", danger),
-        ("border", divider),
-        ("input", AdaptiveColor::rgb(0xD5D1C7, 0x615B53)),
-        ("ring", focus),
-        ("sidebar", side),
-        ("sidebar-foreground", ink),
-        ("sidebar-primary", ORANGE),
-        ("sidebar-primary-foreground", CHARCOAL),
-        ("sidebar-accent", selection),
-        ("sidebar-accent-foreground", ink),
-        ("sidebar-border", divider),
-        ("sidebar-ring", focus),
-        ("success", AdaptiveColor::rgb(0x276949, 0x95DAB5)),
-        ("success-bg", AdaptiveColor::rgb(0xE3F3E9, 0x233D32)),
-        ("warning", AdaptiveColor::rgb(0x905000, 0xF2C14E)),
-        ("warning-bg", tint),
-        ("accent-ink", AdaptiveColor::rgb(0x8C4306, 0xFFB369)),
-        ("accent-line", focus),
-        ("surface-subtle", AdaptiveColor::rgb(0xF9F8F4, 0x2C2A27)),
-        ("code-bg", CHARCOAL),
-        ("code-foreground", IVORY),
-        ("danger-bg", AdaptiveColor::rgb(0xFCEBE8, 0x4E2D2B)),
-        ("danger-ink", danger),
-        ("brand-accent", ORANGE),
-        ("nav-selected-bg", selection),
-        ("settings-nav-bg", side),
-        ("rail-bg", CHARCOAL),
-        ("rail-foreground", IVORY),
-        ("rail-muted", FOG),
-        ("rail-surface", AdaptiveColor::rgb(0x47443F, 0x47443F)),
-        ("switch-off", AdaptiveColor::rgb(0xA8A49D, 0x6A655C)),
-    ] {
-        t.set_color(name, value);
-    }
-    t.set_number("radius", 10.0);
-}
 
 /// Semantic custom token lookup (`theme().color(name)` with fallback).
 pub(crate) fn token_color(name: &str, fallback: AdaptiveColor) -> AdaptiveColor {

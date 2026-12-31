@@ -1,0 +1,30 @@
+//! The seam between the TSX screens and the Rust client state.
+//!
+//! Each feature has one module here: a `state()` memo that TSX reads, and the
+//! commands that change it. Rust owns every value; TSX never keeps a copy.
+
+mod settings;
+
+use nsh_core::element::{Registry, create_root, global};
+use nsh_core::prelude::*;
+
+use crate::state::Store;
+
+pub(crate) fn register(registry: &mut Registry) {
+    registry.module::<settings::Settings>();
+}
+
+/// The one client store of this surface, shared by TSX modules and the Rust
+/// components not yet ported. It lives in its own root so no screen owns it.
+pub(crate) fn store() -> Store {
+    let slot = global::<Option<Store>>();
+    if let Some(store) = slot.get_untracked() {
+        return store;
+    }
+    let (_, store) = create_root(|| {
+        effect(crate::ui::theme::ensure_installed);
+        Store::new()
+    });
+    slot.set(Some(store));
+    store
+}

@@ -4,10 +4,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use super::support::*;
-use nsh_app_peno::App;
 use nsh_core::platform::Os;
 use nsh_core::prelude::*;
-use nsh_engine::EngineConfig;
 
 fn start_drop_app(tag: &str, persist: bool) -> (Headless, PathBuf, TestTemp) {
     start_drop_app_with_clock(tag, persist, false)
@@ -64,7 +62,7 @@ fn start_drop_app_with_clock(
             std::env::set_var("NSH_PENO_NO_STATE", "1");
         }
     }
-    let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+    let mut config = app_config();
     config.viewport = Size {
         width: px(1180.0),
         height: px(780.0),

@@ -104,7 +104,8 @@ fn v2_rail_survives_directory_and_drafts_follow_the_existing_sessions() {
 #[test]
 fn rail_switches_the_directory_with_the_main_pane() -> Result<(), String> {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let (mut app, _, _) = start_app_direct("rail-directories", Some(nsh_core::platform::Os::MacOs));
+    let (mut app, _, _) =
+        start_app_with_os("rail-directories", Some(nsh_core::platform::Os::MacOs));
     app.wait_for("id:workspace-welcome")?;
     app.press("id:welcome-open-folder")?;
     app.wait_for(input_selector())?;
@@ -172,7 +173,7 @@ fn rail_switches_the_directory_with_the_main_pane() -> Result<(), String> {
 #[test]
 fn session_search_and_rename_work_independently_of_the_directory() -> Result<(), String> {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let (mut app, _, _) = start_app_direct("v2-search", Some(nsh_core::platform::Os::MacOs));
+    let (mut app, _, _) = start_app_with_os("v2-search", Some(nsh_core::platform::Os::MacOs));
     app.wait_for("id:welcome-open-folder")?;
     app.press("id:welcome-open-folder")?;
     app.wait_for(input_selector())?;
@@ -205,7 +206,7 @@ fn session_search_and_rename_work_independently_of_the_directory() -> Result<(),
 #[test]
 fn v2_canvas_and_settings_fit_at_minimum_window_size() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let (mut app, _, _) = start_app_direct("v2-min-window", Some(nsh_core::platform::Os::MacOs));
+    let (mut app, _, _) = start_app_with_os("v2-min-window", Some(nsh_core::platform::Os::MacOs));
     app.wait_for("id:workspace-welcome").unwrap();
     app.set_viewport(Size::new(px(880.0), px(560.0))).unwrap();
     app.wait_for("id:navigation-rail").unwrap();

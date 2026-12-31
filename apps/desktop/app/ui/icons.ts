@@ -1,0 +1,18 @@
+/** One icon family: 24pt grid, drawn with `currentColor`. */
+function stroke(body: string, width = 1.8): string {
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
+}
+
+export const icons = {
+  settings: stroke('<path d="m9.5 3 .7-1h3.6l.7 2 2 .9 2-.7 2.2 2.3-.6 2 1 2 1 .4v3.2l-1.8.7-.9 2 .5 2-2.4 2-2-.7-2 .9-.5 1H10l-.7-1.7-2-.9-2 .5-2.1-2.3.6-2-.9-2-1-.5V10l1.9-.8.9-1.9-.5-2 2.4-2 2 .6Z M15.5 12a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0"/>'),
+  sun: stroke('<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>'),
+  terminal: stroke('<path d="m4 5 7 7-7 7m9 0h7"/>'),
+  sliders: stroke('<path d="M3 4h7m4 0h7M3 12h5m4 0h9M3 20h9m4 0h5M14 2v4m-6 4v4m8 4v4"/>'),
+  info: stroke('<circle cx="12" cy="12" r="10"/><path d="M12 16v-4m0-4h.01"/>'),
+  check: stroke('<path d="m4 12 5 5L20 6"/>', 2),
+  close: stroke('<path d="M6 6l12 12M18 6 6 18"/>', 2),
+  chevronDown: stroke('<path d="m6 9 6 6 6-6"/>', 2),
+  chevronUp: stroke('<path d="m18 15-6-6-6 6"/>', 2),
+  queue: stroke('<path d="M3 6h12"/><path d="M3 12h9"/><path d="M3 18h12"/><path d="M18 9v6"/><path d="M15 12h6"/>', 2),
+  steer: stroke('<polyline points="15 14 20 9 15 4"/><path d="M4 20v-7a4 4 0 0 1 4-4h12"/>', 2),
+};

@@ -1,9 +1,7 @@
 //! Voice input (dictation) end-to-end tests using nsh-extra's speech fake.
 
 use super::support::*;
-use nsh_app_peno::App;
 use nsh_core::prelude::*;
-use nsh_engine::EngineConfig;
 use std::path::PathBuf;
 
 fn start_voice_app(tag: &str) -> (Headless, PathBuf, PathBuf) {
@@ -21,13 +19,12 @@ fn start_voice_app(tag: &str) -> (Headless, PathBuf, PathBuf) {
     }
     let project = root.path().join("project");
     std::fs::create_dir_all(&project).unwrap();
-    let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+    let mut config = app_config();
     config.viewport = Size {
         width: px(1180.0),
         height: px(780.0),
     };
     config.data_dir = Some(home.clone());
-    config.ui_sets = vec![nsh_base::registry(), nsh_extra::registry()];
     let mut app = {
         prepare_desktop_engine_config(&mut config);
         Headless::start(config)

@@ -5,9 +5,6 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use nsh_core::prelude::*;
-use nsh_engine::EngineConfig;
-
-use nsh_app_peno::App;
 
 use super::support::*;
 
@@ -37,7 +34,7 @@ fn start_automation_app(tag: &str) -> (Headless, TestTemp, PathBuf, PathBuf) {
         std::env::remove_var("NSH_FAKE_CLAUDE_FIRST_DELAY");
         std::env::remove_var("NSH_FAKE_CLAUDE_SLOW");
     }
-    let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+    let mut config = app_config();
     config.environment.os = nsh_core::platform::Os::MacOs;
     config.environment.idiom = nsh_core::platform::Idiom::Desktop;
     config.viewport = Size {
@@ -197,7 +194,7 @@ fn scheduled_catch_up_runs_after_restart() {
     file["automations"][0]["next_run_at"] = serde_json::json!(now_ms - 120_000);
     std::fs::write(&path, serde_json::to_string_pretty(&file).unwrap()).unwrap();
 
-    let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+    let mut config = app_config();
     config.environment.os = nsh_core::platform::Os::MacOs;
     config.environment.idiom = nsh_core::platform::Idiom::Desktop;
     config.viewport = Size {
