@@ -408,7 +408,11 @@ reflects the live desktop list even after the selected pairing reconnects.
 `{"type":"approval","request_id","tool","summary"}` or null), `queued` entries waiting for the
 next turn as `{id, text}` objects (optional `attachment_count` when nonzero; `text` is the
 display text or attachment names, shared desktop/phone queue), optional `queue_paused: true` when
-Stop paused a non-empty queue (omitted when false), `controls`
+Stop paused a non-empty queue, optional `can_steer: true` when the active provider can take a
+mid-turn message now, optional `steering_id` naming the queue entry with a pending steer
+acknowledgement (its row locks edit/remove/promote with a steering state), and optional
+`steer_interrupts: true` when steering interrupts the current reply instead of injecting into it
+(all omitted when false/absent), `controls`
 (current/available model, effort options and permission modes), and `has_more`/`truncated` flags.
 The latest page is built from the tail within the 60 KiB frame budget with no fixed item count.
 An item that does not fit on an empty page is clipped with `truncated: true`. `history` returns

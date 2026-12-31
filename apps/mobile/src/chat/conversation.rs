@@ -127,18 +127,19 @@ impl Chat {
     fn queued_action_button(
         self,
         id: String,
-        label: &'static str,
-        accessibility: &'static str,
+        label: impl Fn() -> &'static str + 'static,
+        accessibility: impl Fn() -> &'static str + 'static,
+        disabled: impl Fn() -> bool + 'static,
         on_press: impl Fn() + 'static,
     ) -> impl IntoElement {
         chat_button(&id)
-            .min_h(px(44.))
+            .min_h(px(48.))
             .px_3()
             .justify_center()
             .rounded_xl()
             .bg(QUIET)
-            .accessibility_label(accessibility)
-            .disabled(move || self.pending.get() || self.phase.get() != Phase::Online)
+            .accessibility_label(move || Some(SharedString::from(accessibility())))
+            .disabled(move || self.pending.get() || self.phase.get() != Phase::Online || disabled())
             .on_press(on_press)
             .child(
                 text(label)
@@ -196,8 +197,9 @@ impl Chat {
                                 )
                                 .child(self.queued_action_button(
                                     "chat-queue-resume".into(),
-                                    i18n::queued_resume(),
-                                    i18n::queued_resume(),
+                                    i18n::queued_resume,
+                                    i18n::queued_resume,
+                                    || false,
                                     move || self.resume_queue(),
                                 ))
                         },
@@ -216,7 +218,9 @@ impl Chat {
                         },
                         move |entry, _| {
                             let item_id = entry.get_untracked().1.id;
-                            let editable = entry.get_untracked().1.attachment_count == 0;
+                            let attachment_count = entry.get_untracked().1.attachment_count;
+                            let editable = attachment_count == 0;
+                            let steering = move || self.steering_id.get() == Some(item_id);
                             view()
                                 .w_full()
                                 .flex_col()
@@ -239,6 +243,16 @@ impl Chat {
                                                 .text_color(INK),
                                         ),
                                 )
+                                .child(when(
+                                    move || attachment_count > 0,
+                                    move || {
+                                        text(i18n::queued_attachments(attachment_count))
+                                            .w_full()
+                                            .pl(px(12.))
+                                            .text_sm()
+                                            .text_color(MUTED)
+                                    },
+                                ))
                                 .child(when(manage, move || {
                                     view()
                                         .test_id(&format!("chat-queue-actions-{item_id}"))
@@ -248,29 +262,70 @@ impl Chat {
                                         .flex_wrap()
                                         .gap_1()
                                         .pl(px(12.))
-                                        .child(when(
-                                            move || editable,
-                                            move || {
-                                                self.queued_action_button(
-                                                    format!("chat-queue-edit-{item_id}"),
-                                                    i18n::queued_edit(),
-                                                    i18n::queued_edit_accessibility(),
-                                                    move || self.withdraw_queued(item_id),
-                                                )
-                                            },
-                                        ))
-                                        .child(self.queued_action_button(
-                                            format!("chat-queue-send-{item_id}"),
-                                            i18n::queued_send_now(),
-                                            i18n::queued_send_now_accessibility(),
-                                            move || self.promote_queued(item_id),
-                                        ))
-                                        .child(self.queued_action_button(
-                                            format!("chat-queue-remove-{item_id}"),
-                                            i18n::queued_remove(),
-                                            i18n::queued_remove_accessibility(),
-                                            move || self.remove_queued(item_id),
-                                        ))
+                                        .child(when(steering, move || {
+                                            text(i18n::queued_steering())
+                                                .test_id(&format!("chat-queue-steering-{item_id}"))
+                                                .text_sm()
+                                                .font_weight(FontWeight::MEDIUM)
+                                                .text_color(MUTED)
+                                        }))
+                                        .child(when(move || !steering(), move || {
+                                            view()
+                                                .flex_row()
+                                                .items_center()
+                                                .flex_wrap()
+                                                .gap_1()
+                                                .child(when(
+                                                    move || editable,
+                                                    move || {
+                                                        self.queued_action_button(
+                                                            format!("chat-queue-edit-{item_id}"),
+                                                            i18n::queued_edit,
+                                                            i18n::queued_edit_accessibility,
+                                                            || false,
+                                                            move || self.withdraw_queued(item_id),
+                                                        )
+                                                    },
+                                                ))
+                                                .child(when(
+                                                    move || !self.running() || self.can_steer.get(),
+                                                    move || {
+                                                        self.queued_action_button(
+                                                            format!("chat-queue-send-{item_id}"),
+                                                            move || {
+                                                                if !self.running() {
+                                                                    i18n::queued_send_now()
+                                                                } else if self.steer_interrupts.get() {
+                                                                    i18n::queued_interrupt_steer()
+                                                                } else {
+                                                                    i18n::queued_steer_now()
+                                                                }
+                                                            },
+                                                            move || {
+                                                                if !self.running() {
+                                                                    i18n::queued_send_now_accessibility()
+                                                                } else if self.steer_interrupts.get() {
+                                                                    i18n::queued_interrupt_steer_accessibility()
+                                                                } else {
+                                                                    i18n::queued_steer_accessibility()
+                                                                }
+                                                            },
+                                                            move || {
+                                                                self.running()
+                                                                    && self.queue_paused.get()
+                                                            },
+                                                            move || self.promote_queued(item_id),
+                                                        )
+                                                    },
+                                                ))
+                                                .child(self.queued_action_button(
+                                                    format!("chat-queue-remove-{item_id}"),
+                                                    i18n::queued_remove,
+                                                    i18n::queued_remove_accessibility,
+                                                    || false,
+                                                    move || self.remove_queued(item_id),
+                                                ))
+                                        }))
                                 }))
                         },
                     ))
@@ -1227,6 +1282,8 @@ mod queue_tests {
             },
         ]);
         chat.queue_paused.set(true);
+        chat.can_steer.set(true);
+        chat.steer_interrupts.set(true);
         let (tx, mut rx) = mpsc::channel(4);
         chat.commands.replace(Some(tx));
         let sent = signal(String::new());
@@ -1287,6 +1344,8 @@ mod queue_tests {
         let mut app = start();
         app.wait_for("id:chat-queued")?;
         app.wait_for("id:chat-queue-paused")?;
+        app.wait_for("text:1 attachment")?;
+        app.wait_for("text:Interrupt & steer")?;
         app.wait_for_gone("id:chat-queue-edit-12", std::time::Duration::from_secs(2))?;
         app.wait_for("id:chat-queue-edit-11")?;
         app.wait_for("id:chat-queue-send-11")?;
@@ -1310,6 +1369,93 @@ mod queue_tests {
         app.press("id:chat-queue-remove-12")?;
         app.wait_for("text:removed 12")?;
         app.wait_for_gone("id:chat-queued", std::time::Duration::from_secs(2))?;
+        Ok(())
+    }
+
+    #[component]
+    fn SteeringFixture() -> impl IntoElement {
+        let chat = Chat::new(signal(vec![Route::Home, Route::Conversation(7)]));
+        chat.phase.set(Phase::Online);
+        chat.current.set(Some(Session {
+            id: 7,
+            title: "Queue".into(),
+            agent: "Fake".into(),
+            agent_id: None,
+            last_message: None,
+            status: Status::Running,
+            writable: true,
+            pinned: false,
+            draft: false,
+            updated_at_ms: None,
+        }));
+        chat.capabilities.set(Capabilities {
+            stop: true,
+            queue: true,
+            queue_actions: true,
+            ..Default::default()
+        });
+        chat.queued.set(vec![QueuedPrompt {
+            id: 11,
+            text: "steering".into(),
+            attachment_count: 0,
+        }]);
+        chat.can_steer.set(true);
+        chat.steering_id.set(Some(11));
+        view().flex_1().child(chat.conversation())
+    }
+
+    #[test]
+    fn steering_queue_item_hides_row_actions() -> Result<(), String> {
+        let mut config = EngineConfig::new(nsh_testing::windowed_root::<SteeringFixture>());
+        config.viewport = Size::new(px(390.), px(844.));
+        config.ui_sets = vec![nsh_extra::registry()];
+        let mut app = Headless::start(config).unwrap();
+        app.wait_for("id:chat-queue-steering-11")?;
+        app.wait_for_gone("id:chat-queue-edit-11", std::time::Duration::from_secs(2))?;
+        app.wait_for_gone("id:chat-queue-send-11", std::time::Duration::from_secs(2))?;
+        app.wait_for_gone("id:chat-queue-remove-11", std::time::Duration::from_secs(2))?;
+        Ok(())
+    }
+
+    #[component]
+    fn NoSteerFixture() -> impl IntoElement {
+        let chat = Chat::new(signal(vec![Route::Home, Route::Conversation(7)]));
+        chat.phase.set(Phase::Online);
+        chat.current.set(Some(Session {
+            id: 7,
+            title: "Queue".into(),
+            agent: "Fake".into(),
+            agent_id: None,
+            last_message: None,
+            status: Status::Running,
+            writable: true,
+            pinned: false,
+            draft: false,
+            updated_at_ms: None,
+        }));
+        chat.capabilities.set(Capabilities {
+            stop: true,
+            queue: true,
+            queue_actions: true,
+            ..Default::default()
+        });
+        chat.queued.set(vec![QueuedPrompt {
+            id: 11,
+            text: "queued".into(),
+            attachment_count: 0,
+        }]);
+        view().flex_1().child(chat.conversation())
+    }
+
+    #[test]
+    fn running_queue_without_steering_hides_send_now() -> Result<(), String> {
+        let mut config = EngineConfig::new(nsh_testing::windowed_root::<NoSteerFixture>());
+        config.viewport = Size::new(px(390.), px(844.));
+        config.ui_sets = vec![nsh_extra::registry()];
+        let mut app = Headless::start(config).unwrap();
+        app.wait_for("id:chat-queue-edit-11")?;
+        app.wait_for("id:chat-queue-remove-11")?;
+        app.wait_for_gone("id:chat-queue-send-11", std::time::Duration::from_secs(2))?;
         Ok(())
     }
 }

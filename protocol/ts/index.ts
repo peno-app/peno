@@ -199,6 +199,9 @@ export type View =
       interaction: Interaction | null;
       queued: QueuedPrompt[];
       queue_paused?: boolean;
+      can_steer?: boolean;
+      steering_id?: number;
+      steer_interrupts?: boolean;
       controls: SessionControls;
       has_more: boolean;
       truncated: boolean;

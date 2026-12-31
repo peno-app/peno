@@ -411,12 +411,10 @@ fn queue_row(
                             .flex_row()
                             .items_center()
                             .gap(px(2.0))
-                            .opacity(0.0)
-                            .pointer_events(PointerEvents::None)
-                            .group_hover(|s| s.opacity(1.0).pointer_events(PointerEvents::Auto))
-                            .group_focus_within(|s| {
-                                s.opacity(1.0).pointer_events(PointerEvents::Auto)
-                            })
+                            .opacity(0.55)
+                            .style_when(move || steering, |s| s.hidden())
+                            .group_hover(|s| s.opacity(1.0))
+                            .group_focus_within(|s| s.opacity(1.0))
                             .transition_opacity()
                             .duration(move || if reduce_motion() { 0.0_f32 } else { 150.0_f32 })
                             .child(queue_icon_action(

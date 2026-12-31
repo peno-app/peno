@@ -54,8 +54,10 @@ available models and quota windows come from the connected desktop.
 - Composer: use 48 pt action slots. Show the mic on an empty draft, the send arrow
   when there is content, and stop while working unless the message can be queued.
   When queueing, swap the arrow for a list-plus glyph. Show the count, non-interruption
-  hint and individual queued prompts above the composer, with per-entry Send now, Edit
-  (text-only) and Remove actions plus a Resume row when Stop paused the queue.
+  hint and individual queued prompts above the composer, with per-entry Send now/Steer now
+  (hidden while running when the provider cannot steer), Edit (text-only), and Remove actions
+  plus a Resume row when Stop paused the queue. Show attachment counts, keep 48 pt targets, and
+  replace row actions with a disabled Steering… state while a steer acknowledgement is pending.
   Dictation feedback is a live waveform. Keep the same draft input mounted through
   recording and permission changes. Acknowledge approvals above the editor.
 - Usage, device management, attachments and voice language: use native sheets or

@@ -4,7 +4,7 @@ use nsh_testing::Headless;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 // Bump together with view_reset_fields! when adding resettable view state.
-const EXPECTED_VIEW_RESET_FIELD_COUNT: usize = 40;
+const EXPECTED_VIEW_RESET_FIELD_COUNT: usize = 43;
 
 static RESET_TEST_OUTCOME: std::sync::Mutex<Option<Result<(), String>>> =
     std::sync::Mutex::new(None);
@@ -132,6 +132,9 @@ fn populate_dirty_view_state(chat: Chat) {
         attachment_count: 0,
     }]);
     chat.queue_paused.set(true);
+    chat.can_steer.set(true);
+    chat.steering_id.set(Some(12));
+    chat.steer_interrupts.set(true);
     chat.controls.set(SessionControls {
         allow_default_effort: true,
         permission_mode: "bypassPermissions".into(),
@@ -195,6 +198,9 @@ fn reset_view_restores_declared_view_defaults() {
             assert!(chat.truncated.get_untracked());
             assert_eq!(chat.queued.get_untracked().len(), 1);
             assert!(chat.queue_paused.get_untracked());
+            assert!(chat.can_steer.get_untracked());
+            assert_eq!(chat.steering_id.get_untracked(), Some(12));
+            assert!(chat.steer_interrupts.get_untracked());
             assert_ne!(chat.controls.get_untracked(), empty_controls());
             assert!(chat.sheet_open.get_untracked() && chat.attach_sheet_open.get_untracked());
             assert!(chat.pending_pick.with(|pick| pick.is_some()));
@@ -254,6 +260,9 @@ fn reset_view_restores_declared_view_defaults() {
         assert!(!chat.truncated.get_untracked());
         assert!(chat.queued.get_untracked().is_empty());
         assert!(!chat.queue_paused.get_untracked());
+        assert!(!chat.can_steer.get_untracked());
+        assert_eq!(chat.steering_id.get_untracked(), None);
+        assert!(!chat.steer_interrupts.get_untracked());
         assert_eq!(chat.controls.get_untracked(), empty_controls());
         assert!(!chat.sheet_open.get_untracked());
         assert!(!chat.attach_sheet_open.get_untracked());
@@ -310,6 +319,9 @@ fn reset_view_restores_declared_view_defaults() {
             "truncated",
             "queued",
             "queue_paused",
+            "can_steer",
+            "steering_id",
+            "steer_interrupts",
             "controls",
             "sheet_open",
             "attach_sheet_open",

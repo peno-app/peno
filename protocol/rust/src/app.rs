@@ -328,6 +328,12 @@ pub enum View {
         queued: Vec<QueuedPrompt>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         queue_paused: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        can_steer: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        steering_id: Option<u64>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        steer_interrupts: bool,
         controls: Box<SessionControls>,
         has_more: bool,
         truncated: bool,

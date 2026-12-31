@@ -291,7 +291,9 @@ from the queue panel. Local composer commands still run immediately.
 - Stop interrupts the active turn and pauses a non-empty queue (or pending steer) so nothing is
   auto-sent after stopping. `resume_queue`, promoting a row, or sending/queueing any new message
   clears the pause; the phone exposes the same Resume, edit/withdraw, remove and promote actions
-  through `queue_actions`-gated commands. On ack success the attempted entry is removed from the
+  through `queue_actions`-gated commands. Pending acknowledged steers lock that row's edit/remove/
+  promote actions on both clients until the provider settles; `can_steer`/`steering_id`/
+  `steer_interrupts` drive the phone's Send now/Steer now/Interrupt & steer labels. On ack success the attempted entry is removed from the
   queue and the user bubble is appended; editing a queue row withdraws it back into the composer.
 - Desktop UI: the composer send slot switches its icon and label between Send, Queue, and Steer
   with a mode tooltip (Claude steer warns that it interrupts the current reply); an empty draft

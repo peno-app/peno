@@ -386,6 +386,42 @@ pub fn queued_send_now_accessibility() -> &'static str {
     tr("Send queued message now", "立即发送排队消息")
 }
 
+pub fn queued_steer_now() -> &'static str {
+    tr("Steer now", "立即插入")
+}
+
+pub fn queued_steer_accessibility() -> &'static str {
+    tr(
+        "Send queued message into the current turn",
+        "把排队消息插入当前回合",
+    )
+}
+
+pub fn queued_interrupt_steer() -> &'static str {
+    tr("Interrupt & steer", "中断并插入")
+}
+
+pub fn queued_interrupt_steer_accessibility() -> &'static str {
+    tr(
+        "Interrupt current reply and send queued message",
+        "中断当前回复并发送排队消息",
+    )
+}
+
+pub fn queued_steering() -> &'static str {
+    tr("Steering…", "插入中…")
+}
+
+pub fn queued_attachments(count: usize) -> String {
+    if chinese() {
+        format!("{count} 个附件")
+    } else if count == 1 {
+        "1 attachment".to_owned()
+    } else {
+        format!("{count} attachments")
+    }
+}
+
 pub fn queued_remove() -> &'static str {
     tr("Remove", "取消排队")
 }

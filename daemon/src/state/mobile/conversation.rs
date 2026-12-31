@@ -281,12 +281,21 @@ pub(super) fn conversation(store: Store, model: SessionModel) -> View {
             .collect()
     });
     let queue_paused = model.queue_paused.get_untracked();
+    let can_steer = store.can_steer_session(&model);
+    let steering_id = store.steering_id(model.id);
+    let steer_interrupts = model.meta.with_untracked(|meta| {
+        crate::agent::provider::provider(meta.provider).steer_mode()
+            == crate::agent::provider::SteerMode::FireAndForget
+    });
     let header = View::Conversation {
         session,
         messages: Vec::new(),
         interaction,
         queued,
         queue_paused,
+        can_steer,
+        steering_id,
+        steer_interrupts,
         controls: Box::new(controls(store, model)),
         has_more: false,
         truncated,

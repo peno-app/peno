@@ -154,6 +154,9 @@ impl Chat {
             self.interaction.set(None);
             self.queued.set(Vec::new());
             self.queue_paused.set(false);
+            self.can_steer.set(false);
+            self.steering_id.set(None);
+            self.steer_interrupts.set(false);
             self.controls.set(empty_controls());
             self.sheet_open.set(false);
             self.options_page.set(OptionsPage::Home);
@@ -276,6 +279,9 @@ impl Chat {
             self.interaction.set(None);
             self.queued.set(Vec::new());
             self.queue_paused.set(false);
+            self.can_steer.set(false);
+            self.steering_id.set(None);
+            self.steer_interrupts.set(false);
             self.controls.set(empty_controls());
             self.sheet_open.set(false);
             self.attachments.set(Vec::new());
@@ -389,6 +395,9 @@ impl Chat {
                 interaction,
                 queued,
                 queue_paused,
+                can_steer,
+                steering_id,
+                steer_interrupts,
                 controls,
                 has_more,
                 truncated,
@@ -419,6 +428,9 @@ impl Chat {
                 self.interaction.set(interaction);
                 self.queued.set(queued);
                 self.queue_paused.set(queue_paused);
+                self.can_steer.set(can_steer);
+                self.steering_id.set(steering_id);
+                self.steer_interrupts.set(steer_interrupts);
                 self.controls.set(*controls);
                 let previous = self.current.get_untracked();
                 let preserve_draft = self.preserve_draft_on_open.replace(false);
@@ -562,6 +574,13 @@ impl Chat {
                 self.draft_caret
                     .replace(Some(merged.encode_utf16().count() as u32));
                 self.set_draft(merged);
+                if let (Some(caret), Some(input)) = (
+                    self.draft_caret.with(|caret| *caret),
+                    self.voice_input_ref.with(|slot| *slot),
+                ) {
+                    input.set_selection(caret, caret);
+                    input.focus();
+                }
             }
             View::Usage {
                 quotas,

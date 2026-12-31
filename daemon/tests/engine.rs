@@ -1312,11 +1312,12 @@ async fn mobile_queue_actions_edit_remove_promote_and_resume() {
     let steer_id = queued.last().unwrap().id;
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
     loop {
-        if let Some(snapshot) = engine.latest().await
-            && snapshot
-                .sessions
-                .iter()
-                .any(|session| session.id == session_id && session.can_steer)
+        if let Some(View::Conversation {
+            can_steer: true,
+            steering_id: None,
+            steer_interrupts: true,
+            ..
+        }) = engine.mobile_snapshot(1).await
         {
             break;
         }
