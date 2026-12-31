@@ -57,7 +57,7 @@ fn command_code_provider_chats_switches_models_approves_tools_and_stops() {
     app.type_text(input_selector(), "hello").unwrap();
     app.submit(input_selector()).unwrap();
     app.wait_for("Hello, I'm fake command code.").unwrap();
-    app.wait_for("Idle").unwrap();
+    app.wait_for("Idle · $0.010").unwrap();
     assert_agent_locked(&mut app);
 
     let logged = std::fs::read_to_string(&log).unwrap_or_default();
@@ -321,7 +321,7 @@ fn command_code_session_resumes_with_acp_session_load() {
         app.type_text(input_selector(), "hello").unwrap();
         app.submit(input_selector()).unwrap();
         app.wait_for("Hello, I'm fake command code.").unwrap();
-        app.wait_for("Idle").unwrap();
+        app.wait_for("Idle · $0.010").unwrap();
     }
     let state = wait_for_state_text(&data_dir, COMMAND_CODE_SESSION_ID);
     assert!(state.contains(COMMAND_CODE_SESSION_ID), "{state}");
