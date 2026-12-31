@@ -41,6 +41,9 @@ pub struct ClaudeAdapter {
     blocks: HashMap<usize, BlockRef>,
     open_text: Option<OpenBlock>,
     open_thinking: Option<OpenBlock>,
+    /// Context size of the latest main-agent assistant message. The `result`
+    /// usage sums every tool-loop call, so it cannot stand in for context size.
+    last_context_tokens: Option<u64>,
 }
 
 fn claude_question_prompts(input: &Value) -> Vec<QuestionPrompt> {
@@ -168,8 +171,19 @@ impl ClaudeAdapter {
             }
             Event::Stream(stream) => self.parse_stream(stream),
             Event::Assistant {
-                message_id, blocks, ..
-            } => self.parse_assistant(message_id, blocks),
+                message_id,
+                blocks,
+                parent_tool_use_id,
+                usage,
+                ..
+            } => {
+                if parent_tool_use_id.is_none()
+                    && let Some(tokens) = usage.and_then(|usage| usage.context_tokens())
+                {
+                    self.last_context_tokens = Some(tokens);
+                }
+                self.parse_assistant(message_id, blocks)
+            }
             Event::ToolResult {
                 tool_use_id,
                 content,
@@ -411,7 +425,7 @@ impl ClaudeAdapter {
         }
     }
 
-    fn turn_finished(&self, result: TurnResult) -> TurnFinished {
+    fn turn_finished(&mut self, result: TurnResult) -> TurnFinished {
         TurnFinished {
             subtype: result.subtype,
             is_error: result.is_error,
@@ -422,7 +436,7 @@ impl ClaudeAdapter {
             duration_ms: result.duration_ms,
             usage: result.usage,
             context_window: result.context_window,
-            context_tokens: None,
+            context_tokens: self.last_context_tokens.take(),
         }
     }
 }
@@ -653,5 +667,28 @@ mod tests {
             AgentEvent::ToolCall { tool_use_id, name, input }
                 if tool_use_id == "toolu_1" && name == "Write" && input["file_path"] == "/x"
         ));
+    }
+
+    #[test]
+    fn turn_context_uses_latest_assistant_usage_not_cumulative_result() {
+        let mut adapter = ClaudeAdapter::new();
+        let mut events = Vec::new();
+        for line in [
+            r#"{"type":"assistant","message":{"id":"m1","content":[{"type":"text","text":"a"}],"usage":{"input_tokens":100,"cache_read_input_tokens":900,"cache_creation_input_tokens":0,"output_tokens":10}}}"#,
+            r#"{"type":"assistant","message":{"id":"m2","content":[{"type":"text","text":"b"}],"usage":{"input_tokens":20,"cache_read_input_tokens":1000,"cache_creation_input_tokens":50,"output_tokens":5}}}"#,
+            r#"{"type":"result","subtype":"success","is_error":false,"result":"done","session_id":"s1","usage":{"input_tokens":120,"cache_read_input_tokens":1900,"cache_creation_input_tokens":0,"output_tokens":15}}"#,
+        ] {
+            events.extend(adapter.parse_line(line));
+        }
+        match events.last() {
+            Some(AgentEvent::TurnFinished(info)) => {
+                // Turn statistics keep the aggregate usage across tool calls.
+                assert_eq!(info.usage.input_tokens, 120);
+                assert_eq!(info.usage.cache_read_input_tokens, 1900);
+                // Context size comes from the last main-agent assistant call.
+                assert_eq!(info.context_tokens, Some(1075));
+            }
+            other => panic!("unexpected {other:?}"),
+        }
     }
 }

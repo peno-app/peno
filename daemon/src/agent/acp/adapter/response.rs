@@ -228,7 +228,13 @@ impl AcpAdapter {
                 .and_then(Value::as_str)
                 .unwrap_or("end_turn");
             let cancelled = stop_reason == "cancelled";
-            let usage = parse_usage(result.get("usage"));
+            let mut usage = parse_usage(result.get("usage"));
+            if self.flavor.input_includes_cached_tokens() {
+                let cached = usage
+                    .cache_read_input_tokens
+                    .saturating_add(usage.cache_creation_input_tokens);
+                usage.input_tokens = usage.input_tokens.saturating_sub(cached);
+            }
             let turn_usage = self.take_turn_usage();
             events.push(AgentEvent::TurnFinished(TurnFinished {
                 subtype: if cancelled {

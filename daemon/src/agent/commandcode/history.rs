@@ -166,10 +166,8 @@ pub fn transcript_usage(text: &str) -> HistoryUsage {
             continue;
         };
         let count = |key: &str| raw.get(key).and_then(Value::as_u64).unwrap_or(0);
-        let tokens = count("inputTokens")
-            .saturating_add(count("outputTokens"))
-            .saturating_add(count("cacheReadTokens"))
-            .saturating_add(count("cacheWriteTokens"));
+        // Command Code's `inputTokens` already includes cached input.
+        let tokens = count("inputTokens").saturating_add(count("outputTokens"));
         if tokens > 0 {
             usage.context_tokens = Some(tokens);
         }
@@ -255,7 +253,7 @@ mod tests {
             r#"{"type":"message","id":"h1","message":{"role":"user","content":[{"type":"text","text":"hidden system"}],"meta":{"isMeta":true}}}"#,
             r#"{"type":"message","id":"a1","timestamp":"2026-12-16T12:00:01.000Z","usage":{"inputTokens":10,"outputTokens":5,"cacheReadTokens":2,"cacheWriteTokens":1},"message":{"role":"assistant","content":[{"type":"thinking","thinking":"let me","signature":""},{"type":"tool_use","id":"toolu_1","name":"write_file","input":{"file_path":"/x/note.txt","content":"x"}}]}}"#,
             r#"{"type":"message","id":"u2","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":[{"type":"text","text":"ok"}]}],"meta":{"source":"tool"}}}"#,
-            r#"{"type":"message","id":"a2","usage":{"inputTokens":12,"outputTokens":3},"message":{"role":"assistant","content":[{"type":"text","text":"Done."}]}}"#,
+            r#"{"type":"message","id":"a2","usage":{"inputTokens":12,"outputTokens":3,"cacheReadTokens":8,"cacheWriteTokens":2},"message":{"role":"assistant","content":[{"type":"text","text":"Done."}]}}"#,
         ]
         .join("\n");
         let items = replay_transcript(&lines).1;

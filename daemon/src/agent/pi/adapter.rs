@@ -34,6 +34,9 @@ struct TurnAcc {
     has_cost: bool,
     messages: u64,
     usage: Usage,
+    /// Context size of the latest assistant message in the turn; `usage` sums
+    /// every tool-loop call, so it cannot stand in for context size.
+    context_tokens: Option<u64>,
     last_error: Option<String>,
 }
 
@@ -637,10 +640,20 @@ impl PiAdapter {
         self.turn.messages += 1;
         if let Some(usage) = message.get("usage") {
             let n = |key: &str| usage.get(key).and_then(Value::as_u64).unwrap_or(0);
-            self.turn.usage.input_tokens += n("input");
-            self.turn.usage.output_tokens += n("output");
-            self.turn.usage.cache_read_input_tokens += n("cacheRead");
-            self.turn.usage.cache_creation_input_tokens += n("cacheWrite");
+            let message_usage = Usage {
+                input_tokens: n("input"),
+                output_tokens: n("output"),
+                cache_read_input_tokens: n("cacheRead"),
+                cache_creation_input_tokens: n("cacheWrite"),
+            };
+            if let Some(tokens) = message_usage.context_tokens() {
+                self.turn.context_tokens = Some(tokens);
+            }
+            self.turn.usage.input_tokens += message_usage.input_tokens;
+            self.turn.usage.output_tokens += message_usage.output_tokens;
+            self.turn.usage.cache_read_input_tokens += message_usage.cache_read_input_tokens;
+            self.turn.usage.cache_creation_input_tokens +=
+                message_usage.cache_creation_input_tokens;
             if let Some(total) = usage
                 .get("cost")
                 .and_then(|cost| cost.get("total"))
@@ -777,7 +790,7 @@ impl PiAdapter {
             duration_ms: None,
             usage: turn.usage,
             context_window: None,
-            context_tokens: None,
+            context_tokens: turn.context_tokens,
         }
     }
 }
@@ -948,6 +961,30 @@ mod tests {
                 assert_eq!(info.total_cost_usd, Some(0.002));
                 assert_eq!(info.num_turns, Some(1));
                 assert_eq!(info.usage.input_tokens, 10);
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    #[test]
+    fn turn_context_uses_last_message_usage_not_accumulated_total() {
+        let mut adapter = PiAdapter::new();
+        let events = feed(
+            &mut adapter,
+            &[
+                json!({"type":"message_start","message":{"role":"assistant","content":[]}}),
+                json!({"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"a"}],"usage":{"input":100,"output":10,"cacheRead":900,"cacheWrite":0}}}),
+                json!({"type":"message_start","message":{"role":"assistant","content":[]}}),
+                json!({"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"b"}],"usage":{"input":20,"output":5,"cacheRead":1000,"cacheWrite":50}}}),
+                json!({"type":"agent_settled","aborted":false}),
+            ],
+        );
+        match events.last() {
+            Some(AgentEvent::TurnFinished(info)) => {
+                assert_eq!(info.usage.input_tokens, 120);
+                assert_eq!(info.usage.cache_read_input_tokens, 1900);
+                assert_eq!(info.usage.cache_creation_input_tokens, 50);
+                assert_eq!(info.context_tokens, Some(1075));
             }
             other => panic!("unexpected {other:?}"),
         }

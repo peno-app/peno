@@ -263,6 +263,10 @@ impl Provider for PiProvider {
         encode(&json!({ "type": "get_available_models" }))
     }
 
+    fn turn_usage_is_cumulative(&self) -> bool {
+        true
+    }
+
     fn set_model_line(&self, _session_id: Option<&str>, model: &ModelInfo) -> Option<String> {
         Some(encode(&json!({
             "type": "set_model",

@@ -200,6 +200,10 @@ impl Provider for CommandCodeProvider {
         Some(protocol::set_model_line(session_id?, &model.id))
     }
 
+    fn turn_usage_is_cumulative(&self) -> bool {
+        true
+    }
+
     fn reports_model_switch(&self) -> bool {
         true
     }

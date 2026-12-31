@@ -307,6 +307,10 @@ impl Provider for ClaudeProvider {
         true
     }
 
+    fn turn_usage_is_cumulative(&self) -> bool {
+        true
+    }
+
     fn default_effort_state(&self) -> EffortState {
         let level = |id: &str| EffortOption {
             id: id.to_owned(),

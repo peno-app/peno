@@ -117,6 +117,7 @@ pub enum Event {
         blocks: Vec<ContentBlock>,
         parent_tool_use_id: Option<String>,
         session_id: Option<String>,
+        usage: Option<Usage>,
     },
     /// A tool result carried inside a `user` frame.
     ToolResult {
@@ -161,11 +162,13 @@ pub fn parse_value(value: &Value) -> Event {
             let Some(message) = value.get("message") else {
                 return Event::Unknown;
             };
+            let usage = parse_usage(message.get("usage"));
             Event::Assistant {
                 message_id: str_of(message.get("id")),
                 blocks: parse_blocks(message.get("content")),
                 parent_tool_use_id: str_of(value.get("parent_tool_use_id")),
                 session_id: str_of(value.get("session_id")),
+                usage: usage.context_tokens().map(|_| usage),
             }
         }
         "user" => parse_user(value),

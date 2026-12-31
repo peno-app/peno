@@ -930,7 +930,31 @@ fn command_code_usage_update_sets_turn_context_window() {
             event,
             AgentEvent::TurnFinished(finished)
                 if finished.context_window == Some(200000)
+                    && finished.context_tokens == Some(1234)
+                    && finished.total_cost_usd == Some(0.01)
                     && finished.usage.input_tokens == 10
+        )),
+        "{events:#?}"
+    );
+}
+
+#[test]
+fn command_code_usage_keeps_cached_tokens_out_of_input() {
+    let mut adapter = AcpAdapter::new(AcpFlavor::CommandCode, false);
+    let events = parse_all(
+        &mut adapter,
+        &[
+            r#"{"jsonrpc":"2.0","id":"acp-prompt-1","result":{"stopReason":"end_turn","usage":{"inputTokens":100,"outputTokens":2,"cachedReadTokens":60,"cachedWriteTokens":5}}}"#,
+        ],
+    );
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            AgentEvent::TurnFinished(finished)
+                if finished.usage.input_tokens == 35
+                    && finished.usage.cache_read_input_tokens == 60
+                    && finished.usage.cache_creation_input_tokens == 5
+                    && finished.usage.output_tokens == 2
         )),
         "{events:#?}"
     );

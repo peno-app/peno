@@ -11,7 +11,10 @@ pub(super) struct TurnUsage {
 }
 
 fn reports_usage_update(flavor: AcpFlavor) -> bool {
-    matches!(flavor, AcpFlavor::OpenCode | AcpFlavor::Fx)
+    matches!(
+        flavor,
+        AcpFlavor::OpenCode | AcpFlavor::Fx | AcpFlavor::CommandCode
+    )
 }
 
 impl AcpAdapter {

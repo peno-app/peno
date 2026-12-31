@@ -22,9 +22,16 @@ impl Store {
         finished_metrics: Option<FinishedTurnMetrics>,
     ) -> bool {
         let cost = finished.total_cost_usd;
-        let context_tokens = finished
-            .context_tokens
-            .or_else(|| finished.usage.context_tokens());
+        let provider = self
+            .inner
+            .with(|i| i.runtime.get(&session_id).map(|rt| rt.provider));
+        let context_tokens = finished.context_tokens.or_else(|| {
+            if provider.is_some_and(|provider| provider.turn_usage_is_cumulative()) {
+                None
+            } else {
+                finished.usage.context_tokens()
+            }
+        });
         let turn_had_no_usage = context_tokens.is_none();
         let context_window = self.resolve_context_window(model, finished.context_window);
         if let Some(metrics) = finished_metrics.as_ref() {

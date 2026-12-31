@@ -496,6 +496,14 @@ pub trait Provider: Send + Sync {
         false
     }
 
+    /// Whether a turn's reported [`crate::agent::events::Usage`] aggregates
+    /// every model call in the turn (tool loops included). Such totals are
+    /// right for session statistics but cannot stand in for the final context
+    /// size, which must come from the last call or a transcript refresh.
+    fn turn_usage_is_cumulative(&self) -> bool {
+        false
+    }
+
     /// Wire line switching the reasoning effort for subsequent turns, when
     /// the provider supports changing it live. `config_id` is the live config
     /// option id reported by ACP providers. `None` for providers whose effort

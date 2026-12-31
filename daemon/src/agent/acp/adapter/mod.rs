@@ -82,6 +82,12 @@ impl AcpFlavor {
         super::parse::is_auth_error(message)
     }
 
+    /// Command Code reports `inputTokens` as the full prompt (cached tokens
+    /// included); the app's `Usage` keeps uncached input separate.
+    pub(super) fn input_includes_cached_tokens(self) -> bool {
+        matches!(self, AcpFlavor::CommandCode)
+    }
+
     pub(super) fn error_text(self, message: &str) -> String {
         if self != AcpFlavor::Dsh {
             return message.to_owned();
