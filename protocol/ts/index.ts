@@ -149,6 +149,10 @@ export type Command =
   | { type: "send"; session: number; text: string; picked_skill?: string | null }
   | { type: "send_attachments"; session: number; text?: string; attachments: AttachmentMeta[] }
   | { type: "stop"; session: number }
+  | { type: "withdraw_queued"; session: number; id: number }
+  | { type: "remove_queued"; session: number; id: number }
+  | { type: "promote_queued"; session: number; id: number }
+  | { type: "resume_queue"; session: number }
   | { type: "respond"; session: number; request_id: string; decision: Decision }
   | { type: "history"; session: number; before: number }
   | { type: "skills"; session: number; offset: number }
@@ -193,12 +197,14 @@ export type View =
       session: Session;
       messages: Message[];
       interaction: Interaction | null;
-      queued: string[];
+      queued: QueuedPrompt[];
+      queue_paused?: boolean;
       controls: SessionControls;
       has_more: boolean;
       truncated: boolean;
       capabilities: Capabilities;
     }
+  | { type: "queued_draft"; session: number; id: number; text: string }
   | {
       type: "history";
       session: number;
@@ -257,11 +263,14 @@ export type SlashOption = {
   local: boolean;
 };
 
+export type QueuedPrompt = { id: number; text: string; attachment_count?: number };
+
 export type Capabilities = {
   stop: boolean;
   approvals: boolean;
   allow_always: boolean;
   queue: boolean;
+  queue_actions?: boolean;
   controls: boolean;
   manage: boolean;
   attachments?: boolean;

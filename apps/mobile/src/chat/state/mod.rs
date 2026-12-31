@@ -101,6 +101,7 @@ view_reset_fields! {
     signal loading_older => false,
     signal truncated => false,
     signal queued => Vec::new(),
+    signal queue_paused => false,
     signal controls => empty_controls(),
     signal sheet_open => false,
     signal attach_sheet_open => false,

@@ -350,10 +350,15 @@ the phone shows workspace and agent selectors on that draft's initial chat page 
 the first message is sent or the draft is no longer untouched. `send` takes the open
 `session` and nonblank `text` (up to 16 KiB). When the session is not idle,
 text-only `send` queues the prompt for dispatch after the active turn finishes (up to 8 queued
-prompts, shared with desktop queue actions and including attachment prompts). `stop` takes the open
-`session` and interrupts its active turn, denying any pending approval first; it also pauses a
-non-empty queue so nothing is automatically sent after stopping. Any new prompt sent or queued
-from the phone or desktop clears the pause (there is no separate phone Resume control). `respond` takes the
+prompts, shared with desktop queue actions and including attachment prompts). `withdraw_queued`
+takes the open `session` and a queue `id`, removes a text-only entry, and returns a `queued_draft`
+view (`session`, `id`, `text`) so the phone can place it back in the composer; attachment entries
+return `unavailable`. `remove_queued` deletes one queue entry and returns the updated
+`conversation`; `promote_queued` sends or steers an entry now and returns the updated
+`conversation`. `stop` takes the open `session` and interrupts its active turn, denying any
+pending approval first; it also pauses a non-empty queue so nothing is automatically sent after
+stopping. `resume_queue` clears that pause and returns the updated `conversation`; any new prompt
+sent or queued from the phone or desktop also clears it. `respond` takes the
 open `session`, the active approval `request_id`, and a `decision` (`allow_once`, `allow_always`
 or `deny`); an unknown or already resolved request returns `error` with `stale` without changing
 state. `history` takes the open `session` and the oldest loaded message `before` and returns an
@@ -373,8 +378,11 @@ workspace, even when summaries for other workspaces are visible, except `new` wi
 Desktop sends `{reply, view}`. `reply` echoes the request ID or is zero for initial and changed
 snapshots. The mobile client scopes multiple saved desktop pairings and drafts locally.
 Workspace, session and conversation views carry `capabilities` (`stop`, `approvals`,
-`allow_always`, `queue`, `controls`, `manage`, `attachments`, `skills`, `quotas`, `latency`); the
-phone disables actions whose flag is false and only samples latency when `latency` is true. `sessions` carries the selectable `agents`, shows up to 96
+`allow_always`, `queue`, `queue_actions`, `controls`, `manage`, `attachments`, `skills`,
+`quotas`, `latency`, `device_name`); the
+phone disables actions whose flag is false and only samples latency when `latency` is true.
+`queue_actions` gates per-entry queue edit/remove/promote and the Resume control; older daemons
+omit it and encode `queued` as read-only display strings, which the phone still accepts. `sessions` carries the selectable `agents`, shows up to 96
 non-archived rows (pinned first, then most recently active), and each row has `pinned`. A
 session's `agent` is the desktop display name. Its optional `agent_id` is the stable provider ID.
 Provider icons are client presentation assets and never travel in Link v2 application frames:
@@ -397,8 +405,10 @@ reflects the live desktop list even after the selected pairing reconnects.
 `conversation` carries structured messages (`user`, `assistant` with `streaming`, `thinking` with
 `streaming`/`duration_ms`, `tool` with `name`/`summary`/`status`/optional bounded `output`,
 `notice` with `tone`), the single pending `interaction` (currently
-`{"type":"approval","request_id","tool","summary"}` or null), `queued` prompts waiting for the
-next turn (shared desktop/phone queue, projected to display text or attachment names), `controls`
+`{"type":"approval","request_id","tool","summary"}` or null), `queued` entries waiting for the
+next turn as `{id, text}` objects (optional `attachment_count` when nonzero; `text` is the
+display text or attachment names, shared desktop/phone queue), optional `queue_paused: true` when
+Stop paused a non-empty queue (omitted when false), `controls`
 (current/available model, effort options and permission modes), and `has_more`/`truncated` flags.
 The latest page is built from the tail within the 60 KiB frame budget with no fixed item count.
 An item that does not fit on an empty page is clipped with `truncated: true`. `history` returns

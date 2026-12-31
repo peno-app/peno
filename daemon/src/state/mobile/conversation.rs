@@ -6,7 +6,8 @@ use super::view::{controls, label, summary};
 use crate::agent::reducer::{NoticeTone as DesktopTone, ToolStatus as DesktopToolStatus};
 use crate::state::{ItemData, SessionModel, Store, tool_action_text};
 use peno_link::app::{
-    Interaction, MAX_FRAME_BYTES, Message, NoticeTone, Problem, ToolStatus, Update, View,
+    Interaction, MAX_FRAME_BYTES, Message, NoticeTone, Problem, QueuedPrompt, ToolStatus, Update,
+    View,
 };
 
 // Fixed JSON fields, punctuation and the separator. Variable text is charged separately.
@@ -269,14 +270,23 @@ pub(super) fn conversation(store: Store, model: SessionModel) -> View {
             summary: pending.summary.clone(),
         })
     });
-    let queued = model
-        .queue
-        .with_untracked(|queue| queue.iter().map(|item| item.display_text()).collect());
+    let queued = model.queue.with_untracked(|queue| {
+        queue
+            .iter()
+            .map(|item| QueuedPrompt {
+                id: item.id,
+                text: item.display_text(),
+                attachment_count: item.attachments.len(),
+            })
+            .collect()
+    });
+    let queue_paused = model.queue_paused.get_untracked();
     let header = View::Conversation {
         session,
         messages: Vec::new(),
         interaction,
         queued,
+        queue_paused,
         controls: Box::new(controls(store, model)),
         has_more: false,
         truncated,

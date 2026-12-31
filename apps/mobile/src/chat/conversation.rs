@@ -81,7 +81,7 @@ impl Chat {
                                 .role(AccessibilityRole::Header)
                                 .accessibility_live_region(|| nsh_core::LiveRegion::Polite)
                                 .flex_1()
-                                .min_w_0()
+                                .min_w(px(0.))
                                 .text_size(px(17.))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(INK),
@@ -124,7 +124,32 @@ impl Chat {
         )
     }
 
+    fn queued_action_button(
+        self,
+        id: String,
+        label: &'static str,
+        accessibility: &'static str,
+        on_press: impl Fn() + 'static,
+    ) -> impl IntoElement {
+        chat_button(&id)
+            .min_h(px(44.))
+            .px_3()
+            .justify_center()
+            .rounded_xl()
+            .bg(QUIET)
+            .accessibility_label(accessibility)
+            .disabled(move || self.pending.get() || self.phase.get() != Phase::Online)
+            .on_press(on_press)
+            .child(
+                text(label)
+                    .text_sm()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(INK),
+            )
+    }
+
     fn queued_panel(self) -> impl IntoElement {
+        let manage = move || self.capabilities.with(|c| c.queue_actions);
         when(
             move || !self.queued.with(Vec::is_empty),
             move || {
@@ -152,27 +177,101 @@ impl Chat {
                             ),
                     )
                     .child(text(i18n::queued_hint).text_sm().text_color(MUTED))
+                    .child(when(
+                        move || self.queue_paused.get() && manage(),
+                        move || {
+                            view()
+                                .test_id("chat-queue-paused")
+                                .w_full()
+                                .flex_row()
+                                .items_center()
+                                .justify_between()
+                                .gap_2()
+                                .child(
+                                    text(i18n::queued_paused_hint())
+                                        .flex_1()
+                                        .min_w(px(0.))
+                                        .text_sm()
+                                        .text_color(MUTED),
+                                )
+                                .child(self.queued_action_button(
+                                    "chat-queue-resume".into(),
+                                    i18n::queued_resume(),
+                                    i18n::queued_resume(),
+                                    move || self.resume_queue(),
+                                ))
+                        },
+                    ))
                     .child(each(
                         move || {
                             self.queued
                                 .with(|queue| queue.iter().cloned().enumerate().collect::<Vec<_>>())
                         },
-                        |entry: &(usize, String)| entry.0,
+                        |entry: &(usize, QueuedPrompt)| {
+                            if entry.1.id == 0 {
+                                u64::MAX - entry.0 as u64
+                            } else {
+                                entry.1.id
+                            }
+                        },
                         move |entry, _| {
+                            let item_id = entry.get_untracked().1.id;
+                            let editable = entry.get_untracked().1.attachment_count == 0;
                             view()
                                 .w_full()
-                                .flex_row()
-                                .gap_2()
-                                .child(view().size(px(4.)).rounded_full().bg(BLUE).mt(px(8.)))
+                                .flex_col()
+                                .gap_1()
                                 .child(
-                                    text(move || entry.with(|(_, body)| body.clone()))
-                                        .flex_1()
-                                        .min_w_0()
-                                        .selectable(true)
-                                        .text_size(px(15.))
-                                        .line_height(px(20.))
-                                        .text_color(INK),
+                                    view()
+                                        .w_full()
+                                        .flex_row()
+                                        .gap_2()
+                                        .child(
+                                            view().size(px(4.)).rounded_full().bg(BLUE).mt(px(8.)),
+                                        )
+                                        .child(
+                                            text(move || entry.with(|(_, item)| item.text.clone()))
+                                                .flex_1()
+                                                .min_w(px(0.))
+                                                .selectable(true)
+                                                .text_size(px(15.))
+                                                .line_height(px(20.))
+                                                .text_color(INK),
+                                        ),
                                 )
+                                .child(when(manage, move || {
+                                    view()
+                                        .test_id(&format!("chat-queue-actions-{item_id}"))
+                                        .w_full()
+                                        .flex_row()
+                                        .items_center()
+                                        .flex_wrap()
+                                        .gap_1()
+                                        .pl(px(12.))
+                                        .child(when(
+                                            move || editable,
+                                            move || {
+                                                self.queued_action_button(
+                                                    format!("chat-queue-edit-{item_id}"),
+                                                    i18n::queued_edit(),
+                                                    i18n::queued_edit_accessibility(),
+                                                    move || self.withdraw_queued(item_id),
+                                                )
+                                            },
+                                        ))
+                                        .child(self.queued_action_button(
+                                            format!("chat-queue-send-{item_id}"),
+                                            i18n::queued_send_now(),
+                                            i18n::queued_send_now_accessibility(),
+                                            move || self.promote_queued(item_id),
+                                        ))
+                                        .child(self.queued_action_button(
+                                            format!("chat-queue-remove-{item_id}"),
+                                            i18n::queued_remove(),
+                                            i18n::queued_remove_accessibility(),
+                                            move || self.remove_queued(item_id),
+                                        ))
+                                }))
                         },
                     ))
             },
@@ -232,7 +331,7 @@ impl Chat {
                                 .test_id("chat-permission-notice")
                                 .accessibility_live_region(|| nsh_core::LiveRegion::Polite)
                                 .flex_1()
-                                .min_w_0()
+                                .min_w(px(0.))
                                 .text_size(px(15.))
                                 .line_height(px(20.))
                                 .text_color(INK),
@@ -495,7 +594,7 @@ impl Chat {
             })
             .multiline(true)
             .flex_1()
-            .min_w_0()
+            .min_w(px(0.))
             .h(move || self.composer_height.get())
             .px(move || {
                 if self.voice.active.get() {
@@ -1082,6 +1181,135 @@ mod voice_input_tests {
             ),
             crate::speech_prefs::system_language_tag()
         );
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod queue_tests {
+    use super::*;
+    use nsh_engine::EngineConfig;
+    use nsh_testing::Headless;
+    use probe::app::Capabilities;
+
+    #[component]
+    fn QueueFixture() -> impl IntoElement {
+        let chat = Chat::new(signal(vec![Route::Home, Route::Conversation(7)]));
+        chat.phase.set(Phase::Online);
+        chat.current.set(Some(Session {
+            id: 7,
+            title: "Queue".into(),
+            agent: "Fake".into(),
+            agent_id: None,
+            last_message: None,
+            status: Status::Running,
+            writable: true,
+            pinned: false,
+            draft: false,
+            updated_at_ms: None,
+        }));
+        chat.capabilities.set(Capabilities {
+            stop: true,
+            queue: true,
+            queue_actions: true,
+            ..Default::default()
+        });
+        chat.queued.set(vec![
+            QueuedPrompt {
+                id: 11,
+                text: "first queued".into(),
+                attachment_count: 0,
+            },
+            QueuedPrompt {
+                id: 12,
+                text: "diagram.png".into(),
+                attachment_count: 1,
+            },
+        ]);
+        chat.queue_paused.set(true);
+        let (tx, mut rx) = mpsc::channel(4);
+        chat.commands.replace(Some(tx));
+        let sent = signal(String::new());
+        spawn(async move {
+            while let Some(command) = rx.recv().await {
+                match command {
+                    Command::WithdrawQueued { session, id } => {
+                        batch(|| {
+                            chat.pending.set(false);
+                            chat.apply(
+                                View::QueuedDraft {
+                                    session,
+                                    id,
+                                    text: "first queued".into(),
+                                },
+                                false,
+                            );
+                        });
+                    }
+                    Command::RemoveQueued { id, .. } => {
+                        batch(|| {
+                            chat.pending.set(false);
+                            chat.queued
+                                .update(|queue| queue.retain(|item| item.id != id));
+                        });
+                        sent.set(format!("removed {id}"));
+                    }
+                    Command::PromoteQueued { id, .. } => {
+                        batch(|| chat.pending.set(false));
+                        sent.set(format!("promoted {id}"));
+                    }
+                    Command::ResumeQueue { .. } => {
+                        batch(|| {
+                            chat.pending.set(false);
+                            chat.queue_paused.set(false);
+                        });
+                        sent.set("resumed".into());
+                    }
+                    _ => panic!("unexpected queue command"),
+                }
+            }
+        });
+        view()
+            .flex_1()
+            .child(chat.conversation())
+            .child(text(move || sent.get()).test_id("queue-sent"))
+    }
+
+    fn start() -> Headless {
+        let mut config = EngineConfig::new(nsh_testing::windowed_root::<QueueFixture>());
+        config.viewport = Size::new(px(390.), px(844.));
+        config.ui_sets = vec![nsh_extra::registry()];
+        Headless::start(config).unwrap()
+    }
+
+    #[test]
+    fn queued_items_edit_remove_promote_and_resume_from_phone() -> Result<(), String> {
+        let mut app = start();
+        app.wait_for("id:chat-queued")?;
+        app.wait_for("id:chat-queue-paused")?;
+        app.wait_for_gone("id:chat-queue-edit-12", std::time::Duration::from_secs(2))?;
+        app.wait_for("id:chat-queue-edit-11")?;
+        app.wait_for("id:chat-queue-send-11")?;
+        app.wait_for("id:chat-queue-remove-11")?;
+
+        app.press("id:chat-queue-resume")?;
+        app.wait_for_gone("id:chat-queue-paused", std::time::Duration::from_secs(2))?;
+        app.wait_for("text:resumed")?;
+
+        app.type_text("id:chat-input", "Existing")?;
+        app.press("id:chat-queue-edit-11")?;
+        app.wait_for_gone("id:chat-queue-edit-11", std::time::Duration::from_secs(2))?;
+        app.wait_for("id:chat-input")?;
+        assert_eq!(
+            app.screen().input_text("id:chat-input")?,
+            Some("Existing\n\nfirst queued")
+        );
+
+        app.press("id:chat-queue-send-12")?;
+        app.wait_for("text:promoted 12")?;
+        app.press("id:chat-queue-remove-12")?;
+        app.wait_for("text:removed 12")?;
+        app.wait_for_gone("id:chat-queued", std::time::Duration::from_secs(2))?;
         Ok(())
     }
 }

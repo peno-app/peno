@@ -366,6 +366,38 @@ pub fn queued_hint() -> &'static str {
     tr("Won't interrupt the current reply", "不会打断当前回复")
 }
 
+pub fn queued_paused_hint() -> &'static str {
+    tr("Queue paused after stopping", "已停止，队列已暂停")
+}
+
+pub fn queued_edit() -> &'static str {
+    tr("Edit", "编辑")
+}
+
+pub fn queued_edit_accessibility() -> &'static str {
+    tr("Edit queued message", "编辑排队消息")
+}
+
+pub fn queued_send_now() -> &'static str {
+    tr("Send now", "立即发送")
+}
+
+pub fn queued_send_now_accessibility() -> &'static str {
+    tr("Send queued message now", "立即发送排队消息")
+}
+
+pub fn queued_remove() -> &'static str {
+    tr("Remove", "取消排队")
+}
+
+pub fn queued_remove_accessibility() -> &'static str {
+    tr("Remove from queue", "取消排队")
+}
+
+pub fn queued_resume() -> &'static str {
+    tr("Resume", "继续")
+}
+
 pub fn invite_valid() -> &'static str {
     tr("Pairing code valid", "配对码有效")
 }

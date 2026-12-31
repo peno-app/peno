@@ -42,6 +42,7 @@ const CAPABILITIES: Capabilities = Capabilities {
     approvals: true,
     allow_always: true,
     queue: true,
+    queue_actions: true,
     controls: true,
     manage: true,
     attachments: true,

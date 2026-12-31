@@ -4,7 +4,7 @@ use nsh_testing::Headless;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 // Bump together with view_reset_fields! when adding resettable view state.
-const EXPECTED_VIEW_RESET_FIELD_COUNT: usize = 39;
+const EXPECTED_VIEW_RESET_FIELD_COUNT: usize = 40;
 
 static RESET_TEST_OUTCOME: std::sync::Mutex<Option<Result<(), String>>> =
     std::sync::Mutex::new(None);
@@ -114,6 +114,7 @@ fn populate_dirty_view_state(chat: Chat) {
         approvals: true,
         allow_always: true,
         queue: true,
+        queue_actions: true,
         controls: true,
         manage: true,
         attachments: true,
@@ -125,7 +126,12 @@ fn populate_dirty_view_state(chat: Chat) {
     chat.has_more.set(true);
     chat.loading_older.set(true);
     chat.truncated.set(true);
-    chat.queued.set(vec!["queued prompt".into()]);
+    chat.queued.set(vec![QueuedPrompt {
+        id: 11,
+        text: "queued prompt".into(),
+        attachment_count: 0,
+    }]);
+    chat.queue_paused.set(true);
     chat.controls.set(SessionControls {
         allow_default_effort: true,
         permission_mode: "bypassPermissions".into(),
@@ -188,6 +194,7 @@ fn reset_view_restores_declared_view_defaults() {
             assert!(chat.has_more.get_untracked() && chat.loading_older.get_untracked());
             assert!(chat.truncated.get_untracked());
             assert_eq!(chat.queued.get_untracked().len(), 1);
+            assert!(chat.queue_paused.get_untracked());
             assert_ne!(chat.controls.get_untracked(), empty_controls());
             assert!(chat.sheet_open.get_untracked() && chat.attach_sheet_open.get_untracked());
             assert!(chat.pending_pick.with(|pick| pick.is_some()));
@@ -246,6 +253,7 @@ fn reset_view_restores_declared_view_defaults() {
         assert!(!chat.loading_older.get_untracked());
         assert!(!chat.truncated.get_untracked());
         assert!(chat.queued.get_untracked().is_empty());
+        assert!(!chat.queue_paused.get_untracked());
         assert_eq!(chat.controls.get_untracked(), empty_controls());
         assert!(!chat.sheet_open.get_untracked());
         assert!(!chat.attach_sheet_open.get_untracked());
@@ -301,6 +309,7 @@ fn reset_view_restores_declared_view_defaults() {
             "loading_older",
             "truncated",
             "queued",
+            "queue_paused",
             "controls",
             "sheet_open",
             "attach_sheet_open",

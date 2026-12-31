@@ -18,7 +18,8 @@ use probe::{
     app::{
         ATTACHMENT_CHUNK_BYTES, AgentOption, Capabilities, Command, Decision, Interaction,
         MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS, MAX_PROMPT_BYTES, Message, ModelOption, NoticeTone,
-        Problem, ProviderQuota, Query, Session, SessionControls, Status, ToolStatus, Update, View,
+        Problem, ProviderQuota, Query, QueuedPrompt, Session, SessionControls, Status, ToolStatus,
+        Update, View,
     },
 };
 use std::collections::{HashMap, HashSet};
@@ -256,7 +257,8 @@ pub(super) struct Chat {
     picking: Signal<bool>,
     pending_pick: Stored<Option<PendingPick>>,
     agents: Signal<Vec<AgentOption>>,
-    queued: Signal<Vec<String>>,
+    queued: Signal<Vec<QueuedPrompt>>,
+    queue_paused: Signal<bool>,
     controls: Signal<SessionControls>,
     // None browses the list; Some("") is an open, empty search field.
     query: Signal<Option<String>>,
@@ -430,6 +432,7 @@ impl Chat {
             pending_pick: stored(None),
             agents: signal(Vec::new()),
             queued: signal(Vec::new()),
+            queue_paused: signal(false),
             controls: signal(empty_controls()),
             query: signal(None),
             sheet_open: signal(false),

@@ -206,6 +206,57 @@ impl Chat {
         });
     }
 
+    pub(in crate::chat) fn withdraw_queued(self, id: u64) {
+        let Some(session) = self.current.get_untracked() else {
+            return;
+        };
+        if !self.capabilities.with(|c| c.queue_actions) {
+            return;
+        }
+        self.request(Command::WithdrawQueued {
+            session: session.id,
+            id,
+        });
+    }
+
+    pub(in crate::chat) fn remove_queued(self, id: u64) {
+        let Some(session) = self.current.get_untracked() else {
+            return;
+        };
+        if !self.capabilities.with(|c| c.queue_actions) {
+            return;
+        }
+        self.request(Command::RemoveQueued {
+            session: session.id,
+            id,
+        });
+    }
+
+    pub(in crate::chat) fn promote_queued(self, id: u64) {
+        let Some(session) = self.current.get_untracked() else {
+            return;
+        };
+        if !self.capabilities.with(|c| c.queue_actions) {
+            return;
+        }
+        self.request(Command::PromoteQueued {
+            session: session.id,
+            id,
+        });
+    }
+
+    pub(in crate::chat) fn resume_queue(self) {
+        let Some(session) = self.current.get_untracked() else {
+            return;
+        };
+        if !self.capabilities.with(|c| c.queue_actions) {
+            return;
+        }
+        self.request(Command::ResumeQueue {
+            session: session.id,
+        });
+    }
+
     pub(in crate::chat) fn set_permission_mode(self, mode: String) {
         let Some(session) = self.current.get_untracked().filter(|s| s.writable) else {
             return;

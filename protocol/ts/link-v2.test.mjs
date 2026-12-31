@@ -159,7 +159,7 @@ test("app v2 fixtures satisfy the wire types and round-trip", async () => {
     const omittedCountFixture = frames.find(frame => JSON.stringify(frame).includes('"workspace":"empty"'));
     if (!omittedCountFixture || !("view" in omittedCountFixture) || "workspace_count" in omittedCountFixture.view) throw new Error("zero workspace_count golden frame must omit workspace_count");
     const capabilities: Extract<Views, {type: "sessions"}>["capabilities"] = {
-      stop: true, approvals: true, allow_always: true, queue: true, controls: true, manage: true, quotas: true, latency: true, device_name: true,
+      stop: true, approvals: true, allow_always: true, queue: true, queue_actions: true, controls: true, manage: true, quotas: true, latency: true, device_name: true,
     };
   `);
 });

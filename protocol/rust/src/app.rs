@@ -80,6 +80,21 @@ pub enum Command {
     Stop {
         session: u64,
     },
+    WithdrawQueued {
+        session: u64,
+        id: u64,
+    },
+    RemoveQueued {
+        session: u64,
+        id: u64,
+    },
+    PromoteQueued {
+        session: u64,
+        id: u64,
+    },
+    ResumeQueue {
+        session: u64,
+    },
     Respond {
         session: u64,
         request_id: String,
@@ -136,6 +151,50 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         provider: Option<String>,
     },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct QueuedPrompt {
+    pub id: u64,
+    pub text: String,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub attachment_count: usize,
+}
+
+impl<'de> Deserialize<'de> for QueuedPrompt {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Wire {
+            Text(String),
+            Item(RawQueuedPrompt),
+        }
+
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct RawQueuedPrompt {
+            id: u64,
+            text: String,
+            #[serde(default)]
+            attachment_count: usize,
+        }
+
+        match Wire::deserialize(deserializer)? {
+            Wire::Text(text) => Ok(Self {
+                id: 0,
+                text,
+                attachment_count: 0,
+            }),
+            Wire::Item(item) => Ok(Self {
+                id: item.id,
+                text: item.text,
+                attachment_count: item.attachment_count,
+            }),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -266,11 +325,18 @@ pub enum View {
         session: Session,
         messages: Vec<Message>,
         interaction: Option<Interaction>,
-        queued: Vec<String>,
+        queued: Vec<QueuedPrompt>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        queue_paused: bool,
         controls: Box<SessionControls>,
         has_more: bool,
         truncated: bool,
         capabilities: Capabilities,
+    },
+    QueuedDraft {
+        session: u64,
+        id: u64,
+        text: String,
     },
     History {
         session: u64,
@@ -395,6 +461,8 @@ pub struct Capabilities {
     pub approvals: bool,
     pub allow_always: bool,
     pub queue: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub queue_actions: bool,
     pub controls: bool,
     pub manage: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

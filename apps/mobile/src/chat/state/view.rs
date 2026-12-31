@@ -153,6 +153,7 @@ impl Chat {
             self.truncated.set(false);
             self.interaction.set(None);
             self.queued.set(Vec::new());
+            self.queue_paused.set(false);
             self.controls.set(empty_controls());
             self.sheet_open.set(false);
             self.options_page.set(OptionsPage::Home);
@@ -274,6 +275,7 @@ impl Chat {
             self.current.set(None);
             self.interaction.set(None);
             self.queued.set(Vec::new());
+            self.queue_paused.set(false);
             self.controls.set(empty_controls());
             self.sheet_open.set(false);
             self.attachments.set(Vec::new());
@@ -386,6 +388,7 @@ impl Chat {
                 messages,
                 interaction,
                 queued,
+                queue_paused,
                 controls,
                 has_more,
                 truncated,
@@ -415,6 +418,7 @@ impl Chat {
                 self.capabilities.set(capabilities);
                 self.interaction.set(interaction);
                 self.queued.set(queued);
+                self.queue_paused.set(queue_paused);
                 self.controls.set(*controls);
                 let previous = self.current.get_untracked();
                 let preserve_draft = self.preserve_draft_on_open.replace(false);
@@ -529,6 +533,35 @@ impl Chat {
                 let session_id = session.id;
                 self.current.set(Some(session));
                 self.schedule_session_cache_save(session_id);
+            }
+            View::QueuedDraft { session, id, text } => {
+                if !self
+                    .current
+                    .with_untracked(|s| s.as_ref().is_some_and(|s| s.id == session))
+                {
+                    return;
+                }
+                self.queued
+                    .update(|queue| queue.retain(|item| item.id != id));
+                let merged = self.draft.with_untracked(|current| {
+                    if current.is_empty() {
+                        text.clone()
+                    } else if text.trim().is_empty() {
+                        current.clone()
+                    } else {
+                        let mut merged = current.clone();
+                        if merged.ends_with('\n') {
+                            merged.push('\n');
+                        } else {
+                            merged.push_str("\n\n");
+                        }
+                        merged.push_str(&text);
+                        merged
+                    }
+                });
+                self.draft_caret
+                    .replace(Some(merged.encode_utf16().count() as u32));
+                self.set_draft(merged);
             }
             View::Usage {
                 quotas,

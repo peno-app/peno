@@ -1135,6 +1135,337 @@ async fn mobile_commands_dispatch_against_daemon_without_desktop() {
 }
 
 #[tokio::test]
+async fn mobile_queue_actions_edit_remove_promote_and_resume() {
+    let dir = temp_dir("mobile-queue-actions");
+    let project = dir.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    let log = dir.join("fake.log");
+    let _env = configure_fakes(&dir, &log).await;
+    unsafe {
+        std::env::set_var("NSH_FAKE_CLAUDE_SLOW", "0.03");
+    }
+    let engine = EngineHandle::spawn(dir.to_path_buf()).unwrap();
+    let added = engine
+        .call(
+            "add_workspace".into(),
+            json!({ "path": project.to_string_lossy() }),
+        )
+        .await
+        .unwrap();
+    added.result.unwrap();
+    let workspace_id = added.snapshot.workspaces[0].id;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let created = engine
+        .mobile_command(
+            1,
+            PhoneCommand::New {
+                agent: None,
+                workspace: Some(workspace_id),
+            },
+        )
+        .await
+        .unwrap()
+        .view;
+    let View::Conversation {
+        session,
+        capabilities,
+        ..
+    } = created
+    else {
+        panic!("expected conversation view");
+    };
+    assert!(capabilities.queue_actions);
+    let session_id = session.id;
+
+    let slow = "slow ".to_owned() + &"pad ".repeat(100);
+    engine
+        .mobile_command(
+            1,
+            PhoneCommand::Send {
+                session: session_id,
+                text: slow,
+                picked_skill: None,
+            },
+        )
+        .await
+        .unwrap();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Some(View::Conversation { session, .. }) = engine.mobile_snapshot(1).await
+            && session.status == peno_protocol::app::Status::Running
+        {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "slow turn did not enter running state"
+        );
+        tokio::time::sleep(Duration::from_millis(30)).await;
+    }
+
+    let queued = engine
+        .mobile_command(
+            1,
+            PhoneCommand::Send {
+                session: session_id,
+                text: "queued one".into(),
+                picked_skill: None,
+            },
+        )
+        .await
+        .unwrap()
+        .view;
+    let View::Conversation { queued, .. } = queued else {
+        panic!("expected conversation view");
+    };
+    assert_eq!(queued.len(), 1);
+    assert_eq!(queued[0].text, "queued one");
+    let first_id = queued[0].id;
+    let queued = engine
+        .mobile_command(
+            1,
+            PhoneCommand::Send {
+                session: session_id,
+                text: "queued two".into(),
+                picked_skill: None,
+            },
+        )
+        .await
+        .unwrap()
+        .view;
+    let View::Conversation { queued, .. } = queued else {
+        panic!("expected conversation view");
+    };
+    assert_eq!(queued.len(), 2);
+    let second_id = queued[1].id;
+
+    let withdrawn = engine
+        .mobile_command(
+            1,
+            PhoneCommand::WithdrawQueued {
+                session: session_id,
+                id: first_id,
+            },
+        )
+        .await
+        .unwrap()
+        .view;
+    assert!(matches!(
+        withdrawn,
+        View::QueuedDraft { session, id, text }
+            if session == session_id && id == first_id && text == "queued one"
+    ));
+    let Some(View::Conversation { queued, .. }) = engine.mobile_snapshot(1).await else {
+        panic!("expected conversation view");
+    };
+    assert_eq!(queued.len(), 1);
+    assert_eq!(queued[0].id, second_id);
+
+    let removed = engine
+        .mobile_command(
+            1,
+            PhoneCommand::RemoveQueued {
+                session: session_id,
+                id: second_id,
+            },
+        )
+        .await
+        .unwrap()
+        .view;
+    let View::Conversation { queued, .. } = removed else {
+        panic!("expected conversation view");
+    };
+    assert!(queued.is_empty());
+    let stale = engine
+        .mobile_command(
+            1,
+            PhoneCommand::RemoveQueued {
+                session: session_id,
+                id: second_id,
+            },
+        )
+        .await
+        .unwrap()
+        .view;
+    assert!(matches!(
+        stale,
+        View::Error {
+            reason: peno_protocol::app::Problem::Stale
+        }
+    ));
+
+    let queued = engine
+        .mobile_command(
+            1,
+            PhoneCommand::Send {
+                session: session_id,
+                text: "queued steer".into(),
+                picked_skill: None,
+            },
+        )
+        .await
+        .unwrap()
+        .view;
+    let View::Conversation { queued, .. } = queued else {
+        panic!("expected conversation view");
+    };
+    let steer_id = queued.last().unwrap().id;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Some(snapshot) = engine.latest().await
+            && snapshot
+                .sessions
+                .iter()
+                .any(|session| session.id == session_id && session.can_steer)
+        {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "session did not become steerable"
+        );
+        tokio::time::sleep(Duration::from_millis(30)).await;
+    }
+    let promoted = engine
+        .mobile_command(
+            1,
+            PhoneCommand::PromoteQueued {
+                session: session_id,
+                id: steer_id,
+            },
+        )
+        .await
+        .unwrap()
+        .view;
+    let View::Conversation { queued, .. } = promoted else {
+        panic!("expected conversation view");
+    };
+    assert!(queued.iter().all(|item| item.id != steer_id));
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        if let Some(View::Conversation { session, .. }) = engine.mobile_snapshot(1).await
+            && session.status == peno_protocol::app::Status::Idle
+        {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "steered turn did not settle"
+        );
+        tokio::time::sleep(Duration::from_millis(40)).await;
+    }
+
+    let slow = "slow ".to_owned() + &"pad ".repeat(100);
+    engine
+        .mobile_command(
+            1,
+            PhoneCommand::Send {
+                session: session_id,
+                text: slow,
+                picked_skill: None,
+            },
+        )
+        .await
+        .unwrap();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Some(View::Conversation { session, .. }) = engine.mobile_snapshot(1).await
+            && session.status == peno_protocol::app::Status::Running
+        {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "second slow turn did not enter running state"
+        );
+        tokio::time::sleep(Duration::from_millis(30)).await;
+    }
+    let queued = engine
+        .mobile_command(
+            1,
+            PhoneCommand::Send {
+                session: session_id,
+                text: "queued after stop".into(),
+                picked_skill: None,
+            },
+        )
+        .await
+        .unwrap()
+        .view;
+    let View::Conversation { queued, .. } = queued else {
+        panic!("expected conversation view");
+    };
+    assert_eq!(queued.len(), 1);
+    engine
+        .mobile_command(
+            1,
+            PhoneCommand::Stop {
+                session: session_id,
+            },
+        )
+        .await
+        .unwrap();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Some(View::Conversation {
+            queue_paused,
+            queued,
+            ..
+        }) = engine.mobile_snapshot(1).await
+            && queue_paused
+            && queued.len() == 1
+        {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "stopping did not pause the queued prompt"
+        );
+        tokio::time::sleep(Duration::from_millis(30)).await;
+    }
+    let resumed = engine
+        .mobile_command(
+            1,
+            PhoneCommand::ResumeQueue {
+                session: session_id,
+            },
+        )
+        .await
+        .unwrap()
+        .view;
+    let View::Conversation { queue_paused, .. } = resumed else {
+        panic!("expected conversation view");
+    };
+    assert!(!queue_paused);
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        if let Some(View::Conversation {
+            messages, queued, ..
+        }) = engine.mobile_snapshot(1).await
+            && queued.is_empty()
+            && messages.iter().any(|message| {
+                matches!(
+                    message,
+                    peno_protocol::app::Message::Assistant { text, .. }
+                        if text.contains("Received: queued after stop")
+                )
+            })
+        {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "resumed queue did not send"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    drop(engine);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
 async fn mobile_previews_unopened_history_without_populating_the_desktop_timeline() {
     let dir = temp_dir("mobile-preview");
     let project = dir.join("project");

@@ -482,6 +482,7 @@ mod tests {
                                     }],
                                     interaction: None,
                                     queued: Vec::new(),
+                                    queue_paused: false,
                                     controls: Box::new(empty_controls()),
                                     has_more: false,
                                     truncated: false,

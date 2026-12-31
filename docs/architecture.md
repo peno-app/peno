@@ -255,9 +255,10 @@ images, and Claude/Pi/Qoder/CodeBuddy/Antigravity/Command Code/OpenCode/fx send 
 
 The daemon owns one in-memory prompt queue per session, shared by the desktop and the phone
 (capacity 8; not persisted across daemon restarts or session deletion). Each entry carries its
-full text and attachments; the legacy `queued: Vec<String>` snapshot field and Link v2
-`conversation.queued` remain as display-text projections (attachment names when there is no
-text). A global `follow_up_behavior` setting (`queue` by default or `steer`, persisted in
+full text and attachments; the legacy snapshot `queued: Vec<String>` field remains as a
+display-text projection (attachment names when there is no text), while Link v2
+`conversation.queued` carries `{id, text, attachment_count?}` entries plus optional `queue_paused`.
+A global `follow_up_behavior` setting (`queue` by default or `steer`, persisted in
 `state.json`) chooses what Enter/Send does while a turn is running. The desktop exposes it in
 Settings -> General, and a queued row can be promoted to steer (or sent immediately when idle)
 from the queue panel. Local composer commands still run immediately.
@@ -289,16 +290,18 @@ from the queue panel. Local composer commands still run immediately.
   sends it immediately.
 - Stop interrupts the active turn and pauses a non-empty queue (or pending steer) so nothing is
   auto-sent after stopping. `resume_queue`, promoting a row, or sending/queueing any new message
-  clears the pause. The phone has no Resume button; its next send (or queueing while busy)
-  clears the pause. On ack success the attempted entry is removed from the queue and the user
-  bubble is appended; editing a queue row withdraws it back into the composer.
+  clears the pause; the phone exposes the same Resume, edit/withdraw, remove and promote actions
+  through `queue_actions`-gated commands. On ack success the attempted entry is removed from the
+  queue and the user bubble is appended; editing a queue row withdraws it back into the composer.
 - Desktop UI: the composer send slot switches its icon and label between Send, Queue, and Steer
   with a mode tooltip (Claude steer warns that it interrupts the current reply); an empty draft
   while running swaps the same slot for a matching icon-only Stop button. The queue panel
   shows the first three entries with attachment names and long-text expansion; each row keeps
   Send now/Steer now visible and reveals Edit/Remove icon actions on hover or keyboard focus.
   The phone projects the shared queue as a separate list with a count and a non-interrupting hint
-  and substitutes its send icon with the queue glyph while running.
+  and substitutes its send icon with the queue glyph while running; each entry has Send now,
+  Edit (text-only entries) and Remove actions, and a paused queue shows a Resume row. Older
+  daemons without `queue_actions` keep the read-only string queue display.
 
 ### Local agent installation and launch settings
 

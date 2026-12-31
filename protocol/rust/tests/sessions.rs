@@ -537,3 +537,27 @@ fn device_name_frame_round_trips_strictly() {
         );
     }
 }
+
+#[test]
+fn queued_prompt_accepts_legacy_strings_and_rejects_bad_items() {
+    use peno_protocol::app::QueuedPrompt;
+
+    let legacy: QueuedPrompt = serde_json::from_str(r#""Then check the diff.""#).unwrap();
+    assert_eq!(legacy.id, 0);
+    assert_eq!(legacy.text, "Then check the diff.");
+    assert_eq!(legacy.attachment_count, 0);
+
+    let wire = serde_json::json!({"id": 3, "text": "Queued", "attachment_count": 2});
+    let item: QueuedPrompt = serde_json::from_value(wire.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&item).unwrap(), wire);
+    for invalid in [
+        r#"{"id":1}"#,
+        r#"{"id":1,"text":"ok","extra":true}"#,
+        r#"{"id":1,"text":"ok","attachment_count":-1}"#,
+    ] {
+        assert!(
+            serde_json::from_str::<QueuedPrompt>(invalid).is_err(),
+            "QueuedPrompt accepted {invalid}"
+        );
+    }
+}

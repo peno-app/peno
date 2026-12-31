@@ -386,6 +386,74 @@ impl SharedWorkspace {
                 };
                 store.stop_session(model.id);
             }
+            Command::WithdrawQueued { session, id } => {
+                let Some(model) = member(workspace, session).filter(|_| self.open == Some(session))
+                else {
+                    return MISSING;
+                };
+                let editable = model.queue.with_untracked(|queue| {
+                    queue
+                        .iter()
+                        .find(|item| item.id == id)
+                        .map(|item| item.attachments.is_empty())
+                });
+                match editable {
+                    None => {
+                        return View::Error {
+                            reason: Problem::Stale,
+                        };
+                    }
+                    Some(false) => {
+                        return View::Error {
+                            reason: Problem::Unavailable,
+                        };
+                    }
+                    Some(true) => {}
+                }
+                let Some(draft) = store.withdraw_queued(model.id, id) else {
+                    return View::Error {
+                        reason: Problem::Stale,
+                    };
+                };
+                return View::QueuedDraft {
+                    session: model.id,
+                    id,
+                    text: draft.text,
+                };
+            }
+            Command::RemoveQueued { session, id } => {
+                let Some(model) = member(workspace, session).filter(|_| self.open == Some(session))
+                else {
+                    return MISSING;
+                };
+                if !store.remove_queued(model.id, id) {
+                    return View::Error {
+                        reason: Problem::Stale,
+                    };
+                }
+            }
+            Command::PromoteQueued { session, id } => {
+                let Some(model) = member(workspace, session).filter(|_| self.open == Some(session))
+                else {
+                    return MISSING;
+                };
+                if store.promote_queued(model.id, id).is_none() {
+                    return View::Error {
+                        reason: Problem::Stale,
+                    };
+                }
+            }
+            Command::ResumeQueue { session } => {
+                let Some(model) = member(workspace, session).filter(|_| self.open == Some(session))
+                else {
+                    return MISSING;
+                };
+                if !store.resume_queue(model.id) {
+                    return View::Error {
+                        reason: Problem::Stale,
+                    };
+                }
+            }
             Command::Respond {
                 session,
                 request_id,

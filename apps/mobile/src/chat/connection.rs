@@ -1062,6 +1062,7 @@ mod tests {
             approvals: true,
             allow_always: true,
             queue: true,
+            queue_actions: false,
             controls: true,
             manage: true,
             attachments: false,
