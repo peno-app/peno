@@ -706,9 +706,33 @@ impl Store {
         if !matches!(workspace.icon.get_untracked(), WorkspaceIcon::None) {
             return;
         }
+        let store = *self;
         let id = workspace.id;
         let path = PathBuf::from(workspace.path.get_untracked().as_ref());
-        let _ = (id, path);
+        spawn(async move {
+            let proxy = store.proxy_config();
+            let owner = blocking(move || git::read_github_owner(&path))
+                .await
+                .ok()
+                .flatten();
+            let Some(owner) = owner else {
+                return;
+            };
+            let bytes = blocking(move || fetch_github_avatar(&owner, proxy))
+                .await
+                .ok()
+                .and_then(Result::ok);
+            let Some(bytes) = bytes else {
+                return;
+            };
+            let Some(workspace) = store.workspace_by_id(id) else {
+                return;
+            };
+            if !matches!(workspace.icon.get_untracked(), WorkspaceIcon::None) {
+                return;
+            }
+            let _ = store.set_workspace_icon_from_bytes(id, &bytes, "png");
+        });
     }
 
     /// Fetch the repository owner's GitHub avatar for the workspace icon.
