@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use i18n::tr;
 use nsh_base::{button, nav_page, nav_stack};
-use nsh_core::element::{AutoFill, ImageSrc, input, svg};
+use nsh_core::element::{AutoFill, ImageSrc, Tokens, input, svg};
 use nsh_core::prelude::*;
 use probe::Failure;
 use tokio::sync::oneshot;
@@ -20,8 +20,18 @@ use tokio::sync::oneshot;
 #[native_module("peno-mobile/native")]
 fn native(registry: &mut Registry) {
     push::install();
-    registry.register::<App>();
+    registry.tokens_from(theme_tokens);
+    registry.register::<Shell>();
     registry.assets(assets!());
+}
+
+/// The palette `App.tsx` draws with (`nsh.json` `"theme"`). The constants below
+/// mirror it for the screens still drawn by Rust.
+const THEME: &str = include_str!("../theme.json");
+
+fn theme_tokens(json: Option<&str>) -> Result<(Tokens, Vec<String>), String> {
+    let tokens = nsh_base::tokens_of(Some(json.unwrap_or(THEME))).map_err(|e| e.to_string())?;
+    Ok((tokens, Vec::new()))
 }
 
 // Peno logo brand palette: charcoal #312F2C, ivory #FFF9EF, warm orange #FF8001.
@@ -100,8 +110,10 @@ fn listen_for_links(owner: Owner, chat: chat::Chat) {
     });
 }
 
+/// The screens not yet ported to TSX: the navigation stack, its pages and the
+/// scanner sheet. Owns the client state.
 #[component]
-pub fn App() -> impl IntoElement {
+pub fn Shell() -> impl IntoElement {
     speech_prefs::capture_system_locale_early();
     device_name::capture_system_identity();
     let routes = signal(vec![Route::Home]);
@@ -130,4 +142,52 @@ pub fn App() -> impl IntoElement {
             },
         )))
         .child(chat.scan_overlay())
+}
+
+#[cfg(test)]
+mod theme_tests {
+    use super::*;
+
+    #[test]
+    fn theme_file_matches_the_rust_palette() {
+        let theme: serde_json::Value = serde_json::from_str(THEME).unwrap();
+        for (name, color) in [
+            ("background", PAPER),
+            ("card", PANEL),
+            ("foreground", INK),
+            ("muted-foreground", MUTED),
+            ("side", SIDE),
+            ("soft", SOFT),
+            ("subtle", SUBTLE),
+            ("code-bg", CODE_BG),
+            ("success-bg", SUCCESS_BG),
+            ("inverse-amber", INVERSE_AMBER),
+            ("muted", QUIET),
+            ("border", BORDER),
+            ("input", OUTLINE),
+            ("ring", FOCUS),
+            ("danger-bg", DANGER_BG),
+            ("ivory", IVORY),
+            ("fog", FOG),
+            ("accent-ink", BLUE),
+            ("primary", BLUE_BUTTON),
+            ("primary-foreground", BUTTON_TEXT),
+            ("brand", BRAND_ORANGE),
+            ("accent", ACCENT_TINT),
+            ("hero-dark", HERO_DARK),
+            ("success", GREEN),
+            ("destructive", RED),
+            ("warning", AMBER),
+            ("viewer", VIEWER),
+        ] {
+            for (mode, expected) in [("light", color.light), ("dark", color.dark)] {
+                let value = theme["cssVars"][mode][name].as_str().unwrap_or_default();
+                assert_eq!(
+                    value.to_ascii_lowercase(),
+                    expected.to_hex().to_ascii_lowercase(),
+                    "theme.json {mode} `{name}`"
+                );
+            }
+        }
+    }
 }

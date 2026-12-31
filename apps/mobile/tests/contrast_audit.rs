@@ -3,8 +3,12 @@
 //! text node's foreground and its composited ancestor backgrounds, and flags
 //! any text below 4.5:1 contrast in both Light and Dark appearances.
 
-use nsh_engine::{ColorScheme, EngineConfig};
+#[path = "common/tsx_app.rs"]
+mod tsx_app;
+
+use nsh_engine::ColorScheme;
 use nsh_testing::{Headless, MemoryStorage};
+use tsx_app::app_config;
 
 fn luma(channel: u32) -> f64 {
     let c = channel as f64 / 255.0;
@@ -142,7 +146,7 @@ fn audit_screen(app: &Headless, scheme: ColorScheme, page_label: &str) {
 }
 
 fn start_app(scheme: ColorScheme, storage_json: Option<&str>) -> Headless {
-    let mut cfg = EngineConfig::new(nsh_testing::windowed_root::<nsh_app_peno_mobile::App>());
+    let mut cfg = app_config();
     cfg.environment.color_scheme = scheme;
     cfg.environment.reduce_motion = true;
     cfg.environment.locale = nsh_core::platform::Locale::parse("zh-CN").unwrap();

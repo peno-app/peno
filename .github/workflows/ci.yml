@@ -103,6 +103,16 @@ jobs:
           workspaces: ${{ matrix.crate }} -> target
           # main warms the cache; pull requests only restore it.
           save-if: ${{ github.ref == 'refs/heads/main' && matrix.crate != 'apps/mobile' }}
+      # The mobile UI tests build App.tsx with `nsh build`.
+      - name: Read NSH version
+        if: matrix.crate == 'apps/mobile'
+        id: nsh-version
+        run: echo "version=$(tr -d '[:space:]' < .nsh_version)" >> "$GITHUB_OUTPUT"
+      - name: Set up NSH
+        if: matrix.crate == 'apps/mobile'
+        uses: native-shell/setup-nsh@1c198b17b9d7af36855917cf8c1934652c70e54c # v1.0.0
+        with:
+          version: ${{ steps.nsh-version.outputs.version }}
       - name: Test
         run: cargo test --manifest-path ${{ matrix.crate }}/Cargo.toml ${{ matrix.cargo_args }}
       - name: Clippy

@@ -1049,7 +1049,7 @@ mod tests {
 
     #[test]
     fn scan_paste_and_connect_share_edges_and_guide_replaces_art() -> Result<(), String> {
-        let mut cfg = EngineConfig::new(windowed_root::<App>());
+        let mut cfg = EngineConfig::new(windowed_root::<crate::Shell>());
         cfg.viewport = Size::new(px(390.), px(844.));
         cfg.environment.safe_area.top = px(59.);
         cfg.environment.safe_area.bottom = px(34.);

@@ -31,7 +31,7 @@ The table describes the target split. For the current division of responsibiliti
 | Layer | Process | Tech | Responsibility |
 |---|---|---|---|
 | Desktop UI | `apps/desktop` (NSH Rust components) | Rust nsh | Rendering, interaction, local view preferences. Client of the daemon; owns no agent or session state. |
-| Mobile UI | `apps/mobile` | NSH Rust components (iOS/Android) | Remote session UI, desktop selection, drafts, attachments, approvals and notifications. |
+| Mobile UI | `apps/mobile` | NSH mixed mode: TSX entry over Rust state and components (iOS/Android) | Remote session UI, desktop selection, drafts, attachments, approvals and notifications. |
 | Local daemon | `daemon` | Rust, reusing the existing agent/state code | Spawns and supervises harness processes, normalizes events, owns sessions, approvals, persistence, workspaces/attachments, local IPC, Link v2 pairing, relay links, an opt-in LAN direct listener, E2EE and pairing identity. |
 | Relay | `relay` | Go static binary + SQLite | Link v2 relay control v2, offer/device registration, connection splicing, frame forwarding, APNs push (optional capability). Never parses business frames. |
 
@@ -912,6 +912,12 @@ device socket. Direct-only pairings have no relay rows.
   every relay build (including self-host smoke in CI) so self-hosted and official do not drift.
 
 ## Mobile app
+
+`App.tsx` is the entry and imports `peno-mobile/native` from the app's crate. Rust owns the
+pairing, protocol, Keychain, offline cache and push state. The screens are still Rust, mounted as
+the `Shell` component; they move to `app/` one feature at a time. `theme.json` holds the palette
+for both sides, and a unit test keeps the Rust constants equal to it. UI tests build the TSX
+entry with `nsh build`, so they need the `nsh` CLI.
 
 The [NSH mobile client](../README.md#mobile-app) saves multiple desktops and connects to the desktop's
 open workspaces using [Link v2 application frames](../protocol/frames.md#application-frames).

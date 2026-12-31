@@ -142,7 +142,7 @@ fn with_mobile_session(
     setup: impl FnOnce(&std::path::Path),
     run: impl FnOnce(&mut Headless, &mut Headless),
 ) {
-    use nsh_app_peno_mobile::App as Phone;
+    use nsh_app_peno_mobile::Shell as Phone;
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let daemon_dir = temp_dir(&format!("agent-daemon-{tag}"));
     let _ = std::fs::remove_dir_all(&daemon_dir);
