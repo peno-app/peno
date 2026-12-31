@@ -102,15 +102,20 @@ pub(super) fn queue_panel(
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(move || theme().muted_foreground),
                         )
-                        .child(when(
-                            move || status() != SessionStatus::Idle && !paused(),
-                            move || {
-                                text(|| tr("After this turn", "当前回合结束后发送"))
-                                    .truncate()
-                                    .text_size(px(11.0))
-                                    .text_color(move || theme().muted_foreground.opacity(0.8))
-                            },
-                        )),
+                        .child(
+                            text(move || {
+                                if paused() {
+                                    tr("Queue paused after stopping", "停止后已暂停")
+                                } else if status() != SessionStatus::Idle {
+                                    tr("After this turn", "当前回合结束后依次发送")
+                                } else {
+                                    tr("Ready to send", "等待发送")
+                                }
+                            })
+                            .truncate()
+                            .text_size(px(11.0))
+                            .text_color(move || theme().muted_foreground.opacity(0.8)),
+                        ),
                 )
                 .child(when(
                     move || total() > 3,
@@ -157,11 +162,17 @@ pub(super) fn queue_panel(
                         .into_element(),
                 )
         }))
-        .child(each(
-            visible,
-            |item: &QueuedPromptSnapshot| item.id,
-            move |item, index| queue_row(store, session, item, index, notice, read_only),
-        ))
+        .child(
+            scroll()
+                .test_id("composer-queue-scroll")
+                .w_full()
+                .max_h(px(196.0))
+                .child(each(
+                    visible,
+                    |item: &QueuedPromptSnapshot| item.id,
+                    move |item, index| queue_row(store, session, item, index, notice, read_only),
+                )),
+        )
 }
 
 fn queue_row(
