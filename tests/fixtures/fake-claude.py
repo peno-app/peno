@@ -88,6 +88,16 @@ def emit(event):
     send({"type": "stream_event", "event": event})
 
 
+def assistant_usage():
+    output_tokens = int(os.environ.get("NSH_FAKE_CLAUDE_OUTPUT_TOKENS", "500") or "500")
+    return {
+        "input_tokens": 12000,
+        "output_tokens": output_tokens,
+        "cache_read_input_tokens": 0,
+        "cache_creation_input_tokens": 0,
+    }
+
+
 def text_turn(text, slow=0.0):
     message_id = "msg_fake_text"
     emit({"type": "message_start", "message": {"id": message_id, "model": MODEL}})
@@ -117,6 +127,7 @@ def text_turn(text, slow=0.0):
             "message": {
                 "id": message_id,
                 "role": "assistant",
+                "usage": assistant_usage(),
                 "content": [{"type": "text", "text": text}],
             },
             "session_id": SESSION_ID,
@@ -142,6 +153,7 @@ def thinking_block_turn(message_id, text):
             "message": {
                 "id": message_id,
                 "role": "assistant",
+                "usage": assistant_usage(),
                 "content": [{"type": "thinking", "thinking": text}],
             },
             "session_id": SESSION_ID,
@@ -166,6 +178,7 @@ def read_tool_turn(message_id, tool_use_id, file_path):
             "message": {
                 "id": message_id,
                 "role": "assistant",
+                "usage": assistant_usage(),
                 "content": [
                     {
                         "type": "tool_use",
@@ -240,6 +253,7 @@ def tool_image_turn(tool_use_id):
             "message": {
                 "id": message_id,
                 "role": "assistant",
+                "usage": assistant_usage(),
                 "content": [
                     {
                         "type": "tool_use",
@@ -316,6 +330,7 @@ def tool_turn(tool_use_id, auto_approved=False):
             "message": {
                 "id": message_id,
                 "role": "assistant",
+                "usage": assistant_usage(),
                 "content": [
                     {
                         "type": "tool_use",
@@ -461,6 +476,7 @@ def question_turn(log):
             "message": {
                 "id": message_id,
                 "role": "assistant",
+                "usage": assistant_usage(),
                 "content": [
                     {
                         "type": "tool_use",

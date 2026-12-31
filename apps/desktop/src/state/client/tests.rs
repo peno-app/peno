@@ -183,11 +183,10 @@ fn write_endpoint_for_listener(dir: &Path, listener: &std::net::TcpListener, tok
     .unwrap();
 }
 
-fn accept_subscribed_client(
+fn accept_subscribed_reader(
     listener: &std::net::TcpListener,
     token: &str,
-    snapshot: StateSnapshot,
-) -> BufReader<TcpStream> {
+) -> (TcpStream, BufReader<TcpStream>) {
     let (mut stream, _) = listener.accept().expect("accept subscriber");
     stream
         .set_read_timeout(Some(Duration::from_secs(5)))
@@ -209,6 +208,15 @@ fn accept_subscribed_client(
         read_client_line(&mut reader),
         DesktopMessage::Subscribe
     ));
+    (stream, reader)
+}
+
+fn accept_subscribed_client(
+    listener: &std::net::TcpListener,
+    token: &str,
+    snapshot: StateSnapshot,
+) -> BufReader<TcpStream> {
+    let (mut stream, reader) = accept_subscribed_reader(listener, token);
     write_frame(&mut stream, &ServerMessage::State { snapshot }).unwrap();
     reader
 }
@@ -330,21 +338,30 @@ fn subscription_reconnects_after_disconnect_and_reports_daemon_error() {
     let dir = temp_test_dir("reconnect");
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     write_endpoint_for_listener(&dir, &listener, "reconnect-token");
+    let (drop_first_tx, drop_first_rx) = std::sync::mpsc::channel::<()>();
+    let (send_second_tx, send_second_rx) = std::sync::mpsc::channel::<()>();
+    let (hold_open_tx, hold_open_rx) = std::sync::mpsc::channel::<()>();
     let server = std::thread::spawn(move || {
+        let (mut stream1, reader1) = accept_subscribed_reader(&listener, "reconnect-token");
         let first = StateSnapshot {
             http_proxy: "first-proxy".to_owned(),
             ..empty_snapshot()
         };
-        let reader1 = accept_subscribed_client(&listener, "reconnect-token", first);
+        write_frame(&mut stream1, &ServerMessage::State { snapshot: first }).unwrap();
+        // Wait until the probe observed the first snapshot before disconnecting,
+        // so the reconnect test cannot coalesce the two snapshots.
+        drop_first_rx.recv().unwrap();
         drop(reader1);
+        drop(stream1);
 
+        let (mut stream2, _reader2) = accept_subscribed_reader(&listener, "reconnect-token");
+        send_second_rx.recv().unwrap();
         let second = StateSnapshot {
             http_proxy: "second-proxy".to_owned(),
             ..empty_snapshot()
         };
-        let mut reader2 = accept_subscribed_client(&listener, "reconnect-token", second);
-        let mut line = String::new();
-        let _ = std::io::BufRead::read_line(&mut reader2, &mut line);
+        write_frame(&mut stream2, &ServerMessage::State { snapshot: second }).unwrap();
+        hold_open_rx.recv().unwrap();
     });
 
     let (tx, rx) = std::sync::mpsc::channel();
@@ -358,16 +375,19 @@ fn subscription_reconnects_after_disconnect_and_reports_daemon_error() {
         Ok("initial"),
         "initial snapshot should arrive"
     );
+    drop_first_tx.send(()).unwrap();
     assert_eq!(
         rx.recv_timeout(Duration::from_secs(20)).as_deref(),
         Ok("error"),
         "subscription disconnect should set daemon_error"
     );
+    send_second_tx.send(()).unwrap();
     assert_eq!(
         rx.recv_timeout(Duration::from_secs(20)).as_deref(),
         Ok("recovered"),
         "client should reconnect, resume snapshots and clear daemon_error"
     );
+    hold_open_tx.send(()).unwrap();
     drop(app);
     server.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
