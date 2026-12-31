@@ -209,10 +209,12 @@ start = raw.find("{")
 if start < 0:
     raise SystemExit("no JSON from asc builds info")
 data = json.loads(raw[start:])
-builds = data.get("data") or []
-if not builds:
+resource = data.get("data") or []
+if isinstance(resource, dict):
+    resource = [resource]
+if not resource:
     raise SystemExit("build not found in App Store Connect")
-print(builds[0]["id"])
+print(resource[0]["id"])
 ') || fail "upload finished but build $version ($build) was not found on App Store Connect"
 echo "App Store Connect build id: $build_id"
 
