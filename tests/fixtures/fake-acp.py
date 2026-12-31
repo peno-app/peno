@@ -14,7 +14,9 @@ Behavior:
 - session/prompt -> streams thought/message chunks; prompts containing "write"
   emit a tool call + session/request_permission and wait for the client's
   selection; prompts containing "slow" stream slowly and honor session/cancel;
-- session/set_model / session/set_mode -> acknowledge and log.
+- session/set_model / session/set_mode -> acknowledge and log;
+- session/steer (CodeBuddy) -> accepts and echoes the message; text containing
+  "refuse" or "unsupported" exercises the fallbacks.
 
 Environment variables:
   NSH_FAKE_ACP_LOG  append argv/cwd/inbound JSON lines to this file
@@ -1993,6 +1995,16 @@ class Agent:
                     )
                     continue
                 self.handle_prompt(msg)
+            elif method == "session/steer" and FLAVOR == "codebuddy":
+                blocks = msg.get("params", {}).get("contentBlocks", [])
+                text = " ".join(block.get("text", "") for block in blocks)
+                if "unsupported" in text:
+                    send({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32603, "message": "Internal error", "data": {"details": "Method not found: session/steer"}}})
+                elif "refuse" in text:
+                    send({"jsonrpc": "2.0", "id": req_id, "result": {"steered": False, "reason": "idle"}})
+                else:
+                    send({"jsonrpc": "2.0", "id": req_id, "result": {"steered": True}})
+                    notify_session_update(self.session_id, {"sessionUpdate": "user_message_chunk", "content": {"type": "text", "text": text}})
             elif method == "session/set_model":
                 global CURRENT_MODEL
                 requested = params.get("modelId")

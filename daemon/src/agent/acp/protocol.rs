@@ -14,6 +14,7 @@ pub const SESSION_NEW_ID: &str = "acp-session-new";
 pub const SESSION_LOAD_ID: &str = "acp-session-load";
 pub const SESSION_RESUME_ID: &str = "acp-session-resume";
 pub const PROMPT_ID_PREFIX: &str = "acp-prompt";
+pub const STEER_ID_PREFIX: &str = "acp-steer";
 pub const SET_MODEL_ID_PREFIX: &str = "acp-set-model";
 pub const SET_PERMISSION_MODE_ID_PREFIX: &str = "acp-set-permission-mode";
 pub const SET_CONFIG_ID_PREFIX: &str = "acp-set-config";
@@ -126,23 +127,51 @@ pub fn prompt_line_with_images(
     text: &str,
     images: &[(String, String)],
 ) -> String {
-    let mut prompt = vec![json!({ "type": "text", "text": text })];
-    for (mime, data) in images {
-        prompt.push(json!({
-            "type": "image",
-            "mimeType": mime,
-            "data": data,
-        }));
-    }
     encode(&json!({
         "jsonrpc": "2.0",
         "id": next_id(PROMPT_ID_PREFIX),
         "method": "session/prompt",
         "params": {
             "sessionId": session_id,
-            "prompt": prompt
+            "prompt": content_blocks(text, images)
         }
     }))
+}
+
+fn content_blocks(text: &str, images: &[(String, String)]) -> Vec<Value> {
+    let mut blocks = vec![json!({ "type": "text", "text": text })];
+    for (mime, data) in images {
+        blocks.push(json!({
+            "type": "image",
+            "mimeType": mime,
+            "data": data,
+        }));
+    }
+    blocks
+}
+
+/// Split attachments into inline images and a prompt text listing the rest as
+/// file paths.
+fn split_attachments(
+    text: &str,
+    attachments: &[InputAttachment],
+) -> (String, Vec<(String, String)>) {
+    let images: Vec<(String, String)> = attachments
+        .iter()
+        .filter(|attachment| attachment.kind == AttachmentKind::Image)
+        .filter_map(|attachment| {
+            attachment
+                .data
+                .as_ref()
+                .map(|data| (attachment.mime.clone(), base64_encode(data)))
+        })
+        .collect();
+    let path_only: Vec<InputAttachment> = attachments
+        .iter()
+        .filter(|attachment| attachment.kind != AttachmentKind::Image || attachment.data.is_none())
+        .cloned()
+        .collect();
+    (prompt_with_attachment_paths(text, &path_only), images)
 }
 
 /// Build an ACP `session/prompt` line with attached files and images: inline
@@ -153,27 +182,27 @@ pub fn prompt_line_with_attachments(
     text: &str,
     attachments: &[InputAttachment],
 ) -> String {
-    let images: Vec<(String, String)> = attachments
-        .iter()
-        .filter(|attachment| attachment.kind == AttachmentKind::Image && attachment.data.is_some())
-        .filter_map(|attachment| {
-            attachment
-                .data
-                .as_ref()
-                .map(|data| (attachment.mime.clone(), base64_encode(data)))
-        })
-        .collect();
-    if images.is_empty() {
-        let prompt = prompt_with_attachment_paths(text, attachments);
-        return prompt_line(session_id, &prompt);
-    }
-    let path_only: Vec<InputAttachment> = attachments
-        .iter()
-        .filter(|attachment| attachment.kind != AttachmentKind::Image || attachment.data.is_none())
-        .cloned()
-        .collect();
-    let prompt = prompt_with_attachment_paths(text, &path_only);
+    let (prompt, images) = split_attachments(text, attachments);
     prompt_line_with_images(session_id, &prompt, &images)
+}
+
+/// CodeBuddy `session/steer`: inject a message into the running turn. It takes
+/// `contentBlocks` where `session/prompt` takes `prompt`.
+pub fn codebuddy_steer_line(
+    session_id: &str,
+    text: &str,
+    attachments: &[InputAttachment],
+) -> String {
+    let (prompt, images) = split_attachments(text, attachments);
+    encode(&json!({
+        "jsonrpc": "2.0",
+        "id": next_id(STEER_ID_PREFIX),
+        "method": "session/steer",
+        "params": {
+            "sessionId": session_id,
+            "contentBlocks": content_blocks(&prompt, &images)
+        }
+    }))
 }
 
 pub fn set_model_line(session_id: &str, model_id: &str) -> String {

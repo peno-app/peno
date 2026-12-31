@@ -36,6 +36,9 @@ impl AcpAdapter {
                 other => other.to_string(),
             })
             .unwrap_or_default();
+        if id.starts_with(protocol::STEER_ID_PREFIX) {
+            return vec![steer_settled(value)];
+        }
         if let Some(error) = value.get("error") {
             let message = error
                 .get("message")
@@ -251,4 +254,28 @@ impl AcpAdapter {
         }
         Vec::new()
     }
+}
+
+/// CodeBuddy answers `session/steer` with `{steered}`, plus a `reason` when the
+/// turn no longer accepts input. CLIs without the method report it only in
+/// `error.data.details`.
+fn steer_settled(value: &Value) -> AgentEvent {
+    let accepted = value.pointer("/result/steered").and_then(Value::as_bool) == Some(true);
+    let error = value.get("error").map(|error| {
+        let unknown_method = error.get("code").and_then(Value::as_i64) == Some(-32601)
+            || error
+                .pointer("/data/details")
+                .and_then(Value::as_str)
+                .is_some_and(|details| details.starts_with("Method not found"));
+        if unknown_method {
+            "session/steer is not supported".to_owned()
+        } else {
+            error
+                .get("message")
+                .and_then(Value::as_str)
+                .unwrap_or("CodeBuddy refused to steer the active turn")
+                .to_owned()
+        }
+    });
+    AgentEvent::SteerSettled { accepted, error }
 }

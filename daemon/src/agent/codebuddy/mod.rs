@@ -11,7 +11,7 @@ use super::acp::{AcpAdapter, AcpFlavor, protocol};
 use super::events::{InputAttachment, ModelInfo, PermissionMode};
 use super::provider::{
     LoadedHistory, PermissionAnswer, Provider, ProviderKind, QuestionAnswer, SessionAdapter,
-    TitleInvocation,
+    SteerMode, TitleInvocation,
 };
 
 pub static INSTANCE: CodeBuddyProvider = CodeBuddyProvider;
@@ -199,6 +199,26 @@ impl Provider for CodeBuddyProvider {
 
     fn interrupt_line(&self, session_id: Option<&str>, _turn_id: Option<&str>) -> Option<String> {
         Some(protocol::cancel_line(session_id?))
+    }
+
+    fn steer_mode(&self) -> SteerMode {
+        SteerMode::Acknowledged
+    }
+
+    fn steer_line_with_attachments(
+        &self,
+        text: &str,
+        attachments: &[InputAttachment],
+        session_id: Option<&str>,
+        _turn_id: Option<&str>,
+        _model: Option<&ModelInfo>,
+        _effort: Option<&str>,
+    ) -> Option<String> {
+        Some(protocol::codebuddy_steer_line(
+            session_id?,
+            text,
+            attachments,
+        ))
     }
 
     fn models_request_line(&self) -> String {

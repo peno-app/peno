@@ -283,7 +283,13 @@ from the queue panel. Local composer commands still run immediately.
     continues with a new assistant message inside the same agent run, before `agent_settled`.
     Old Pi builds reply `Unknown command: steer`; the daemon then disables steering for that
     process and queues the message.
-  - ACP providers (Qoder, CodeBuddy, Antigravity, Command Code, OpenCode, DeepSeek Harness, fx)
+  - CodeBuddy 2.192.0 (verified on 2026-12-31): ACP `session/steer` with
+    `{sessionId, contentBlocks}`, answered by `{steered: true}` or
+    `{steered: false, reason: "idle"|"stale"}`. The message is injected before the next model
+    request of the same turn, and the echoed `user_message_chunk` is ignored because the daemon
+    records the bubble on acknowledgement. CLIs without the method report `Method not found` in
+    `error.data.details`, which disables steering for that process.
+  - The other ACP providers (Qoder, Antigravity, Command Code, OpenCode, DeepSeek Harness, fx)
     do not support steering and always fall back to the queue.
 - Acknowledged steer requests are single-flight with a 5-second timeout or process exit treated as
   refusal: the prompt returns to the queue with a warning notice, and an idle unpaused session

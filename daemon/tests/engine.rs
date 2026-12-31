@@ -2338,6 +2338,67 @@ async fn codex_steer_ack_and_unsupported_fallback() {
 }
 
 #[tokio::test]
+async fn codebuddy_steer_ack_and_fallbacks() {
+    let dir = temp_dir("steer-codebuddy");
+    let project = dir.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    let log = dir.join("fake.log");
+    let _env = configure_fakes(&dir, &log).await;
+    let engine = peno_daemon::local::spawn_background(dir.to_path_buf()).unwrap();
+    let endpoint = wait_endpoint(&dir).await;
+    let (_, session_id) = open_session(&endpoint, &project, Some("codebuddy")).await;
+
+    call(
+        &endpoint,
+        "send_composer",
+        json!({ "draft": draft("slow") }),
+    )
+    .await;
+    wait_snapshot(&endpoint, Duration::from_secs(3), |snapshot| {
+        snapshot
+            .sessions
+            .iter()
+            .any(|session| session.id == session_id && session.can_steer)
+    })
+    .await;
+
+    // Accepted, refused (stays steerable), then a CLI without the method.
+    for (text, queued, still_steerable) in [
+        ("steer codebuddy", false, true),
+        ("refuse this", true, true),
+        ("unsupported build", true, false),
+    ] {
+        let (result, _) = call(
+            &endpoint,
+            "send_composer",
+            json!({ "draft": draft(text), "mode": "steer" }),
+        )
+        .await;
+        assert_eq!(result["outcome"], "steered", "{text}");
+        wait_snapshot(&endpoint, Duration::from_secs(3), |snapshot| {
+            snapshot.sessions.iter().any(|session| {
+                let in_queue = session.queue.iter().any(|item| item.text == text);
+                let in_timeline = session.items.iter().any(|item| {
+                    matches!(
+                        &item.data,
+                        peno_daemon::state::snapshot::TimelineItemData::User { text: sent, .. }
+                            if sent == text
+                    )
+                });
+                session.id == session_id
+                    && session.steering_id.is_none()
+                    && session.can_steer == still_steerable
+                    && in_queue == queued
+                    && in_timeline != queued
+            })
+        })
+        .await;
+    }
+    drop(engine);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
 async fn engine_flushes_pending_state_when_handle_drops() {
     let dir = temp_dir("shutdown-flush");
     let project = dir.join("project");
