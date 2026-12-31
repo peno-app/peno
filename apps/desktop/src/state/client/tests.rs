@@ -211,16 +211,6 @@ fn accept_subscribed_reader(
     (stream, reader)
 }
 
-fn accept_subscribed_client(
-    listener: &std::net::TcpListener,
-    token: &str,
-    snapshot: StateSnapshot,
-) -> BufReader<TcpStream> {
-    let (mut stream, reader) = accept_subscribed_reader(listener, token);
-    write_frame(&mut stream, &ServerMessage::State { snapshot }).unwrap();
-    reader
-}
-
 #[test]
 fn call_method_uses_unique_ids_skips_unrelated_replies_and_dedups_environment() {
     let dir = temp_test_dir("rpc-ids");

@@ -44,7 +44,7 @@ pub(super) fn settings_panel(store: Store) -> impl IntoElement {
     let body = element_ref();
     effect(move || {
         let tab = active.get();
-        let _ = body.scroll_to(Point::default(), false);
+        body.scroll_to(Point::default(), false);
         if tab == SettingsTab::About {
             store.refresh_update_access();
         }
