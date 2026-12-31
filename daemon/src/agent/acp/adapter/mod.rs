@@ -9,6 +9,7 @@ use crate::agent::events::{AgentEvent, PermissionMode};
 use crate::agent::provider::SessionAdapter;
 
 mod antigravity;
+mod codebuddy;
 mod command_code;
 mod opencode;
 mod permission;

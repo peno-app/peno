@@ -84,7 +84,7 @@ pub struct PersistedAgentLaunch {
 }
 
 /// Cached model catalog format revision; bump when cached fields need re-probing.
-pub(crate) const MODEL_CATALOG_SCHEMA_VERSION: u32 = 2;
+pub(crate) const MODEL_CATALOG_SCHEMA_VERSION: u32 = 3;
 
 /// Cached model catalog for one provider; refreshed in the background when
 /// stale, reused instantly on the next app start.

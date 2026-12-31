@@ -160,6 +160,7 @@ impl AcpAdapter {
                 if self.flavor == AcpFlavor::Antigravity {
                     models.retain(|model| !is_antigravity_placeholder(&model.id));
                 }
+                self.normalize_model_names(&mut models);
                 if !models.is_empty() {
                     events.push(AgentEvent::ModelsListed { models });
                 }

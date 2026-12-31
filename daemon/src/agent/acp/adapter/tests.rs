@@ -368,6 +368,39 @@ fn codebuddy_model_effort_options_parse_from_metadata() {
 }
 
 #[test]
+fn codebuddy_paid_channel_models_get_distinct_display_names() {
+    let mut adapter = AcpAdapter::new(AcpFlavor::CodeBuddy, false);
+    adapter.parse_line(
+        r#"{"jsonrpc":"2.0","id":"acp-init","result":{"protocolVersion":1,"agentCapabilities":{}}}"#,
+    );
+    let events = parse_all(
+        &mut adapter,
+        &[
+            r#"{"jsonrpc":"2.0","id":"acp-session-new","result":{"sessionId":"sid-1","models":{"currentModelId":"hy4.1-flash","availableModels":[{"modelId":"hy4.1-flash","name":"Hy4.1 flash","_meta":{"credits":"x0.00 credits"}},{"modelId":"hy4.1-flash-paid","name":"Hy4.1 flash","_meta":{"credits":"x0.03 credits"}}]}}}"#,
+            r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"config_option_update","configOptions":[{"type":"select","id":"model","category":"model","currentValue":"hy4.1-flash","options":[{"value":"hy4.1-flash","name":"Hy4.1 flash","_meta":{"credits":"x0.00 credits"}},{"value":"hy4.1-flash-paid","name":"Hy4.1 flash","_meta":{"credits":"x0.03 credits"}}]}]}}}"#,
+        ],
+    );
+    let listed: Vec<_> = events
+        .iter()
+        .filter_map(|event| match event {
+            AgentEvent::ModelsListed { models } => Some(models),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(listed.len(), 2, "{events:#?}");
+    for models in listed {
+        let name = |id: &str| {
+            models
+                .iter()
+                .find(|model| model.id == id)
+                .map(|model| model.name.as_str())
+        };
+        assert_eq!(name("hy4.1-flash"), Some("Hy4.1 flash"));
+        assert_eq!(name("hy4.1-flash-paid"), Some("Hy4.1 flash (Paid)"));
+    }
+}
+
+#[test]
 fn effort_config_id_follows_the_advertised_option() {
     let mut adapter = AcpAdapter::new(AcpFlavor::Qoder, false);
     let events = adapter.parse_line(

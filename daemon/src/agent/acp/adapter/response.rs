@@ -10,7 +10,8 @@ use serde_json::Value;
 impl AcpAdapter {
     pub(super) fn config_options_events(&self, options: &[Value]) -> Vec<AgentEvent> {
         let mut events = Vec::new();
-        let models = models_from_config_options(options);
+        let mut models = models_from_config_options(options);
+        self.normalize_model_names(&mut models);
         if !models.is_empty() {
             events.push(AgentEvent::ModelsListed { models });
         }
@@ -195,11 +196,12 @@ impl AcpAdapter {
                 .filter(|model| {
                     self.flavor != AcpFlavor::Antigravity || !is_antigravity_placeholder(model)
                 });
-            let models = if self.flavor == AcpFlavor::Antigravity {
+            let mut models = if self.flavor == AcpFlavor::Antigravity {
                 antigravity_models_from_result(&result)
             } else {
                 models_from_result(&result)
             };
+            self.normalize_model_names(&mut models);
             if !models.is_empty() {
                 events.push(AgentEvent::ModelsListed { models });
             }
