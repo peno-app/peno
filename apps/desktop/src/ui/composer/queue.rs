@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::agent::provider::ProviderKind;
+use nsh_core::keymap::{OverFocused, When};
 use crate::state::SendOutcome;
 use crate::ui::controls::{EDIT_ICON, REMOVE_ICON};
 use peno_daemon::state::{FallbackReason, QueuedPromptSnapshot};
@@ -62,6 +63,30 @@ pub(super) fn queue_panel(
         }
     });
     let total = move || queue.with(Vec::len);
+    on_key_with(
+        "mod+shift+enter",
+        KeyOptions {
+            when: When::Always,
+            for_focus: true,
+            over_focused: OverFocused::Always,
+            ..Default::default()
+        },
+        move |_| {
+            if !session.draft.with(ComposerDraft::is_empty)
+                || session.meta.with(|meta| meta.status == SessionStatus::Idle)
+                || !session.can_steer.get_untracked()
+            {
+                return;
+            }
+            let Some(id) = queue.with(|items| items.first().map(|item| item.id)) else {
+                return;
+            };
+            spawn(async move {
+                let outcome = store.promote_queued(session.id, id).await;
+                notice.try_set(outcome_notice(&outcome));
+            });
+        },
+    );
     view()
         .test_id("composer-queue")
         .w_full()
