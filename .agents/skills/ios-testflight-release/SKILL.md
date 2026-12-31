@@ -97,24 +97,33 @@ scripts/publish-ios-testflight /tmp/peno-ios-out/Peno.ipa \
 Options: `--test-notes <text>` / `--test-notes-file <path>`, `--locale <locale>`
 (default `en-US`), repeatable `--group`, `--timeout <minutes>`, and `--dry-run`
 to verify and print planned commands without uploading. Pass `--submit-review`
-only after the build is verified.
+only after the build is verified, and only when it is the first build of its
+version train; a build that joins an already approved version needs no review.
 
 - Internal testers are App Store Connect team users with app access; no Beta
-  App Review is needed. External testers need Test Information (including a
-  public privacy policy URL) and Beta App Review.
+  App Review is needed.
+- External testers need Test Information (including a public privacy policy URL)
+  and a Beta App Review approval on the version train. Only the **first** build of
+  a new version needs a submission: once a build of that version is approved,
+  later builds attached to the external group reach external testers on their own.
+  Such a build has no submission record of its own
+  (`asc testflight review submissions list --build-id <build-id>` returns empty)
+  while `asc status` reports `relationToLatestBuild: sameVersionTrain`. Check
+  `asc status --app 6852986116` before submitting.
 - Old build test notes do not carry over; the script creates or updates them.
-- Submit the external review later (or via `--submit-review`) and check status:
+- Submit only for the first build of a version train (or via `--submit-review`):
   ```sh
   asc testflight review submit --build-id <build-id> --confirm
   asc status --app 6852986116
-  asc testflight review submissions list --build-id <build-id>
   ```
 
 ### If another build is already in review
 
 App Store Connect allows only one Beta App Review submission per version train.
 `Another build is in review` (or `Another build in the same train is already in
-beta review`) means a previous build of the same version is still waiting.
+beta review`) means a previous build of the same version is still waiting. This
+only bites on the first build of a train; a later build of an already approved
+version needs no submission at all.
 
 - Wait for it to finish, then submit again, **or**
 - Expire the obsolete build (`asc builds expire --build-id <old-id> --confirm`)

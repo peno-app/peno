@@ -167,16 +167,22 @@ Beta App Review unless `--submit-review` is passed. Other options:
 - `--timeout <minutes>`: processing wait timeout
 - `--dry-run`: verify the IPA and print the planned actions without uploading
 
-Without `--submit-review`, submit later after checking the processed build:
+Internal testers are App Store Connect team users with access to the app and do
+not need Beta App Review. External testing needs Test Information, and Beta App
+Review is a property of the version train: only the **first** build of a new
+version needs a submission. A later build of an already approved version reaches
+external testers once it is processed and attached to the group, without a
+submission of its own. Such a build returns an empty list from
+`asc testflight review submissions list --build-id <build-id>`, while
+`asc status --app 6852986116` reports `relationToLatestBuild: sameVersionTrain`.
+
+When the build is the first of its version, submit it after checking the
+processed build:
 
 ```sh
 asc testflight review submit --build-id <build-id> --confirm
 asc status --app 6852986116
 ```
-
-Internal testers are App Store Connect team users with access to the app and do
-not need Beta App Review. External testing needs Test Information and the first
-submitted build of a version needs Beta App Review.
 
 The manual upload equivalent is:
 
@@ -200,9 +206,11 @@ contact details. Do not copy personal contact details into the repository.
 
 ### Same-train beta review blocking
 
-App Store Connect allows only one build in Beta App Review per version train. If
-build N is still `WAITING_FOR_REVIEW` and you submit build N+1 of the same
-version, `asc testflight review submit` fails with:
+App Store Connect allows only one build in Beta App Review per version train, and
+this only comes up when a submission is needed at all: a build of an already
+approved version is distributed without one. If build N is still
+`WAITING_FOR_REVIEW` and you submit build N+1 of the same version,
+`asc testflight review submit` fails with:
 
 ```text
 Another build in the same train is already in beta review.
