@@ -2,7 +2,7 @@
   "name": "Peno",
   "id": "app.peno.mobile",
   "version": "0.2.0",
-  "build": 3,
+  "build": 4,
   "rust": ".",
   "root": "App",
   "icon": "icon.png",
