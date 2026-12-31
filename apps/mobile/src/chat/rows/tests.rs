@@ -805,3 +805,73 @@ fn approval_panel_stacks_always_allow_below_primary_actions() -> Result<(), Stri
     );
     Ok(())
 }
+
+#[test]
+fn always_allow_response_updates_the_mobile_permission_notice() -> Result<(), String> {
+    #[component]
+    fn SyncFixture() -> impl IntoElement {
+        let chat = Chat::new(signal(vec![Route::Home]));
+        chat.phase.set(Phase::Online);
+        chat.current.set(Some(Session {
+            id: 10,
+            title: "Approve".into(),
+            agent: "Claude".into(),
+            agent_id: Some("claude".into()),
+            last_message: None,
+            status: Status::Approval,
+            writable: true,
+            pinned: false,
+            draft: false,
+            updated_at_ms: None,
+        }));
+        chat.capabilities.update(|c| {
+            c.approvals = true;
+            c.allow_always = true;
+            c.controls = true;
+        });
+        chat.controls.set(SessionControls {
+            model: None,
+            models: vec![],
+            effort: None,
+            effort_options: vec![],
+            allow_default_effort: false,
+            permission_mode: "ask".into(),
+            permission_modes: vec!["ask".into(), "accept-edits".into()],
+        });
+        chat.interaction.set(Some(Interaction::Approval {
+            request_id: "req-1".into(),
+            tool: "Write".into(),
+            summary: "note.txt".into(),
+        }));
+        let (tx, mut rx) = mpsc::channel(1);
+        chat.commands.replace(Some(tx));
+        spawn(async move {
+            while let Some(command) = rx.recv().await {
+                if matches!(
+                    command,
+                    Command::Respond {
+                        session: 10,
+                        decision: Decision::AllowAlways,
+                        ..
+                    }
+                ) {
+                    chat.interaction.set(None);
+                    chat.controls
+                        .update(|c| c.permission_mode = "accept-edits".into());
+                    chat.pending.set(false);
+                }
+            }
+        });
+        view().w_full().h(px(700.)).child(chat.conversation())
+    }
+    let mut config = EngineConfig::new(nsh_testing::windowed_root::<SyncFixture>());
+    config.environment.reduce_motion = true;
+    config.viewport = Size::new(px(390.), px(844.));
+    let mut app = Headless::start(config).map_err(|e| e.to_string())?;
+    app.wait_for("id:chat-approval-panel")?;
+    app.press("id:chat-allow-always")?;
+    app.wait_for_gone("id:chat-approval-panel", std::time::Duration::from_secs(2))?;
+    app.wait_for("id:chat-permission-notice")?;
+    app.wait_for("text:/Auto accept edits:/")?;
+    Ok(())
+}

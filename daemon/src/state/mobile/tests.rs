@@ -281,3 +281,68 @@ async fn phone_session_list_uses_cached_preview_without_reading_history() {
         })
         .await;
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn phone_allow_for_session_view_updates_permission_mode() {
+    use crate::state::{PendingPermission, PermissionKind, PermissionMode};
+    use peno_link::app::{Command, Decision, View};
+
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let dir = tempfile::tempdir().unwrap();
+            crate::compat::set_data_dir(None);
+            let store = crate::state::Store::new();
+            assert!(store.add_workspace(dir.path().to_path_buf()));
+            let workspace = store.workspaces_signal().get_untracked()[0];
+            let model = workspace
+                .sessions
+                .with_untracked(|sessions| sessions[0].model);
+            model
+                .meta
+                .update(|meta| meta.permission_mode = PermissionMode::Ask);
+            model.permission.set(Some(PendingPermission {
+                request_id: "perm-1".into(),
+                raw_id: None,
+                tool_name: "Write".into(),
+                summary: "note.txt".into(),
+                input: serde_json::json!({}),
+                tool_use_id: None,
+                options: Vec::new(),
+                permission_suggestions: vec![serde_json::json!({
+                    "type": "setMode",
+                    "mode": "acceptEdits",
+                    "destination": "session"
+                })],
+                kind: PermissionKind::Approval,
+                multi_select: false,
+                header: None,
+                question_index: 0,
+                question_total: 0,
+            }));
+            let mut host = SharedWorkspace::new(workspace.id);
+            host.open = Some(model.id);
+            let view = host.dispatch(
+                store,
+                Command::Respond {
+                    session: model.id,
+                    request_id: "perm-1".into(),
+                    decision: Decision::AllowAlways,
+                },
+            );
+            let View::Conversation {
+                interaction,
+                controls,
+                ..
+            } = view
+            else {
+                panic!("expected conversation view");
+            };
+            assert!(interaction.is_none());
+            assert_eq!(controls.permission_mode, "accept-edits");
+            assert!(
+                crate::i18n::chinese() || controls.permission_mode == "accept-edits",
+                "phone controls expose the synced permission mode"
+            );
+        })
+        .await;
+}
