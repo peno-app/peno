@@ -11,7 +11,7 @@ use std::sync::OnceLock;
 
 use nsh_engine::{Bundle, EngineConfig};
 
-/// An engine config for the TSX entry. Built once per test binary.
+/// An engine config for the TSX entry. Built once per test process.
 pub fn app_config() -> EngineConfig {
     static APP: OnceLock<Bundle> = OnceLock::new();
     let app = APP.get_or_init(build);

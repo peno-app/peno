@@ -30,7 +30,7 @@ The table describes the target split. For the current division of responsibiliti
 
 | Layer | Process | Tech | Responsibility |
 |---|---|---|---|
-| Desktop UI | `apps/desktop` (NSH Rust components) | Rust nsh | Rendering, interaction, local view preferences. Client of the daemon; owns no agent or session state. |
+| Desktop UI | `apps/desktop` | NSH mixed mode: TSX entry over Rust state and components | Rendering, interaction, local view preferences. Client of the daemon; owns no agent or session state. |
 | Mobile UI | `apps/mobile` | NSH mixed mode: TSX entry over Rust state and components (iOS/Android) | Remote session UI, desktop selection, drafts, attachments, approvals and notifications. |
 | Local daemon | `daemon` | Rust, reusing the existing agent/state code | Spawns and supervises harness processes, normalizes events, owns sessions, approvals, persistence, workspaces/attachments, local IPC, Link v2 pairing, relay links, an opt-in LAN direct listener, E2EE and pairing identity. |
 | Relay | `relay` | Go static binary + SQLite | Link v2 relay control v2, offer/device registration, connection splicing, frame forwarding, APNs push (optional capability). Never parses business frames. |
@@ -62,7 +62,7 @@ Design principles:
 | Component | Choice | Why |
 |---|---|---|
 | Local daemon | **Rust** (not Go) | Reuse `src/agent/` (10 providers + shared ACP + reducer + history loaders) and the process/approval/persistence logic in `src/state/`. Only 1 of 25 files in `src/agent/` touches `nsh_`, so the extraction is mostly pure Rust; `tokio` is already a dependency; existing `tests/fixtures` fake CLIs and golden JSONL become daemon contract tests. A Go daemon would mean rewriting the agent layer and maintaining Go/Rust/TS type copies. |
-| Desktop UI | **Keep NSH Rust components** | `src/ui/` is already ~6.1k LOC of Rust nsh components (`App.test.tsx` is only a smoke test for the Rust root). No TSX rewrite. Rust can use Unix domain sockets / Windows named pipes directly; NSH's JS `net` module only supports TCP `connect({host, port})` with string writes, which would constrain a TSX local client. When TSX work is not required, batching is still used for remote/mobile streams. |
+| Desktop UI | **NSH mixed mode, migrating to TSX** | TSX screens edit and rebuild without recompiling the crate. Rust keeps the daemon client (UDS/named pipes and framing that NSH's JS `net` module cannot do) and all authoritative view state, and exposes it to TSX through `src/bridge/`. Screens that are not ported yet are Rust components mounted from TSX. |
 | Relay | **Go** | Blind forwarding is I/O-bound and needs no E2EE work. Goroutine per connection plus bounded channels makes backpressure straightforward. Stdlib gives TLS/autocert, HTTP/2 for APNs and net/http routing. Pure-Go SQLite (`modernc.org/sqlite`) with `CGO_ENABLED=0` gives a truly static binary and trivial cross-compilation. Keeps the public-facing service small, auditable and isolated from the agent codebase. Rust relay only makes sense if a single language is a hard requirement. |
 | Protocol types | **Shared Rust crate** + hand-synced TS | Daemon, desktop and the NSH mobile test use `protocol/rust` directly. `protocol/ts` mirrors the contract for TypeScript consumers. The relay only needs the thin envelope/control layer and must not depend on the business-frame schema. `protocol/frames.md` is the spec; `protocol/fixtures/` golden frames keep implementations in sync. |
 
@@ -75,7 +75,8 @@ the relay; TypeScript for the parallel protocol contract.**
 peno/
   apps/
     desktop/                # NSH desktop UI; only UIs live under apps/
-      src/                  # existing Rust nsh UI + client-side state
+      App.tsx, app/          # TSX entry: lib/, ui/ (shared controls), features/, shell/
+      src/                  # client state, src/bridge/ (TSX API), Rust screens not yet ported
       tests/                # existing e2e.rs + fixtures/ (in-process/desktop tests)
       Cargo.toml
       Cargo.lock
@@ -545,8 +546,8 @@ border and subtle fill on hover, and the open state keeps the border with an acc
 wrappers instead of restyling raw NSH selects, switches or segmented radios, and custom popovers
 reuse `OptionRow` so option rows stay visually consistent with native selects.
 
-Brand theme tokens live in `apps/desktop/src/ui/theme.rs`, registered via `Registry::tokens_from`
-and `Root::tokens` (with an idempotent `App` fallback for headless `ui_sets`). The fixed 76 pt
+Brand theme tokens live in `apps/desktop/theme.json`, named by `nsh.json` `"theme"`; TSX classes
+and the remaining Rust `theme()` reads share it. The fixed 76 pt
 charcoal navigation rail (`rail-*`) is separate from the resizable directory and Settings
 (`sidebar`); `sidebar_width` continues to store only the resizable region. Hiding it is local to
 the window. Sessions, Schedule, Bots and Usage each have a searchable directory. Schedule and
@@ -1264,5 +1265,5 @@ protocol and relay are unaffected.
 - Daemon long-term event-log store format/schema (currently compact `state.json` + in-memory timelines), event-log retention and long-term attachment retention. Link v2 upload limits are defined in [the wire spec](../protocol/frames.md#attachment-uploads).
 - Whether remote clients may resolve "allow for session/always" approvals (default: remote may
   allow once/deny only, configurable policy).
-- Whether local IPC later migrates from token-authenticated loopback TCP JSONL to UDS + peer-uid credentials; whether desktop UI ever moves to TSX (not planned).
+- Whether local IPC later migrates from token-authenticated loopback TCP JSONL to UDS + peer-uid credentials.
 - Relay scale-out beyond a single SQLite instance if the hosted service grows.

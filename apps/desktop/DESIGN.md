@@ -77,10 +77,10 @@ Peno V2 pairs a 76 pt charcoal destination rail with a resizable session directo
   `muted-foreground`) when calling `Tokens::set_color` / `Theme::set_color`.
 - **Semantic status**: `success` / `success-bg` (completed state pill, tool checks),
   `warning` / `warning-bg` (awaiting approval), `danger-bg` / `danger-ink` (Deny button).
-- **Tokens**: defined once in `apps/desktop/src/ui/theme.rs` via `brand_tokens()` and
-  `tokens_source()`. `#[native_module]` registers them with `Registry::tokens_from`, the
-  standalone binary passes them with `Root::tokens`, and `App` has an idempotent
-  `ensure_installed` effect for headless tests whose `ui_sets` list is empty.
+- **Tokens**: defined once in `apps/desktop/theme.json` (shadcn format), named by `nsh.json`
+  `"theme"`. TSX uses token classes; remaining Rust reads the same file through
+  `ui/theme.rs`. TSX controls live in `app/ui/`; features compose them and never restyle
+  `nsh/base` controls themselves.
 
 ## Controls
 

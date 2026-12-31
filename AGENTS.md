@@ -24,6 +24,10 @@
 
 ## NSH UI
 
+- New screens are written in TSX (`apps/*/app/`); Rust owns state and exposes it through
+  `src/bridge/<feature>.rs`. TSX strings use `tr()` from `app/lib/i18n.ts`. Run UI tests with
+  the `nsh` CLI installed: they build `App.tsx` with `nsh build`.
+
 - Read nsh.dev/llms.txt docs first (each page has a `.md` version); signals are not hooks.
 - Prefer built-in nsh components (Button, Menu, Select, Tabs, Switch, Collapsible) over hand-written controls.
 - Timeline items own per-item signals: streaming deltas update only the affected node. User-facing strings
