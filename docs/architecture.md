@@ -907,7 +907,7 @@ Pairing is not bound to a workspace: the session index lists every open non-bot 
 independent inline disclosures. The host selects the first open workspace as active until the phone
 selects another (by opening a session in another group or by choosing a target workspace in `new`),
 retaining that selection across transient reconnects. The new-session entry (the header "+" and an
-empty workspace's action) opens a draft chat page directly in Orca's chat style: the empty state
+empty workspace's action) opens a draft chat page directly: the empty state
 shows the agent mark and "Start a chat with {agent}", and the composer action row holds one Chat
 options pill showing the agent's provider mark, current model and reasoning effort (or
 permission/agent fallback). The draft workspace stays in the header subtitle and as the first Chat

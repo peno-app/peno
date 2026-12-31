@@ -20,7 +20,7 @@ available models and quota windows come from the connected desktop.
     0 ms with reduced motion.
   - New-session entry: pressing "+" or the empty-workspace action sends `new` and pushes the draft
     conversation page through the native nav stack; there is no intermediate picker sheet.
-  - Empty state: the agent mark and "Start a chat with {agent}" title (Orca style) replace the old
+  - Empty state: the agent mark and "Start a chat with {agent}" title replace the old
     selector cards and Session controls button; the composer sits directly below.
   - Composer pill: a single Chat options pill sits in the action row with `row_control` press
     wash (`feedback_ms`, 0 ms with reduced motion). It shows the agent's provider mark, the current
@@ -141,7 +141,7 @@ long-press sheet for rename, pin, archive and delete. Workspace and session rows
 full-width press washes with content inset 18 pt. The desktop switcher card ends in a trailing
 chevron because it opens the desktops page. Opening a session in another workspace selects that
 workspace before sending the open request.
-The new-session entry opens a draft chat page directly in Orca's chat style: the empty state shows
+The new-session entry opens a draft chat page directly: the empty state shows
 the agent mark and "Start a chat with {agent}", and the composer's action row holds a single Chat
 options pill showing the current model (or permission/agent when no model catalog is loaded). The
 draft workspace stays visible in the header subtitle (`workspace · agent`) and as the first Chat

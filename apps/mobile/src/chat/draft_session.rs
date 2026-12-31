@@ -236,7 +236,7 @@ impl Chat {
             )
     }
 
-    /// Orca-style single composer pill: agent mark + model + reasoning effort opens Chat options.
+    /// Single composer pill: agent mark + model + reasoning effort opens Chat options.
     /// The draft workspace stays visible in the header subtitle and the first Chat options row.
     pub(super) fn composer_pills(self) -> impl IntoElement {
         let disabled = move || self.pending.get() || self.phase.get() != Phase::Online;
