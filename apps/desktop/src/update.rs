@@ -54,15 +54,39 @@ impl UpdatePhase {
     }
 }
 
+/// Why the running app can or cannot install an update in place.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InstallAccess {
+    Writable,
+    /// macOS Gatekeeper is running a quarantined app from a randomized
+    /// read-only copy (App Translocation) instead of its real location.
+    Translocated {
+        app: PathBuf,
+    },
+    /// The directory holding the app cannot be written by this user.
+    ReadOnly {
+        app: PathBuf,
+        directory: PathBuf,
+    },
+}
+
+impl InstallAccess {
+    pub fn is_writable(&self) -> bool {
+        matches!(self, Self::Writable)
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct UpdateTarget {
     config: Config,
     installation: Installation,
+    app: PathBuf,
 }
 
 impl UpdateTarget {
     pub fn discover() -> Option<Self> {
         let executable = std::env::current_exe().ok()?;
+        let app = app_root_for(&executable)?;
         let config_path = packaged_config_path_for(&executable)?;
         let config_bytes = std::fs::read(config_path).ok()?;
         let config = Config::parse(&config_bytes).ok()?;
@@ -70,6 +94,7 @@ impl UpdateTarget {
         Some(Self {
             config,
             installation,
+            app,
         })
     }
 
@@ -78,7 +103,33 @@ impl UpdateTarget {
     }
 
     pub fn can_install(&self) -> bool {
-        self.installation.can_install()
+        self.access().is_writable()
+    }
+
+    /// Where the running app lives and whether the updater may replace it.
+    pub fn access(&self) -> InstallAccess {
+        #[cfg(target_os = "macos")]
+        if is_translocated(&self.app) {
+            return InstallAccess::Translocated {
+                app: self.app.clone(),
+            };
+        }
+        if self.installation.can_install() {
+            InstallAccess::Writable
+        } else {
+            InstallAccess::ReadOnly {
+                app: self.app.clone(),
+                directory: self.app.parent().unwrap_or(self.app.as_path()).to_owned(),
+            }
+        }
+    }
+
+    /// The release download page for updates that cannot install in place.
+    pub fn download_url(&self) -> Option<String> {
+        self.config
+            .github
+            .as_deref()
+            .map(|repo| format!("https://github.com/{repo}/releases/latest"))
     }
 
     pub fn check(&self) -> Result<Option<UpdateInfo>, String> {
@@ -104,8 +155,20 @@ impl UpdateTarget {
         let Some(sha256) = info.sha256.as_deref() else {
             return Err("this release has no downloadable archive".to_owned());
         };
-        if !self.installation.can_install() {
-            return Err("the app's location is not writable".to_owned());
+        match self.access() {
+            InstallAccess::Writable => {}
+            InstallAccess::Translocated { app } => {
+                return Err(format!(
+                    "the app is running from a temporary read-only copy ({})",
+                    app.display()
+                ));
+            }
+            InstallAccess::ReadOnly { directory, .. } => {
+                return Err(format!(
+                    "the app's location is not writable ({})",
+                    directory.display()
+                ));
+            }
         }
         let agent = http_agent();
         let archive =
@@ -137,6 +200,31 @@ pub(crate) fn check_manifest(
         sha256: available.sha256,
         size: available.size,
     }))
+}
+
+#[cfg(target_os = "macos")]
+fn is_translocated(app: &Path) -> bool {
+    app.components()
+        .any(|component| component.as_os_str() == "AppTranslocation")
+}
+
+/// The directory or `.app` bundle the updater replaces, matching
+/// `nsh_updater::install::Installation::current`.
+fn app_root_for(executable: &Path) -> Option<PathBuf> {
+    let parent = executable.parent()?;
+    #[cfg(target_os = "macos")]
+    {
+        let contents = parent.parent()?;
+        let root = contents.parent()?;
+        if contents.file_name()? != "Contents" || root.extension()? != "app" {
+            return None;
+        }
+        Some(root.to_owned())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Some(parent.to_owned())
+    }
 }
 
 fn packaged_config_path_for(executable: &Path) -> Option<PathBuf> {
@@ -430,6 +518,34 @@ mod tests {
         );
     }
 
+    #[test]
+    fn app_root_matches_package_layout() {
+        let (exe, expected) = if cfg!(target_os = "macos") {
+            (
+                PathBuf::from("/Applications/Peno.app/Contents/MacOS/Peno"),
+                Some(PathBuf::from("/Applications/Peno.app")),
+            )
+        } else {
+            (
+                PathBuf::from("/opt/peno/Peno"),
+                Some(PathBuf::from("/opt/peno")),
+            )
+        };
+        assert_eq!(app_root_for(&exe), expected);
+        if cfg!(target_os = "macos") {
+            assert_eq!(app_root_for(Path::new("/Applications/Peno")), None);
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn translocation_paths_are_recognized() {
+        assert!(is_translocated(Path::new(
+            "/private/var/folders/ab/T/AppTranslocation/1234/d/Peno.app"
+        )));
+        assert!(!is_translocated(Path::new("/Applications/Peno.app")));
+    }
+
     #[cfg(target_os = "macos")]
     #[test]
     fn packaged_update_checks_downloads_and_replaces_app() {
@@ -474,6 +590,7 @@ mod tests {
         let target = UpdateTarget {
             config: parsed,
             installation,
+            app: root.clone(),
         };
 
         let unpack = temp.path().join("new");

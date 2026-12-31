@@ -27,7 +27,7 @@ use crate::agent::provider::{self, DEFAULT_PROVIDER, LaunchConfig, ProviderKind}
 use crate::agent::reducer::ToolStatus;
 use crate::agent::title::{TITLE_MAX_CHARS, seed_title};
 use crate::i18n::{LanguagePreference, apply_language, tr};
-use crate::update::{UpdateInfo, UpdatePhase, UpdateProgress, UpdateTarget};
+use crate::update::{InstallAccess, UpdateInfo, UpdatePhase, UpdateProgress, UpdateTarget};
 
 use super::automations::{Automation, AutomationInput, AutomationRun};
 use super::bots::{Bot, BotId, BotInput, BotSessionRef, BotSettingsTarget};
@@ -123,7 +123,7 @@ pub(crate) struct StoreInner {
     pub update_phase: Signal<UpdatePhase>,
     pub update_info: Signal<Option<UpdateInfo>>,
     pub update_target: Option<UpdateTarget>,
-    pub update_can_install: bool,
+    pub update_access: Signal<InstallAccess>,
     pub current_version: Option<String>,
     pub folder_drop_preview: Signal<Option<FolderDropPreview>>,
     pub folder_drop_leave_gen: std::cell::Cell<u64>,

@@ -18,7 +18,7 @@ pub(crate) mod ui_prefs;
 pub(crate) mod voice_prefs;
 pub(crate) mod workspace_drop;
 
-pub use crate::update::{UpdateInfo, UpdatePhase};
+pub use crate::update::{InstallAccess, UpdateInfo, UpdatePhase};
 pub use automations::{
     Automation, AutomationId, AutomationInput, AutomationRun, AutomationRunId, AutomationRunStatus,
     AutomationRunTrigger, SchedulePreset, classify_cron, local_timezone, next_occurrence_ms,

@@ -1,7 +1,8 @@
 //! App identity, installed build and live update state.
 
 use super::*;
-use crate::state::UpdatePhase;
+use crate::state::{InstallAccess, UpdatePhase};
+use nsh_base::text_view::{MarkdownOptions, TextViewLinks};
 
 pub(super) fn about_tab(store: Store) -> impl IntoElement {
     let (version, build) = app_version(store);
@@ -65,12 +66,12 @@ fn progress_percent(phase: &UpdatePhase) -> Option<f32> {
 fn updates_card(store: Store) -> impl IntoElement {
     let phase = store.update_phase_signal();
     let info = store.update_info_signal();
-    let can_install = store.update_can_install();
+    let can_install = move || store.update_access().is_writable();
     let disabled = move || {
         phase.with(UpdatePhase::is_busy)
             || matches!(phase.get(), UpdatePhase::Unsupported)
             || matches!(phase.get(), UpdatePhase::Available)
-                && (!can_install || store.has_running_sessions())
+                && (!can_install() || store.has_running_sessions())
     };
     let action = move || match phase.get() {
         UpdatePhase::Available => tr("Update and restart", "更新并重启"),
@@ -195,18 +196,16 @@ fn updates_card(store: Store) -> impl IntoElement {
                         .w_full()
                         .gap_3()
                         .child(when(
-                            move || !can_install || store.has_running_sessions(),
+                            move || !can_install() || store.has_running_sessions(),
                             move || {
-                                if can_install {
+                                if can_install() {
                                     section_description(
                                         "Finish running sessions before updating.",
                                         "请先等待运行中的会话结束再更新。",
                                     )
+                                    .into_element()
                                 } else {
-                                    section_description(
-                                        "Move the app to a writable folder to enable updates.",
-                                        "请将应用移动到可写目录以启用更新。",
-                                    )
+                                    install_blocked_notice(store).into_element()
                                 }
                             },
                         ))
@@ -220,19 +219,99 @@ fn updates_card(store: Store) -> impl IntoElement {
                                 })
                             },
                             move || {
-                                text(move || {
-                                    info.get()
-                                        .and_then(|update| update.notes)
-                                        .unwrap_or_default()
-                                })
-                                .test_id("update-notes")
-                                .text_sm()
-                                .line_height(px(21.0))
-                                .text_color(move || theme().muted_foreground)
-                                .select_text()
+                                let notes = info
+                                    .get()
+                                    .and_then(|update| update.notes)
+                                    .unwrap_or_default();
+                                update_notes(notes)
                             },
                         ))
                 },
             )),
     )
+}
+
+fn install_blocked_notice(store: Store) -> impl IntoElement {
+    let access = store.update_access();
+    let (message, detail) = match &access {
+        InstallAccess::Translocated { app } => (
+            tr(
+                "Peno is running from a temporary read-only copy. Quit Peno, move Peno.app to Applications, then reopen it to enable updates.",
+                "Peno 正在从系统的临时只读副本运行。请退出应用，将 Peno.app 移到「应用程序」文件夹后重新打开，即可启用更新。",
+            )
+            .to_owned(),
+            app.display().to_string(),
+        ),
+        InstallAccess::ReadOnly { app, directory } => (
+            format!(
+                "{} {}",
+                tr(
+                    "Updates can't be installed because this folder is not writable:",
+                    "无法安装更新，因为该目录不可写："
+                ),
+                directory.display()
+            ),
+            app.display().to_string(),
+        ),
+        InstallAccess::Writable => (String::new(), String::new()),
+    };
+    let download_url = store.update_download_url();
+    view()
+        .w_full()
+        .gap_2()
+        .child(
+            text(move || message.clone())
+                .test_id("update-install-blocked")
+                .text_sm()
+                .line_height(px(21.0))
+                .text_color(move || theme().muted_foreground),
+        )
+        .child(
+            text(move || detail.clone())
+                .test_id("update-install-path")
+                .text_xs()
+                .line_height(px(18.0))
+                .text_color(move || theme().muted_foreground)
+                .select_text(),
+        )
+        .child(when(
+            {
+                let download_url = download_url.clone();
+                move || download_url.is_some()
+            },
+            move || {
+                let url = download_url.clone();
+                Button::new(|| tr("Download update", "前往下载页面"))
+                    .test_id("update-download")
+                    .tone(ButtonTone::Outline)
+                    .size(ControlSize::Sm)
+                    .on_press(move || {
+                        let Some(url) = url.clone() else {
+                            return;
+                        };
+                        spawn(async move {
+                            let _ = open_url(url).await;
+                        });
+                    })
+                    .into_element()
+            },
+        ))
+}
+
+fn update_notes(notes: String) -> impl IntoElement {
+    nsh_base::text_view()
+        .test_id("update-notes")
+        .w_full()
+        .markdown(move || Some(SharedString::from(notes.clone())))
+        .options(MarkdownOptions {
+            math: false,
+            html: false,
+            ..MarkdownOptions::default()
+        })
+        .text_sm()
+        .line_height(px(21.0))
+        .text_color(move || theme().muted_foreground)
+        .gap_2()
+        .selectable(true)
+        .links(TextViewLinks::Open)
 }

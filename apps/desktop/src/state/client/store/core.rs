@@ -15,9 +15,10 @@ impl Store {
         let clock = signal(Instant::now());
         let update_target = UpdateTarget::discover();
         let update_supported = update_target.is_some();
-        let update_can_install = update_target
+        let update_access = update_target
             .as_ref()
-            .is_some_and(UpdateTarget::can_install);
+            .map(UpdateTarget::access)
+            .unwrap_or(crate::update::InstallAccess::Writable);
         let current_version = update_target
             .as_ref()
             .map(|target| target.version().to_owned())
@@ -87,7 +88,7 @@ impl Store {
                 }),
                 update_info: signal(None),
                 update_target,
-                update_can_install,
+                update_access: signal(update_access),
                 current_version,
                 folder_drop_preview: signal(None),
                 folder_drop_leave_gen: std::cell::Cell::new(0),
@@ -590,8 +591,37 @@ impl Store {
         self.inner.with(|inner| inner.current_version.clone())
     }
 
+    pub fn update_access(&self) -> crate::update::InstallAccess {
+        self.inner.with(|inner| inner.update_access.get())
+    }
+
     pub fn update_can_install(&self) -> bool {
-        self.inner.with(|inner| inner.update_can_install)
+        self.update_access().is_writable()
+    }
+
+    pub fn update_download_url(&self) -> Option<String> {
+        self.inner.with(|inner| {
+            inner
+                .update_target
+                .as_ref()
+                .and_then(UpdateTarget::download_url)
+        })
+    }
+
+    /// Re-probes the install location; permissions and mount state can change
+    /// while the app is running.
+    pub fn refresh_update_access(&self) {
+        let access = self.inner.with(|inner| {
+            inner
+                .update_target
+                .as_ref()
+                .map(UpdateTarget::access)
+                .unwrap_or(crate::update::InstallAccess::Writable)
+        });
+        let signal = self.inner.with(|inner| inner.update_access);
+        if signal.with_untracked(|current| current != &access) {
+            signal.set(access);
+        }
     }
 
     pub fn has_running_sessions(&self) -> bool {
@@ -617,6 +647,7 @@ impl Store {
         let Some(target) = self.inner.with(|inner| inner.update_target.clone()) else {
             return;
         };
+        self.refresh_update_access();
         let phase = self.update_phase_signal();
         if phase.get().is_busy() {
             return;
@@ -667,6 +698,7 @@ impl Store {
         let Some(target) = self.inner.with(|inner| inner.update_target.clone()) else {
             return;
         };
+        self.refresh_update_access();
         if !self.update_can_install() {
             phase.set(UpdatePhase::Failed(
                 "the app's location is not writable".to_owned(),
