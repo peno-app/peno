@@ -351,4 +351,105 @@ fn claude_allow_for_session_applies_suggestion_and_updates_permission_selector()
         }),
         "updatedPermissions log: {logged}"
     );
+
+    // The live CLI process itself switches mode, so the next write needs no approval.
+    app.type_text(input_selector(), "please write note.txt again")
+        .unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_until(
+        "second write auto-approved in the live process",
+        std::time::Duration::from_secs(15),
+        |screen| screen.count("Created note.txt.").unwrap_or(0) >= 2,
+    )
+    .unwrap();
+    assert!(
+        app.screen()
+            .texts()
+            .iter()
+            .all(|text| *text != "Approval required"),
+        "live CLI mode should skip the second approval: {:?}",
+        app.screen().texts()
+    );
+}
+
+#[test]
+fn claude_always_allow_mode_persists_across_restart() {
+    use nsh_app_peno::App;
+    use nsh_core::prelude::*;
+    use nsh_engine::EngineConfig;
+
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let root = temp_dir("claude-allow-persist");
+    let state_dir = root.path().join("state");
+    let project = root.path().join("project");
+    let log1 = root.path().join("one.log");
+    let log2 = root.path().join("two.log");
+    std::fs::create_dir_all(&state_dir).unwrap();
+    std::fs::create_dir_all(&project).unwrap();
+    configure_fake_agents();
+    unsafe {
+        std::env::set_var("NSH_GIT_BIN", fake_git());
+        std::env::remove_var("NSH_PENO_NO_STATE");
+        std::env::set_var("NSH_PENO_HOME", &state_dir);
+        std::env::set_var("NSH_FAKE_CLAUDE_LOG", &log1);
+    }
+    let start = |log: &std::path::Path| {
+        unsafe {
+            std::env::set_var("NSH_FAKE_CLAUDE_LOG", log);
+        }
+        let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+        config.viewport = Size {
+            width: px(1180.0),
+            height: px(780.0),
+        };
+        config.data_dir = Some(state_dir.clone());
+        prepare_desktop_engine_config(&mut config);
+        Headless::start(config).expect("start headless app")
+    };
+
+    {
+        let mut app = start(&log1);
+        app.on_open_dialog(vec![project.clone()]).unwrap();
+        app.wait_for("Open Folder").unwrap();
+        app.press("Open Folder").unwrap();
+        app.wait_for("New Session").unwrap();
+        app.press("id:permission-select").unwrap();
+        app.wait_for("id:permission-option-ask").unwrap();
+        app.press("id:permission-option-ask").unwrap();
+        app.wait_for("Permissions: Default permissions").unwrap();
+        app.type_text(input_selector(), "please write note.txt")
+            .unwrap();
+        app.submit(input_selector()).unwrap();
+        app.wait_for("Approval required").unwrap();
+        app.press("Always Allow for Session").unwrap();
+        app.wait_for("Created note.txt.").unwrap();
+        app.wait_for("Permissions: Auto accept edits").unwrap();
+    }
+    wait_for_state_text(&state_dir, "\"permission_mode\": \"accept-edits\"");
+
+    peno_daemon::local::shutdown_blocking(&state_dir);
+    let mut app = start(&log2);
+    app.wait_for("Permissions: Auto accept edits").unwrap();
+    app.type_text(input_selector(), "please write note.txt again")
+        .unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Created note.txt.").unwrap();
+    assert!(
+        app.screen()
+            .texts()
+            .iter()
+            .all(|text| *text != "Approval required"),
+        "restored accept-edits should skip approval: {:?}",
+        app.screen().texts()
+    );
+    let logged = std::fs::read_to_string(&log2).unwrap_or_default();
+    let first = logged.lines().next().unwrap_or("");
+    assert!(
+        first.contains("--resume") && first.contains("--permission-mode"),
+        "resume argv: {first}"
+    );
+    assert!(
+        first.contains("acceptEdits"),
+        "resumed CLI launches with acceptEdits: {first}"
+    );
 }

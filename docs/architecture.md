@@ -458,8 +458,9 @@ native Full-access mode, preserving the legacy fallback).
 
 "Always Allow for Session" on a Claude approval forwards the CLI's
 `permission_suggestions` as `updatedPermissions`; a session-scoped `setMode` suggestion
-(for example `acceptEdits` after a Write request) updates the session mode and therefore the
-permission selector and mobile options in sync with the CLI.
+(for example `acceptEdits` after a Write request) updates the live CLI mode, the persisted session
+permission mode and therefore the desktop selector and mobile options in sync. Resuming the
+session launches the CLI with the persisted mode.
 
 Claude and Codex apply the mode when a process starts, and also switch it live while the process
 is running: Claude sends `control_request(set_permission_mode)` and Codex sends
