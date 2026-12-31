@@ -13,8 +13,6 @@ pub(crate) mod test_support;
 pub mod ui;
 pub mod update;
 
-use nsh_core::desktop::{Backdrop, TitleBarOptions, TitleBarStyle, WindowAttributes, WindowKind};
-use nsh_core::platform::Os;
 use nsh_core::prelude::*;
 
 /// The app's UI set (`nsh.json` `"rust"`): what `App.tsx` imports from
@@ -28,30 +26,6 @@ fn native(registry: &mut Registry) {
         .register::<ui::AboutTab>();
     bridge::register(registry);
     registry.assets(assets!());
-}
-
-fn window_chrome(kind: WindowKind) -> WindowAttributes {
-    let mut bar = TitleBarOptions::default();
-    bar.style = TitleBarStyle::Hidden;
-    bar.height = Some(px(48.0));
-    let mut attributes = WindowAttributes::default();
-    // Transparent Win32 windows lose their frame, shadow and caption buttons.
-    // The traffic-light offset would also shrink their hit area on Windows.
-    let platform = os();
-    attributes.transparent = Some(platform != Os::Windows);
-    if platform == Os::MacOs {
-        let dialog = kind == WindowKind::Dialog;
-        bar.controls_offset = Some(Point {
-            // Center the 60 pt traffic lights in the main window's 76 pt rail.
-            x: px(if dialog { 17.0 } else { 8.0 }),
-            y: px(17.0),
-        });
-        if dialog {
-            attributes.backdrop = Some(Backdrop::Sidebar);
-        }
-    }
-    attributes.title_bar = Some(bar);
-    attributes
 }
 
 /// The window content not yet ported to TSX. Owns the client store.

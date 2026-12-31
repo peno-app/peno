@@ -101,10 +101,6 @@ pub(crate) fn brand_accent() -> AdaptiveColor {
     token_color("brand-accent", ORANGE)
 }
 
-pub(crate) fn nav_selected_bg() -> AdaptiveColor {
-    token_color("nav-selected-bg", theme().secondary)
-}
-
 pub(crate) fn settings_nav_bg() -> AdaptiveColor {
     token_color("settings-nav-bg", theme().muted)
 }

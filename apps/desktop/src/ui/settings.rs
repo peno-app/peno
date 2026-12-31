@@ -5,11 +5,8 @@ mod about;
 mod agents;
 pub(super) use about::app_version;
 
-use nsh_base::{SelectItem, tab, tabs, theme, tooltip};
-use nsh_core::element::desktop::title_bar;
+use nsh_base::{SelectItem, theme, tooltip};
 use nsh_core::element::{Input, input};
-use nsh_core::geometry::Axis;
-use nsh_core::platform::Os;
 use nsh_core::prelude::*;
 
 use super::controls::{
@@ -21,12 +18,12 @@ use super::labels::{effort_label, permission_mode_description, permission_mode_l
 use super::theme as palette;
 use crate::agent::events::ModelInfo;
 use crate::agent::provider::ProviderKind;
-use crate::i18n::{LanguagePreference, tr};
-use crate::state::{AgentStatus, SettingsTab, Store, ThemePreference};
+use crate::i18n::tr;
+use crate::state::{AgentStatus, Store};
 
 pub(super) const CARD_RADIUS: f32 = 16.0;
 
-use super::controls::{CHECK_ICON, CLOSE_ICON};
+use super::controls::CLOSE_ICON;
 
 /// The Agents settings tab (not yet ported to TSX).
 #[component]
