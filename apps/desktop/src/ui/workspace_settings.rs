@@ -26,7 +26,7 @@ pub fn workspace_settings(store: Store, workspace: WorkspaceModel) -> impl IntoE
     let name = move || workspace_display_name(&workspace);
     let path = move || workspace.path.get().to_string();
     let card = view().test_id("workspace-settings-card")
-        .w(px(704.0)).max_w(relative(0.94)).h(px(620.0)).max_h(relative(0.94))
+        .w(px(704.0)).max_w(relative(0.94)).h(px(732.0)).max_h(relative(0.94))
         .rounded(px(22.0)).border_curve(BorderCurve::Continuous).border_1()
         .border_color(move || theme().border).bg(move || theme().card).text_color(move || theme().foreground)
         .shadow_lg().flex_col().overflow_hidden()
