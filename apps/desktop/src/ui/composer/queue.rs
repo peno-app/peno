@@ -2,9 +2,9 @@
 
 use super::*;
 use crate::agent::provider::ProviderKind;
-use nsh_core::keymap::{OverFocused, When};
 use crate::state::SendOutcome;
 use crate::ui::controls::{EDIT_ICON, REMOVE_ICON};
+use nsh_core::keymap::{OverFocused, When};
 use peno_daemon::state::{FallbackReason, QueuedPromptSnapshot};
 
 pub(super) fn outcome_notice(outcome: &SendOutcome) -> Option<String> {

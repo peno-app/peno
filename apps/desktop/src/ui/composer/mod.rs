@@ -28,9 +28,9 @@ use nsh_base::tooltip;
 use nsh_base::{PopoverEvent, SelectEntry, SelectItem, button, popover};
 use nsh_core::AccessibilityValue;
 use nsh_core::Checked;
-use nsh_core::keymap::{OverFocused, When};
 use nsh_core::LiveRegion;
 use nsh_core::element::{ImageSrc, input, svg};
+use nsh_core::keymap::{OverFocused, When};
 use nsh_core::picker::PickedStatus;
 use nsh_core::prelude::*;
 
@@ -47,8 +47,8 @@ use crate::state::workspace_drop::{
 };
 use crate::state::{
     BranchBlocker, BranchChoices, BranchRow, BranchSwitchError, BranchTarget, FollowUpBehavior,
-    SendMode, GitCheckout, GitOperation, PendingPermission, PermissionDecision, PermissionKind, SessionMeta,
-    SessionModel, SessionStats, SessionStatus, Store, WorkspaceModel, WorktreeStatus,
+    GitCheckout, GitOperation, PendingPermission, PermissionDecision, PermissionKind, SendMode,
+    SessionMeta, SessionModel, SessionStats, SessionStatus, Store, WorkspaceModel, WorktreeStatus,
     branch_choices,
 };
 use crate::ui::controls::{
