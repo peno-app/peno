@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::agent::events::{EffortOption, ModelInfo};
+use crate::state::model_log::ModelLog;
 use std::collections::{BTreeMap, HashMap};
 
 pub const STATE_FILE: &str = "state.json";
@@ -199,6 +200,9 @@ pub enum PersistedSession {
         /// Cached one-line preview of the latest message for phone lists.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         preview: Option<String>,
+        /// Model-switch dividers, which provider transcripts do not record.
+        #[serde(default, skip_serializing_if = "ModelLog::is_empty")]
+        model_log: ModelLog,
     },
 }
 
@@ -223,6 +227,7 @@ impl PersistedSession {
             bot_id: None,
             bot_home: false,
             preview: None,
+            model_log: ModelLog::default(),
         }
     }
 
@@ -443,6 +448,20 @@ impl PersistedSession {
         match self {
             PersistedSession::Legacy(_) => false,
             PersistedSession::Detailed { bot_home, .. } => *bot_home,
+        }
+    }
+
+    pub fn with_model_log(mut self, log: ModelLog) -> Self {
+        if let PersistedSession::Detailed { model_log, .. } = &mut self {
+            *model_log = log;
+        }
+        self
+    }
+
+    pub fn model_log(&self) -> ModelLog {
+        match self {
+            PersistedSession::Legacy(_) => ModelLog::default(),
+            PersistedSession::Detailed { model_log, .. } => model_log.clone(),
         }
     }
 

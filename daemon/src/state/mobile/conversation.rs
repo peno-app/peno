@@ -82,6 +82,7 @@ pub(super) fn build_message(
             .note
             .as_deref()
             .is_some_and(|note| !note.trim().is_empty()),
+        ItemData::ModelSwitch { .. } => true,
     };
     if !included {
         return Built::Skip;
@@ -183,6 +184,15 @@ pub(super) fn build_message(
                 },
             }
         }
+        ItemData::ModelSwitch { from, to } => Message::Notice {
+            id,
+            text: clipped(
+                &peno_chat_presentation::model_switch_notice(from, to),
+                remaining,
+                truncated,
+            ),
+            tone: NoticeTone::Info,
+        },
     };
     Built::Message(message)
 }

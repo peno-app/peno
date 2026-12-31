@@ -169,6 +169,7 @@ impl Store {
                                                     .with_bot_id(meta.bot_id)
                                                     .with_bot_home(meta.bot_home)
                                                     .with_preview(meta.last_message_preview.clone())
+                                                    .with_model_log(meta.model_log.clone())
                                             })
                                         })
                                     })

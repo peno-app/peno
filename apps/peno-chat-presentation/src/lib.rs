@@ -13,6 +13,25 @@ pub use labels::{
 use peno_protocol::app::ToolStatus;
 pub use rules::fallback_model_effort;
 
+/// Invisible prefix that turns a phone `notice` into a model-switch divider.
+/// The wire shape stays a plain notice, so older phones show `A → B`.
+const MODEL_SWITCH_MARK: &str = "\u{2063}\u{2063}";
+
+/// Visible label of a model switch, shared by both clients.
+pub fn model_switch_label(from: &str, to: &str) -> String {
+    format!("{from} → {to}")
+}
+
+/// Phone notice text for a model switch.
+pub fn model_switch_notice(from: &str, to: &str) -> String {
+    format!("{MODEL_SWITCH_MARK}{}", model_switch_label(from, to))
+}
+
+/// The divider label when `text` is a model-switch notice.
+pub fn parse_model_switch_notice(text: &str) -> Option<&str> {
+    text.strip_prefix(MODEL_SWITCH_MARK)
+}
+
 /// Recent steps that remain visible when a live group is folded manually.
 pub const PREVIEW_STEPS: usize = 2;
 

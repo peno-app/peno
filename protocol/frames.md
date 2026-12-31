@@ -404,7 +404,9 @@ reflects the live desktop list even after the selected pairing reconnects.
 
 `conversation` carries structured messages (`user`, `assistant` with `streaming`, `thinking` with
 `streaming`/`duration_ms`, `tool` with `name`/`summary`/`status`/optional bounded `output`,
-`notice` with `tone`), the single pending `interaction` (currently
+`notice` with `tone`; a model-switch divider is an `info` notice whose text is two U+2063
+characters followed by `old → new`, which current phones draw as a divider and older phones show
+as that text), the single pending `interaction` (currently
 `{"type":"approval","request_id","tool","summary"}` or null), `queued` entries waiting for the
 next turn as `{id, text}` objects (optional `attachment_count` when nonzero; `text` is the
 display text or attachment names, shared desktop/phone queue), optional `queue_paused: true` when

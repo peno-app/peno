@@ -109,6 +109,12 @@ pub enum Item {
         id: ItemId,
         summary: TurnSummary,
     },
+    /// Divider above the first message sent with another model.
+    ModelSwitch {
+        id: ItemId,
+        from: String,
+        to: String,
+    },
 }
 
 impl Item {
@@ -119,7 +125,8 @@ impl Item {
             | Item::Thinking { id, .. }
             | Item::Tool { id, .. }
             | Item::Notice { id, .. }
-            | Item::TurnResult { id, .. } => *id,
+            | Item::TurnResult { id, .. }
+            | Item::ModelSwitch { id, .. } => *id,
         }
     }
 
@@ -279,6 +286,13 @@ impl Reducer {
     fn alloc(&mut self) -> ItemId {
         self.next_id += 1;
         self.next_id
+    }
+
+    /// A model-switch divider with a fresh id. Live sends append it; history
+    /// replay inserts it above its anchoring message.
+    pub fn model_switch_item(&mut self, from: String, to: String) -> Item {
+        let id = self.alloc();
+        Item::ModelSwitch { id, from, to }
     }
 
     /// Record the session id when restoring a history session.

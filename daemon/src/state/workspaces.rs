@@ -230,6 +230,10 @@ impl Store {
                         .meta
                         .update(|meta| meta.automation_id = Some(automation_id));
                 }
+                entry
+                    .model
+                    .meta
+                    .update(|meta| meta.model_log = session.model_log);
                 if session.bot_id.is_some() || session.bot_home {
                     entry.model.meta.update(|meta| {
                         meta.bot_id = session.bot_id;

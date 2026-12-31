@@ -270,14 +270,34 @@ impl Store {
         // bytes up front.
         let (input_attachments, message_attachments) =
             self.resolve_attachments(session_id, &attachments);
+        // A model switched since the last message gets a divider above this one.
+        let hash = super::model_log::text_hash(text);
+        let nth = model.items.with_untracked(|slots| {
+            slots
+                .iter()
+                .filter(|slot| {
+                    slot.data.with_untracked(|data| {
+                        matches!(data, ItemData::User { text, .. }
+                            if super::model_log::text_hash(text) == hash)
+                    })
+                })
+                .count()
+        });
+        let mut divider = None;
+        model.meta.update(|meta| {
+            divider =
+                meta.model_log
+                    .take_divider(meta.model.as_ref(), text, nth, now_unix_millis());
+        });
         // Record the user message in the reducer and show it immediately.
         let changes = self.inner.with(|i| {
-            Some(
-                i.runtime
-                    .get_mut(&session_id)?
-                    .reducer
-                    .user_message_with_attachments(text, message_attachments),
-            )
+            let reducer = &mut i.runtime.get_mut(&session_id)?.reducer;
+            let mut changes: Vec<Change> = divider
+                .map(|divider| Change::Append(reducer.model_switch_item(divider.from, divider.to)))
+                .into_iter()
+                .collect();
+            changes.extend(reducer.user_message_with_attachments(text, message_attachments));
+            Some(changes)
         });
         if let Some(changes) = changes {
             self.apply_changes(model, changes);

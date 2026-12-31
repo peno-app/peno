@@ -628,6 +628,14 @@ An optional daemon setting (`http_proxy`, with optional `http_proxy_bypass`, bot
 the matching proxy environment variables into spawned agent CLI processes. Blank keeps system and
 inherited proxy behavior; loopback always bypasses the explicit proxy.
 
+### Model-switch dividers
+
+The first message sent after a model change gets a divider above it (desktop and phone). Several
+changes collapse into one, and changing back shows none. The first message of a session, effort
+changes, steers and provider-side fallbacks add no divider. Provider transcripts do not record
+dividers, so `state.json` keeps each one per session (`model_log`), anchored to the user message
+below it by text and time; one whose message cannot be found on replay is dropped.
+
 ### Persistence and resync
 
 - Daemon persistence is the authority for session metadata and settings. Provider native history

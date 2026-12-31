@@ -265,6 +265,7 @@ fn item_view(
         ItemData::Tool(_) => 3,
         ItemData::Notice { .. } => 4,
         ItemData::TurnResult(_) => 5,
+        ItemData::ModelSwitch { .. } => 6,
     });
     match kind {
         0 => user_view(slot, store).into_element(),
@@ -272,6 +273,7 @@ fn item_view(
         2 => thinking_view(slot).into_element(),
         3 => tool_view(slot, store).into_element(),
         4 => notice_view(slot).into_element(),
+        6 => model_switch_view(slot).into_element(),
         _ => turn_result_view(slot).into_element(),
     }
 }
@@ -369,7 +371,9 @@ fn pending_assistant_view(session: SessionModel) -> impl IntoElement {
                         ItemData::Assistant { .. }
                         | ItemData::Thinking { .. }
                         | ItemData::Tool(_) => Some(true),
-                        ItemData::Notice { .. } | ItemData::TurnResult(_) => None,
+                        ItemData::Notice { .. }
+                        | ItemData::TurnResult(_)
+                        | ItemData::ModelSwitch { .. } => None,
                     })
                 })
                 .unwrap_or(false)
@@ -982,6 +986,29 @@ fn notice_view(slot: ItemSlot) -> impl IntoElement {
             })
         }),
     )
+}
+
+/// A quiet line across the transcript naming the models switched between.
+fn model_switch_view(slot: ItemSlot) -> impl IntoElement {
+    let label = slot.data.with_untracked(|item| match item {
+        ItemData::ModelSwitch { from, to } => peno_chat_presentation::model_switch_label(from, to),
+        _ => String::new(),
+    });
+    let line = || view().h(px(1.0)).flex_grow(1.0).bg(move || theme().border);
+    view()
+        .w_full()
+        .py(px(8.0))
+        .flex_row()
+        .items_center()
+        .gap(px(12.0))
+        .child(line())
+        .child(
+            text(label)
+                .role(AccessibilityRole::Status)
+                .text_size(px(12.0))
+                .text_color(move || theme().muted_foreground),
+        )
+        .child(line())
 }
 
 fn turn_result_view(slot: ItemSlot) -> impl IntoElement {

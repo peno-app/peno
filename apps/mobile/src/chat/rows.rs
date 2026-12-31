@@ -799,29 +799,59 @@ fn message_row(row: Memo<Option<Message>>, chat: Chat) -> impl IntoElement {
             Some(MessageKind::Assistant) => assistant(row).into_element(),
             Some(MessageKind::Thinking) => step_row(row, chat, false).into_element(),
             Some(MessageKind::Tool) => step_row(row, chat, true).into_element(),
-            Some(MessageKind::Notice) => text(move || match row.get() {
-                Some(Message::Notice { text, .. }) => text,
-                _ => String::new(),
-            })
-            .selectable(true)
-            .text_sm()
-            .line_height(px(20.))
-            .text_color(move || {
-                row.with(|m| match m {
-                    Some(Message::Notice {
-                        tone: NoticeTone::Warning,
-                        ..
-                    }) => AMBER,
-                    Some(Message::Notice {
-                        tone: NoticeTone::Error,
-                        ..
-                    }) => RED,
-                    _ => MUTED,
-                })
+            Some(MessageKind::Notice) => dynamic(move || match row.with(model_switch) {
+                Some(label) => model_switch_divider(label).into_element(),
+                None => notice(row).into_element(),
             })
             .into_element(),
             None => view().into_element(),
         }))
+}
+
+/// The divider label when this row is a model-switch notice.
+fn model_switch(row: &Option<Message>) -> Option<String> {
+    match row {
+        Some(Message::Notice { text, .. }) => {
+            peno_chat_presentation::parse_model_switch_notice(text).map(str::to_owned)
+        }
+        _ => None,
+    }
+}
+
+fn model_switch_divider(label: String) -> impl IntoElement {
+    let line = || view().h(px(1.)).flex_grow(1.).bg(BORDER);
+    view()
+        .test_id("chat-model-switch")
+        .w_full()
+        .flex_row()
+        .items_center()
+        .gap(px(12.))
+        .child(line())
+        .child(text(label).text_sm().text_color(MUTED))
+        .child(line())
+}
+
+fn notice(row: Memo<Option<Message>>) -> impl IntoElement {
+    text(move || match row.get() {
+        Some(Message::Notice { text, .. }) => text,
+        _ => String::new(),
+    })
+    .selectable(true)
+    .text_sm()
+    .line_height(px(20.))
+    .text_color(move || {
+        row.with(|m| match m {
+            Some(Message::Notice {
+                tone: NoticeTone::Warning,
+                ..
+            }) => AMBER,
+            Some(Message::Notice {
+                tone: NoticeTone::Error,
+                ..
+            }) => RED,
+            _ => MUTED,
+        })
+    })
 }
 
 #[cfg(test)]

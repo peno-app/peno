@@ -274,6 +274,10 @@ pub enum ItemData {
         tone: NoticeTone,
     },
     TurnResult(TurnSummary),
+    ModelSwitch {
+        from: String,
+        to: String,
+    },
 }
 
 /// An image shown large in the full-window viewer.

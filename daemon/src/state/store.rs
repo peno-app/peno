@@ -261,6 +261,7 @@ fn restored_session(session: persist::PersistedSession) -> RestoredSession {
             }
         });
     RestoredSession {
+        model_log: session.model_log(),
         kind,
         id: session.id().to_owned(),
         title,
@@ -626,6 +627,10 @@ impl Store {
                     session.archived,
                     false,
                 );
+                entry
+                    .model
+                    .meta
+                    .update(|meta| meta.model_log = session.model_log);
                 if session.bot_id.is_some() || session.bot_home {
                     entry.model.meta.update(|meta| {
                         meta.bot_id = session.bot_id;

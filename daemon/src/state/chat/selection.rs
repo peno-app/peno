@@ -236,6 +236,11 @@ impl Store {
         }
         let chosen_window = chosen.context_window;
         model.meta.update(|m| {
+            if m.started
+                && let Some(from) = m.model.clone()
+            {
+                m.model_log.switching_from(from);
+            }
             m.model = Some(chosen.clone());
             if let Some(window) = chosen_window {
                 m.context_window = Some(window);

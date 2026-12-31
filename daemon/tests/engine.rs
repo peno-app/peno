@@ -2393,3 +2393,104 @@ async fn engine_change_feed_wakes_remote_subscribers_after_mutations() {
     drop(engine);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn model_switch_divider_shows_once_and_survives_a_restart() {
+    use peno_daemon::state::snapshot::{StateSnapshot, TimelineItemData};
+
+    let dir = temp_dir("model-divider");
+    let project = dir.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    let project = std::fs::canonicalize(&project).unwrap();
+    let log = dir.join("fake.log");
+    let _env = configure_fakes(&dir, &log).await;
+    let home = std::env::var_os("HOME");
+    unsafe { std::env::set_var("HOME", dir.path()) };
+    let engine = peno_daemon::local::spawn_background(dir.to_path_buf()).unwrap();
+    let endpoint = wait_endpoint(&dir).await;
+    let (_, session_id) = open_session(&endpoint, &project, None).await;
+    let timeline = |snapshot: &StateSnapshot| -> Vec<String> {
+        snapshot
+            .sessions
+            .iter()
+            .flat_map(|session| &session.items)
+            .filter_map(|item| match &item.data {
+                TimelineItemData::User { text, .. } => Some(text.clone()),
+                TimelineItemData::ModelSwitch { from, to } => Some(format!("{from}>{to}")),
+                _ => None,
+            })
+            .collect()
+    };
+    let idle_with = |expected: usize| {
+        move |snapshot: &StateSnapshot| {
+            timeline(snapshot).len() == expected
+                && snapshot
+                    .sessions
+                    .iter()
+                    .all(|session| session.meta.status == peno_daemon::state::SessionStatus::Idle)
+        }
+    };
+    let select = |id: &str| json!({ "session": session_id, "model": { "id": id, "name": id } });
+
+    // Choosing a model before the first message is not a switch.
+    call(&endpoint, "set_session_model", select("sonnet")).await;
+    call(&endpoint, "send_composer", json!({ "draft": draft("one") })).await;
+    wait_snapshot(&endpoint, Duration::from_secs(10), idle_with(1)).await;
+
+    // Switching away and back leaves no divider; several switches leave one.
+    call(&endpoint, "set_session_model", select("opus")).await;
+    call(&endpoint, "set_session_model", select("sonnet")).await;
+    call(&endpoint, "send_composer", json!({ "draft": draft("two") })).await;
+    wait_snapshot(&endpoint, Duration::from_secs(10), idle_with(2)).await;
+    call(&endpoint, "set_session_model", select("haiku")).await;
+    call(&endpoint, "set_session_model", select("opus")).await;
+    call(
+        &endpoint,
+        "send_composer",
+        json!({ "draft": draft("three") }),
+    )
+    .await;
+    let live = wait_snapshot(&endpoint, Duration::from_secs(10), idle_with(4)).await;
+    let expected = ["one", "two", "sonnet>opus", "three"];
+    assert_eq!(timeline(&live), expected);
+
+    // The transcript records no switches; the daemon puts the divider back.
+    let transcript = peno_daemon::agent::claude::history::transcript_path(
+        &project,
+        "11111111-2222-4333-8444-555555555555",
+    )
+    .unwrap();
+    std::fs::create_dir_all(transcript.parent().unwrap()).unwrap();
+    let lines: String = ["one", "two", "three"]
+        .iter()
+        .map(|text| {
+            format!(
+                "{}\n",
+                json!({ "type": "user", "message": { "role": "user", "content": text } })
+            )
+        })
+        .collect();
+    std::fs::write(&transcript, lines).unwrap();
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    drop(engine);
+    let _ = std::fs::remove_file(dir.join("endpoint.json"));
+    let engine = peno_daemon::local::spawn_background(dir.to_path_buf()).unwrap();
+    let endpoint = wait_endpoint(&dir).await;
+    let restored = wait_snapshot(&endpoint, Duration::from_secs(5), |snapshot| {
+        !snapshot.sessions.is_empty()
+    })
+    .await;
+    call(
+        &endpoint,
+        "select_in_workspace",
+        json!({ "workspace": restored.workspaces[0].id, "session": restored.sessions[0].id }),
+    )
+    .await;
+    let replayed = wait_snapshot(&endpoint, Duration::from_secs(10), idle_with(4)).await;
+    assert_eq!(timeline(&replayed), expected);
+    drop(engine);
+    match home {
+        Some(home) => unsafe { std::env::set_var("HOME", home) },
+        None => unsafe { std::env::remove_var("HOME") },
+    }
+}

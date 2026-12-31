@@ -184,6 +184,7 @@ impl Store {
                 title_source,
                 title_stage,
                 status: SessionStatus::Idle,
+                model_log: Default::default(),
                 provider: kind,
                 session_id: session_id.clone(),
                 started,
@@ -502,7 +503,7 @@ impl Store {
         }
         crate::compat::mark_dirty();
         let Some(LoadedHistory {
-            reducer: replayed,
+            reducer: mut replayed,
             items,
             usage,
         }) = loaded
@@ -533,6 +534,19 @@ impl Store {
         } else {
             items
         };
+        let mut items = items;
+        // Dividers already shown live must not be replayed a second time.
+        let live = model.items.with_untracked(|list| {
+            list.iter()
+                .filter(|slot| {
+                    slot.data
+                        .with_untracked(|data| matches!(data, ItemData::ModelSwitch { .. }))
+                })
+                .count()
+        });
+        let dividers = model.meta.get_untracked().model_log.dividers;
+        let saved = dividers.len().saturating_sub(live);
+        super::model_log::restore_dividers(&mut items, &mut replayed, &dividers[..saved]);
         let slots: Vec<ItemSlot> = self.owner.run(|| {
             items
                 .into_iter()

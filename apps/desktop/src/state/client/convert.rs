@@ -132,5 +132,6 @@ pub(super) fn convert_item_data(data: DaemonTimelineItemData, base: Instant) -> 
         DaemonTimelineItemData::Tool(tool) => ItemData::Tool(tool),
         DaemonTimelineItemData::Notice { text, tone } => ItemData::Notice { text, tone },
         DaemonTimelineItemData::TurnResult(summary) => ItemData::TurnResult(summary),
+        DaemonTimelineItemData::ModelSwitch { from, to } => ItemData::ModelSwitch { from, to },
     }
 }

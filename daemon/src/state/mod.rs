@@ -33,6 +33,7 @@ mod workspaces;
 pub mod composer;
 pub mod git;
 pub(crate) mod mobile;
+mod model_log;
 pub mod skills;
 
 mod store;

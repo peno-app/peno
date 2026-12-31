@@ -143,6 +143,10 @@ pub enum TimelineItemData {
         tone: NoticeTone,
     },
     TurnResult(TurnSummary),
+    ModelSwitch {
+        from: String,
+        to: String,
+    },
 }
 
 fn ago_ms(instant: Instant) -> u64 {
@@ -178,6 +182,10 @@ fn timeline_data(data: &ItemData) -> TimelineItemData {
             tone: *tone,
         },
         ItemData::TurnResult(summary) => TimelineItemData::TurnResult(summary.clone()),
+        ItemData::ModelSwitch { from, to } => TimelineItemData::ModelSwitch {
+            from: from.clone(),
+            to: to.clone(),
+        },
     }
 }
 

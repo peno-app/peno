@@ -344,6 +344,8 @@ pub(super) struct FinishedTurnMetrics {
 /// Session-level metadata (read by the sidebar, header and composer).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SessionMeta {
+    /// Pending and past model-switch dividers.
+    pub model_log: super::model_log::ModelLog,
     pub title: String,
     /// Where the displayed title came from (guards history reload and renaming).
     pub title_source: TitleSource,
@@ -411,6 +413,10 @@ pub enum ItemData {
         tone: NoticeTone,
     },
     TurnResult(TurnSummary),
+    ModelSwitch {
+        from: String,
+        to: String,
+    },
 }
 
 /// Compact preview text for list rows, shared by persistence and mobile views.
@@ -445,6 +451,7 @@ impl ItemData {
             Item::Tool { tool, .. } => ItemData::Tool(tool),
             Item::Notice { text, tone, .. } => ItemData::Notice { text, tone },
             Item::TurnResult { summary, .. } => ItemData::TurnResult(summary),
+            Item::ModelSwitch { from, to, .. } => ItemData::ModelSwitch { from, to },
         }
     }
 }
@@ -615,6 +622,7 @@ pub struct SessionEntry {
 /// A saved session being restored into a workspace.
 #[derive(Debug, Clone)]
 pub(crate) struct RestoredSession {
+    pub model_log: super::model_log::ModelLog,
     pub(super) kind: ProviderKind,
     pub(super) id: String,
     pub(super) title: Option<String>,

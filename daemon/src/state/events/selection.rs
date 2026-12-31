@@ -242,6 +242,11 @@ impl Store {
             return false;
         };
         model.meta.update(|m| {
+            // If a message already went out under a divider naming the rejected
+            // model, the next one shows the way back.
+            if m.started {
+                m.model_log.switching_from(requested.clone());
+            }
             m.model = previous.model;
             m.context_window = previous.context_window;
         });
