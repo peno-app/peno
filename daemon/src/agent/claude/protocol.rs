@@ -16,6 +16,8 @@ pub struct PermissionRequest {
     pub input: Value,
     pub description: Option<String>,
     pub tool_use_id: Option<String>,
+    /// Permission updates suggested by the CLI (for example `setMode`).
+    pub permission_suggestions: Vec<Value>,
 }
 
 /// End of a turn (the `result` frame).
@@ -254,6 +256,11 @@ fn parse_control_request(value: &Value) -> Event {
             input: request.get("input").cloned().unwrap_or_else(|| json!({})),
             description: str_of(request.get("description")),
             tool_use_id: str_of(request.get("tool_use_id")),
+            permission_suggestions: request
+                .get("permission_suggestions")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default(),
         }),
         _ => Event::Unknown,
     }
@@ -518,6 +525,27 @@ pub fn allow_response(request_id: &str, input: &Value) -> Value {
     })
 }
 
+/// Allow a tool call and apply the CLI's suggested permission updates (for
+/// example switching the session to `acceptEdits`) for the rest of the session.
+pub fn allow_response_with_permissions(
+    request_id: &str,
+    input: &Value,
+    updated_permissions: &[Value],
+) -> Value {
+    json!({
+        "type": "control_response",
+        "response": {
+            "subtype": "success",
+            "request_id": request_id,
+            "response": {
+                "behavior": "allow",
+                "updatedInput": input,
+                "updatedPermissions": updated_permissions
+            }
+        }
+    })
+}
+
 /// Deny a tool call.
 pub fn deny_response(request_id: &str, message: &str) -> Value {
     json!({
@@ -647,6 +675,24 @@ mod tests {
         assert!(!request.request_id.is_empty());
         assert!(request.input.get("file_path").is_some());
         assert!(request.tool_use_id.is_some());
+        assert_eq!(
+            request.permission_suggestions,
+            vec![json!({"type": "setMode", "mode": "acceptEdits", "destination": "session"})]
+        );
+    }
+
+    #[test]
+    fn allow_response_with_permissions_echoes_session_updates() {
+        let input = json!({"file_path": "/tmp/note.txt"});
+        let suggestions =
+            vec![json!({"type": "setMode", "mode": "acceptEdits", "destination": "session"})];
+        let response = allow_response_with_permissions("req-1", &input, &suggestions);
+        assert_eq!(response["response"]["response"]["behavior"], "allow");
+        assert_eq!(response["response"]["response"]["updatedInput"], input);
+        assert_eq!(
+            response["response"]["response"]["updatedPermissions"],
+            json!(suggestions)
+        );
     }
 
     #[test]

@@ -316,3 +316,39 @@ fn claude_questions_render_options_and_answer_through_updated_input() {
         "declined question log: {after}"
     );
 }
+
+#[test]
+fn claude_allow_for_session_applies_suggestion_and_updates_permission_selector() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _project, log) = start_app("claude-allow-session");
+
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+
+    // Ask mode shows the approval bar for the Write tool.
+    app.press("id:permission-select").unwrap();
+    app.wait_for("id:permission-option-ask").unwrap();
+    app.press("id:permission-option-ask").unwrap();
+    app.wait_for("Permissions: Default permissions").unwrap();
+    app.type_text(input_selector(), "please write note.txt")
+        .unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Approval required").unwrap();
+    app.press("Always Allow for Session").unwrap();
+    app.wait_for("Created note.txt.").unwrap();
+
+    // The CLI's session-scoped setMode suggestion updates both the live CLI
+    // and the composer's permission selector.
+    app.wait_for("Permissions: Auto accept edits").unwrap();
+    let logged = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(
+        logged.lines().any(|line| {
+            line.contains("\"updatedPermissions\"")
+                && line.contains("\"setMode\"")
+                && line.contains("\"acceptEdits\"")
+                && line.contains("\"destination\": \"session\"")
+        }),
+        "updatedPermissions log: {logged}"
+    );
+}

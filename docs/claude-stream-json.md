@@ -71,6 +71,10 @@ Answer a permission request (the `response` value is the Agent SDK's `Permission
 
 - `updatedInput` must be sent back (usually `request.input` verbatim); omitting it may cause the
   CLI to reject the call.
+- "Allow for session" sends the request's `permission_suggestions` back as
+  `updatedPermissions` alongside `behavior: "allow"`. A session-scoped `setMode` suggestion (for
+  example `acceptEdits` for a Write request) changes the CLI's live permission mode, so the daemon
+  applies the same mode to the session metadata and composer selector.
 - Both `allow` and `deny` were verified against the real CLI: after a deny, the `user/tool_result`
   frame carries the denial message, the agent wraps up, and a `result` frame follows.
 

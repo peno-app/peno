@@ -362,10 +362,14 @@ def tool_turn(tool_use_id, auto_approved=False):
                 "input": {"file_path": "/example/project/note.txt", "content": "banana"},
                 "description": "note.txt",
                 "tool_use_id": tool_use_id,
+                "permission_suggestions": [
+                    {"type": "setMode", "mode": "acceptEdits", "destination": "session"}
+                ],
             },
         }
     )
     # wait for the approval response
+    global CURRENT_PERMISSION_MODE
     allowed = None
     while True:
         line = next_raw_line()
@@ -379,7 +383,21 @@ def tool_turn(tool_use_id, auto_approved=False):
         except Exception:
             continue
         if msg.get("type") == "control_response" and msg.get("response", {}).get("request_id") == request_id:
-            allowed = msg["response"].get("response", {}).get("behavior") == "allow"
+            result = msg["response"].get("response", {})
+            allowed = result.get("behavior") == "allow"
+            updates = result.get("updatedPermissions") or []
+            log = os.environ.get("NSH_FAKE_CLAUDE_LOG")
+            if log and updates:
+                with open(log, "a") as file:
+                    file.write(json.dumps({"updatedPermissions": updates}) + "\n")
+            for update in updates:
+                if (
+                    isinstance(update, dict)
+                    and update.get("type") == "setMode"
+                    and update.get("destination") == "session"
+                    and update.get("mode")
+                ):
+                    CURRENT_PERMISSION_MODE = update["mode"]
             break
     if allowed:
         result_text = "File created successfully at: /example/project/note.txt"

@@ -308,6 +308,7 @@ impl Store {
                             always: false,
                             selected: None,
                             message: "The user stopped this turn.",
+                            permission_suggestions: &[],
                         })
                     {
                         process.send_line(line);

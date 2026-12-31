@@ -277,6 +277,7 @@ impl CodexAdapter {
                     description,
                     tool_use_id,
                     options: Vec::new(),
+                    permission_suggestions: Vec::new(),
                 }]
             }
             "item/fileChange/requestApproval" => {
@@ -293,6 +294,7 @@ impl CodexAdapter {
                     description,
                     tool_use_id,
                     options: Vec::new(),
+                    permission_suggestions: Vec::new(),
                 }]
             }
             "item/tool/requestUserInput" | "tool/requestUserInput" => {

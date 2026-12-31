@@ -105,6 +105,7 @@ impl AcpAdapter {
             description,
             tool_use_id,
             options,
+            permission_suggestions: Vec::new(),
         });
         events
     }

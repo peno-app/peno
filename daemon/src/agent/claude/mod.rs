@@ -14,8 +14,8 @@ use super::events::{
     AttachmentKind, EffortOption, EffortState, InputAttachment, ModelInfo, PermissionMode,
 };
 use super::provider::{
-    LoadedHistory, Provider, ProviderKind, QuestionAnswer, SessionAdapter, SteerMode,
-    TitleInvocation,
+    LoadedHistory, PermissionAnswer, Provider, ProviderKind, QuestionAnswer, SessionAdapter,
+    SteerMode, TitleInvocation,
 };
 use adapter::ClaudeAdapter;
 
@@ -147,6 +147,10 @@ impl Provider for ClaudeProvider {
         PERMISSION_MODES
     }
 
+    fn permission_mode_from_agent_id(&self, id: &str) -> Option<PermissionMode> {
+        permission_mode_from_agent(id)
+    }
+
     fn switches_permission_mode_live(&self) -> bool {
         true
     }
@@ -214,6 +218,21 @@ impl Provider for ClaudeProvider {
         _effort: Option<&str>,
     ) -> Option<String> {
         Some(encode(&claude_message(text, attachments, Some("now"))))
+    }
+
+    fn permission_line(&self, answer: &PermissionAnswer<'_>) -> Option<String> {
+        if answer.allow {
+            if answer.always && !answer.permission_suggestions.is_empty() {
+                return Some(encode(&protocol::allow_response_with_permissions(
+                    answer.request_id,
+                    answer.input,
+                    answer.permission_suggestions,
+                )));
+            }
+            self.allow_line(answer.request_id, answer.raw_id, answer.input)
+        } else {
+            self.deny_line(answer.request_id, answer.raw_id, answer.message)
+        }
     }
 
     fn allow_line(

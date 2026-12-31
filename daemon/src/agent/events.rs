@@ -474,6 +474,9 @@ pub enum AgentEvent {
         /// Options offered by the provider (ACP); empty for providers with a
         /// fixed allow/deny protocol.
         options: Vec<PermissionOption>,
+        /// Provider-suggested permission updates to apply when the user allows
+        /// for the session (Claude `permission_suggestions`); empty otherwise.
+        permission_suggestions: Vec<Value>,
     },
     /// The provider asks the user one or more multiple-choice questions.
     QuestionRequest {

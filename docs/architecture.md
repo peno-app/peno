@@ -456,6 +456,11 @@ writes roll back to the reported mode with a notice. The host only auto-answers 
 requests for Full access once the agent confirms it (or when the provider does not advertise a
 native Full-access mode, preserving the legacy fallback).
 
+"Always Allow for Session" on a Claude approval forwards the CLI's
+`permission_suggestions` as `updatedPermissions`; a session-scoped `setMode` suggestion
+(for example `acceptEdits` after a Write request) updates the session mode and therefore the
+permission selector and mobile options in sync with the CLI.
+
 Claude and Codex apply the mode when a process starts, and also switch it live while the process
 is running: Claude sends `control_request(set_permission_mode)` and Codex sends
 `thread/settings/update` (`approvalPolicy`, `approvalsReviewer`, `sandboxPolicy`). A successful

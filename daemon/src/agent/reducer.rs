@@ -481,6 +481,7 @@ impl Reducer {
                 description: _,
                 tool_use_id,
                 options: _,
+                permission_suggestions: _,
             } => self.permission_request(request_id, tool_name, input, tool_use_id),
             AgentEvent::QuestionRequest {
                 request_id,

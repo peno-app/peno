@@ -520,6 +520,9 @@ pub struct PendingPermission {
     pub tool_use_id: Option<String>,
     /// Options offered by the provider (ACP) or choices for a question.
     pub options: Vec<PermissionOption>,
+    /// Provider-suggested permission updates applied on "allow for session".
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub permission_suggestions: Vec<Value>,
     /// Whether this prompt is an approval or a question.
     #[serde(default)]
     pub kind: PermissionKind,

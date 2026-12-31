@@ -110,6 +110,24 @@ fn fail_switch(input: FailedSwitch<'_>) -> SwitchFailed {
     }
 }
 
+/// A session-scoped permission-mode change suggested by the provider's
+/// approval request (Claude `permission_suggestions` `setMode`).
+fn suggested_session_mode(
+    provider: &dyn provider::Provider,
+    suggestions: &[Value],
+) -> Option<PermissionMode> {
+    suggestions.iter().rev().find_map(|suggestion| {
+        if suggestion.get("type").and_then(Value::as_str) != Some("setMode") {
+            return None;
+        }
+        if suggestion.get("destination").and_then(Value::as_str) != Some("session") {
+            return None;
+        }
+        let mode = suggestion.get("mode").and_then(Value::as_str)?;
+        provider.permission_mode_from_agent_id(mode)
+    })
+}
+
 /// Reset permission-mode protocol state when a process ends or switches provider.
 pub(super) fn reset_permission_runtime(rt: &mut SessionRuntime) {
     rt.permission_config_id = None;
@@ -270,12 +288,22 @@ impl Store {
         }
         let allow = !matches!(decision, PermissionDecision::Deny);
         let always = decision == PermissionDecision::AllowAlways;
+        let mut synced_mode = None;
         let changes = self.inner.with(|i| {
             let Some(rt) = i.runtime.get_mut(&session_id) else {
                 return Vec::new();
             };
             if always {
                 rt.allowed_tools.insert(pending.tool_name.clone());
+                if let Some(mode) =
+                    suggested_session_mode(rt.provider, &pending.permission_suggestions)
+                {
+                    rt.reported_permission_mode = Some(mode);
+                    if !rt.provider.defers_permission_mode_until_session() {
+                        rt.spawned_permission_mode = Some(mode);
+                    }
+                    synced_mode = Some(mode);
+                }
             }
             if let Some(process) = &rt.process {
                 let line = rt.provider.permission_line(&provider::PermissionAnswer {
@@ -287,6 +315,11 @@ impl Store {
                     always,
                     selected: None,
                     message: "The user declined this action.",
+                    permission_suggestions: if always {
+                        &pending.permission_suggestions
+                    } else {
+                        &[]
+                    },
                 });
                 if let Some(line) = line {
                     process.send_line(line);
@@ -295,6 +328,11 @@ impl Store {
             rt.reducer.permission_decision(&pending.request_id, allow)
         });
         self.apply_changes(model, changes);
+        if let Some(mode) = synced_mode {
+            model.meta.update(|m| m.permission_mode = mode);
+            self.record_session_selection(session_id);
+            self.save_state();
+        }
         model.permission.set(None);
         model.meta.update(|m| {
             if m.status == SessionStatus::WaitingPermission {
@@ -367,6 +405,7 @@ impl Store {
                         always: false,
                         selected: selected.first().map(String::as_str),
                         message: "The user declined this action.",
+                        permission_suggestions: &[],
                     })
                 {
                     process.send_line(line);
@@ -428,6 +467,7 @@ impl Store {
                             input: pending.input.clone(),
                             tool_use_id: pending.tool_use_id.clone(),
                             options: next.options.clone(),
+                            permission_suggestions: Vec::new(),
                             kind: PermissionKind::Question,
                             multi_select: next.multi_select,
                             header: next.header.clone(),
@@ -560,6 +600,7 @@ impl Store {
             description,
             tool_use_id,
             options,
+            permission_suggestions,
         } = event
         else {
             return;
@@ -603,6 +644,7 @@ impl Store {
                         always,
                         selected: None,
                         message: "",
+                        permission_suggestions: &[],
                     })
                 {
                     process.send_line(line);
@@ -628,6 +670,7 @@ impl Store {
             input: input.clone(),
             tool_use_id: tool_use_id.clone(),
             options: options.clone(),
+            permission_suggestions: permission_suggestions.clone(),
             kind: if question {
                 PermissionKind::Question
             } else {
@@ -648,6 +691,7 @@ impl Store {
                 description: description.clone(),
                 tool_use_id: tool_use_id.clone(),
                 options: options.clone(),
+                permission_suggestions: permission_suggestions.clone(),
             },
         );
         self.apply_changes(model, changes);
@@ -731,6 +775,7 @@ impl Store {
             input: input.clone(),
             tool_use_id: tool_use_id.clone(),
             options: first.options.clone(),
+            permission_suggestions: Vec::new(),
             kind: PermissionKind::Question,
             multi_select: first.multi_select,
             header: first.header.clone(),
@@ -1264,6 +1309,43 @@ mod tests {
                 true
             ),
             SwitchFailed::Cleared
+        );
+    }
+
+    #[test]
+    fn session_permission_suggestions_map_to_neutral_mode() {
+        let claude = crate::agent::provider::provider(crate::agent::provider::ProviderKind::Claude);
+        assert_eq!(
+            suggested_session_mode(
+                claude,
+                &[
+                    serde_json::json!({"type": "setMode", "mode": "acceptEdits", "destination": "session"})
+                ]
+            ),
+            Some(PermissionMode::AcceptEdits)
+        );
+        assert_eq!(
+            suggested_session_mode(
+                claude,
+                &[
+                    serde_json::json!({"type": "setMode", "mode": "acceptEdits", "destination": "userSettings"})
+                ]
+            ),
+            None
+        );
+        assert_eq!(
+            suggested_session_mode(
+                claude,
+                &[serde_json::json!({"type": "addRules", "behavior": "allow"})]
+            ),
+            None
+        );
+        assert_eq!(
+            suggested_session_mode(
+                claude,
+                &[serde_json::json!({"type": "setMode", "mode": "auto", "destination": "session"})]
+            ),
+            Some(PermissionMode::Auto)
         );
     }
 }

@@ -238,6 +238,9 @@ pub struct PermissionAnswer<'a> {
     /// Explicitly chosen option id, overriding the allow/always lookup.
     pub selected: Option<&'a str>,
     pub message: &'a str,
+    /// Provider-suggested permission updates applied when allowing for the
+    /// session (empty unless the provider supplied suggestions).
+    pub permission_suggestions: &'a [Value],
 }
 
 /// One question-prompt answer set encoded for a provider.
@@ -318,6 +321,12 @@ pub trait Provider: Send + Sync {
     /// Permission modes this provider offers for a session. Empty hides the
     /// composer's permission selector (e.g. Pi has no approval protocol yet).
     fn permission_modes(&self) -> &'static [PermissionMode];
+
+    /// Map a provider-native permission mode id (for example from an approval's
+    /// permission suggestions) back to the provider-neutral mode.
+    fn permission_mode_from_agent_id(&self, _id: &str) -> Option<PermissionMode> {
+        None
+    }
 
     /// Permission mode for new sessions unless the user picks another.
     fn default_permission_mode(&self) -> PermissionMode {

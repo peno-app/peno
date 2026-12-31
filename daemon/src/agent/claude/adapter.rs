@@ -413,6 +413,7 @@ impl ClaudeAdapter {
             input,
             description,
             tool_use_id,
+            permission_suggestions,
         } = request;
         AgentEvent::PermissionRequest {
             request_id,
@@ -422,6 +423,7 @@ impl ClaudeAdapter {
             description,
             tool_use_id,
             options: Vec::new(),
+            permission_suggestions,
         }
     }
 

@@ -301,6 +301,7 @@ mod tests {
                 always: false,
                 selected: Some("option_1"),
                 message: "",
+                permission_suggestions: &[],
             })
             .unwrap();
         let value: Value = serde_json::from_str(&line).unwrap();
