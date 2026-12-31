@@ -182,6 +182,23 @@ impl CodexAdapter {
                 error: None,
             }];
         }
+        if id.starts_with("settings-update") {
+            if let Some(error) = value.get("error") {
+                let message = error
+                    .get("message")
+                    .and_then(Value::as_str)
+                    .unwrap_or("Codex refused the permission mode change")
+                    .to_owned();
+                return vec![AgentEvent::PermissionModeRequestFailed {
+                    request_id: id.to_owned(),
+                    message: format!("Codex: {message}"),
+                    busy: false,
+                }];
+            }
+            return vec![AgentEvent::PermissionModeRequestSucceeded {
+                request_id: id.to_owned(),
+            }];
+        }
         if let Some(error) = value.get("error") {
             let message = error
                 .get("message")

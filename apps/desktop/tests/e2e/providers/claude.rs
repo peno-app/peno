@@ -41,7 +41,7 @@ fn claude_permission_modes_launch_with_selected_mode() {
         "accept edits argv: {logged}"
     );
 
-    // Auto-review resumes the same session with --permission-mode auto.
+    // Auto-review switches the live process in place without respawning it.
     let before = std::fs::read_to_string(&log).unwrap_or_default().len();
     app.press("id:permission-select").unwrap();
     app.wait_for("id:permission-option-auto").unwrap();
@@ -63,9 +63,68 @@ fn claude_permission_modes_launch_with_selected_mode() {
     let launched = &after[before..];
     assert!(
         launched.lines().any(|line| {
-            line.contains("\"--resume\"") && line.contains("\"--permission-mode\", \"auto\"")
+            line.contains("\"control\": \"set_permission_mode\"")
+                && line.contains("\"mode\": \"auto\"")
         }),
-        "auto-review resume argv: {launched}"
+        "auto-review live switch: {launched}"
+    );
+    assert!(
+        !launched.contains("\"--resume\""),
+        "live permission switch must not respawn Claude: {launched}"
+    );
+}
+
+#[test]
+fn claude_permission_mode_switch_after_sending_takes_effect() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _project, log) = start_app("claude-permission-live");
+
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+
+    // Start in Ask and send a message so the session has a live process.
+    app.press("id:permission-select").unwrap();
+    app.wait_for("id:permission-option-ask").unwrap();
+    app.press("id:permission-option-ask").unwrap();
+    app.wait_for("Permissions: Default permissions").unwrap();
+    app.type_text(input_selector(), "hello").unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Hello, I'm fake claude.").unwrap();
+    app.wait_for("Send").unwrap();
+
+    // Switching to Auto must apply to the running process without a restart.
+    let before = std::fs::read_to_string(&log).unwrap_or_default().len();
+    app.press("id:permission-select").unwrap();
+    app.wait_for("id:permission-option-auto").unwrap();
+    app.press("id:permission-option-auto").unwrap();
+    app.wait_for("Permissions: Auto-review").unwrap();
+
+    app.type_text(input_selector(), "please write note.txt")
+        .unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Created note.txt.").unwrap();
+    app.wait_for("Send").unwrap();
+    assert!(
+        app.screen()
+            .texts()
+            .iter()
+            .all(|text| *text != "Approval required"),
+        "auto-review must approve the write after the live switch: {:?}",
+        app.screen().texts()
+    );
+    let after = std::fs::read_to_string(&log).unwrap_or_default();
+    let launched = &after[before..];
+    assert!(
+        !launched.contains("\"--resume\""),
+        "live switch must reuse the process: {launched}"
+    );
+    assert!(
+        launched.lines().any(|line| {
+            line.contains("\"control\": \"set_permission_mode\"")
+                && line.contains("\"mode\": \"auto\"")
+        }),
+        "live switch request: {launched}"
     );
 }
 

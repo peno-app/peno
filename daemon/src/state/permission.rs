@@ -61,6 +61,9 @@ enum SwitchFailed {
     Ignore,
     /// Matching request cleared; the fallback equals the desired mode.
     Cleared,
+    /// A live switch on a launch-arg provider was refused; the desired mode
+    /// stays selected and applies on the next process spawn.
+    LiveRejected,
     Busy,
     Retry,
     RolledBack {
@@ -156,8 +159,8 @@ fn async_question_reply(answers: &[(String, serde_json::Value)]) -> String {
 }
 
 impl Store {
-    /// Sends a permission-mode switch to an ACP agent when the desired mode
-    /// differs from the reported one and the agent advertises it natively.
+    /// Sends a permission-mode switch to a live process when the desired mode
+    /// differs from the reported one and the agent supports switching natively.
     /// Returns whether a mode write is still pending (in flight or deferred
     /// until the running turn settles), which holds user prompts.
     pub(super) fn send_permission_mode_if_needed(&self, session_id: SessionId) -> bool {
@@ -165,7 +168,12 @@ impl Store {
             let Some(rt) = i.runtime.get_mut(&session_id) else {
                 return (None, false);
             };
-            if !rt.provider.defers_permission_mode_until_session() || !rt.session_ready {
+            let deferring = rt.provider.defers_permission_mode_until_session();
+            if deferring {
+                if !rt.session_ready {
+                    return (None, false);
+                }
+            } else if !rt.provider.switches_permission_mode_live() {
                 return (None, false);
             }
             if rt.pending_permission_request.is_some() {
@@ -179,10 +187,18 @@ impl Store {
                 }
                 return (None, true);
             }
-            if rt.reported_permission_mode == Some(desired) {
+            let current = if deferring {
+                rt.reported_permission_mode
+            } else {
+                if rt.process.is_none() || !rt.session_ready {
+                    return (None, false);
+                }
+                rt.spawned_permission_mode
+            };
+            if current == Some(desired) {
                 return (None, false);
             }
-            if !rt.agent_permission_modes.contains(&desired) {
+            if deferring && !rt.agent_permission_modes.contains(&desired) {
                 return (None, false);
             }
             let Some(process) = rt.process.clone() else {
@@ -194,11 +210,8 @@ impl Store {
                 .get_untracked()
                 .session_id
                 .or_else(|| rt.reducer.session_id().map(str::to_owned));
-            let Some(stored_id) = stored_id else {
-                return (None, false);
-            };
             let Some((request_id, line)) = rt.provider.set_permission_mode_line(
-                Some(&stored_id),
+                stored_id.as_deref(),
                 rt.permission_config_id.as_deref(),
                 desired,
             ) else {
@@ -891,8 +904,19 @@ impl Store {
             if !matches!(outcome, SwitchSucceeded::Ignore) {
                 rt.pending_permission_request = None;
                 rt.pending_permission_report = None;
-                if let SwitchSucceeded::Applied { requested } = outcome {
-                    rt.reported_permission_mode = Some(requested);
+                match outcome {
+                    SwitchSucceeded::Applied { requested } => {
+                        rt.reported_permission_mode = Some(requested);
+                        if !rt.provider.defers_permission_mode_until_session() {
+                            rt.spawned_permission_mode = Some(requested);
+                        }
+                    }
+                    SwitchSucceeded::Downgraded { reported, .. } => {
+                        if !rt.provider.defers_permission_mode_until_session() {
+                            rt.spawned_permission_mode = Some(reported);
+                        }
+                    }
+                    SwitchSucceeded::Ignore => {}
                 }
             }
             outcome
@@ -944,6 +968,21 @@ impl Store {
             let Some(rt) = i.runtime.get_mut(&session_id) else {
                 return SwitchFailed::Ignore;
             };
+            if !rt.provider.defers_permission_mode_until_session() {
+                let matched = rt
+                    .pending_permission_request
+                    .as_ref()
+                    .is_some_and(|(id, _)| id == &request_id);
+                if matched {
+                    rt.pending_permission_request = None;
+                    rt.pending_permission_report = None;
+                }
+                return if matched {
+                    SwitchFailed::LiveRejected
+                } else {
+                    SwitchFailed::Ignore
+                };
+            }
             let report = rt.pending_permission_report;
             let default = rt.provider.default_permission_mode();
             let default_supported = rt
@@ -979,6 +1018,13 @@ impl Store {
         let mut persisted = false;
         match outcome {
             SwitchFailed::Ignore | SwitchFailed::Cleared | SwitchFailed::Busy => {}
+            SwitchFailed::LiveRejected => {
+                if model.meta.get_untracked().status == SessionStatus::Idle {
+                    self.ensure_process(session_id);
+                }
+                self.flush_pending_texts(session_id, model);
+                self.drain_queued(session_id);
+            }
             SwitchFailed::Retry => {
                 self.continue_after_permission_sync(session_id, model);
             }

@@ -56,7 +56,7 @@ impl Store {
     }
 
     /// Make sure the session has a live process; otherwise spawn one with the cwd and Claude session id.
-    pub(super) fn ensure_process(&self, session_id: SessionId) -> bool {
+    pub(in crate::state) fn ensure_process(&self, session_id: SessionId) -> bool {
         let (cwd, resume, generation, prov, launch_effort, launch_permission_mode) =
             match self.plan_process_spawn(session_id) {
                 ProcessAction::Ready => return true,
@@ -155,6 +155,8 @@ impl Store {
             };
             let desired_permission_mode = rt.model.meta.get_untracked().permission_mode;
             if rt.process.is_some() {
+                let permission_switch_pending = rt.pending_permission_request.is_some()
+                    && !rt.provider.defers_permission_mode_until_session();
                 if needs_respawn(
                     rt.provider.effort_in_launch_args(),
                     rt.spawned_effort.as_deref(),
@@ -162,6 +164,7 @@ impl Store {
                     rt.provider.permission_mode_at_start(),
                     rt.spawned_permission_mode,
                     desired_permission_mode,
+                    permission_switch_pending,
                 ) {
                     // The launch-arg/handshake provider (Claude, Codex) needs a
                     // fresh process to carry the new effort or permission mode;
@@ -170,6 +173,10 @@ impl Store {
                     rt.session_ready = false;
                     rt.spawned_effort = None;
                     rt.spawned_permission_mode = None;
+                    rt.pending_permission_request = None;
+                    rt.pending_permission_report = None;
+                    rt.reported_permission_mode = None;
+                    rt.permission_retry_on_idle = false;
                 } else {
                     return ProcessAction::Ready;
                 }
@@ -336,10 +343,12 @@ fn needs_respawn(
     permission_mode_at_start: bool,
     spawned_permission_mode: Option<PermissionMode>,
     desired_permission_mode: PermissionMode,
+    permission_switch_pending: bool,
 ) -> bool {
     let effort_changed = effort_in_launch_args && spawned_effort != desired_effort;
-    let permission_mode_changed =
-        permission_mode_at_start && spawned_permission_mode != Some(desired_permission_mode);
+    let permission_mode_changed = permission_mode_at_start
+        && spawned_permission_mode != Some(desired_permission_mode)
+        && !permission_switch_pending;
     effort_changed || permission_mode_changed
 }
 
@@ -370,7 +379,8 @@ mod tests {
             None,
             false,
             None,
-            FullAccess
+            FullAccess,
+            false
         ));
         assert!(!needs_respawn(
             true,
@@ -378,7 +388,8 @@ mod tests {
             Some("high"),
             false,
             None,
-            Ask
+            Ask,
+            false
         ));
         assert!(needs_respawn(
             true,
@@ -386,17 +397,27 @@ mod tests {
             Some("low"),
             false,
             None,
-            Ask
+            Ask,
+            false
         ));
-        assert!(needs_respawn(true, Some("high"), None, false, None, Ask));
-        assert!(!needs_respawn(true, None, None, false, None, Ask));
+        assert!(needs_respawn(
+            true,
+            Some("high"),
+            None,
+            false,
+            None,
+            Ask,
+            false
+        ));
+        assert!(!needs_respawn(true, None, None, false, None, Ask, false));
         assert!(!needs_respawn(
             false,
             None,
             None,
             true,
             Some(FullAccess),
-            FullAccess
+            FullAccess,
+            false
         ));
         assert!(needs_respawn(
             false,
@@ -404,8 +425,18 @@ mod tests {
             None,
             true,
             Some(FullAccess),
-            Ask
+            Ask,
+            false
         ));
-        assert!(needs_respawn(false, None, None, true, None, Ask));
+        assert!(!needs_respawn(
+            false,
+            None,
+            None,
+            true,
+            Some(FullAccess),
+            Ask,
+            true
+        ));
+        assert!(needs_respawn(false, None, None, true, None, Ask, false));
     }
 }

@@ -526,6 +526,13 @@ pub trait Provider: Send + Sync {
         None
     }
 
+    /// Whether the permission mode can be switched on a live process without
+    /// a restart. Providers that also carry the mode in their launch arguments
+    /// fall back to the next spawn when a live switch is refused.
+    fn switches_permission_mode_live(&self) -> bool {
+        false
+    }
+
     /// Whether a live permission-mode write must wait for the provider's
     /// session handshake to produce a session id (ACP).
     fn defers_permission_mode_until_session(&self) -> bool {

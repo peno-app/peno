@@ -23,7 +23,10 @@ claude --print --verbose \
   `subtype: "error"` and the previous model stays in force; the daemon restores the selection.
 - `--permission-mode` carries the session permission mode: `default` (Ask), `acceptEdits`
   (Accept edits), `auto` (Auto-review) and `bypassPermissions` (Full access). The CLI's
-  `system/init` frame reports the active `permissionMode`.
+  `system/init` frame reports the active `permissionMode`. A live switch uses
+  `control_request(subtype: "set_permission_mode", mode: "<id>")`; the reply carries the mode now
+  in effect (`response.mode`) or an error. The CLI refuses `bypassPermissions` unless the process
+  was launched with it, so Full access still needs a fresh spawn (the daemon respawns and resumes).
 
 Key findings (all observed empirically):
 

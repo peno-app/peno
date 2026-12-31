@@ -450,9 +450,15 @@ writes roll back to the reported mode with a notice. The host only auto-answers 
 requests for Full access once the agent confirms it (or when the provider does not advertise a
 native Full-access mode, preserving the legacy fallback).
 
-Claude and Codex apply the mode when a process starts, so changing it respawns the process and
-resumes the session (same mechanism as launch-time effort); ACP switches in place without a
-restart. Claude advertises all four modes, mapping them to `--permission-mode`
+Claude and Codex apply the mode when a process starts, and also switch it live while the process
+is running: Claude sends `control_request(set_permission_mode)` and Codex sends
+`thread/settings/update` (`approvalPolicy`, `approvalsReviewer`, `sandboxPolicy`). A successful
+live switch updates the launched mode in place, so the next message reuses the running process;
+if a live switch is refused, the desired mode applies on the next spawn (the next message resumes
+the session, same mechanism as launch-time effort). Claude refuses `bypassPermissions` on a
+session it did not launch with, so switching to Full access respawns with
+`--permission-mode bypassPermissions` (and a pending approval is auto-allowed). ACP switches in
+place without a restart. Claude advertises all four modes, mapping them to `--permission-mode`
 `default` / `acceptEdits` / `auto` / `bypassPermissions`. Codex advertises three modes (no Accept
 edits), mapping Ask to `on-request` + `read-only` + `approvalsReviewer: user`, Auto to
 `on-request` + `workspace-write` + `approvalsReviewer: auto_review`, and Full access to

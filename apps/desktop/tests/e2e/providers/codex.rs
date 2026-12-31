@@ -75,8 +75,8 @@ fn codex_permission_modes_switch_and_auto_approve() {
         "auto-review policy: {logged}"
     );
 
-    // Tightening back to default permissions resumes with the user reviewer
-    // and asks for approval again.
+    // Tightening back to default permissions switches the live thread to the
+    // user reviewer and asks for approval again.
     app.press("id:permission-select").unwrap();
     app.wait_for("id:permission-option-ask").unwrap();
     app.press("id:permission-option-ask").unwrap();
@@ -90,11 +90,12 @@ fn codex_permission_modes_switch_and_auto_approve() {
     let after = std::fs::read_to_string(&log).unwrap_or_default();
     assert!(
         after.lines().any(|line| {
-            line.contains("\"thread/resume\"")
+            line.contains("\"thread/settings/update\"")
+                && line.contains("\"approvalPolicy\": \"on-request\"")
                 && line.contains("\"approvalsReviewer\": \"user\"")
-                && line.contains("\"sandbox\": \"read-only\"")
+                && line.contains("\"sandboxPolicy\": {\"type\": \"readOnly\"}")
         }),
-        "default policy resume: {after}"
+        "default policy live update: {after}"
     );
 }
 
@@ -183,9 +184,11 @@ fn codex_provider_chats_approves_switches_models_and_stops() {
         "ask permission policy: {logged}"
     );
     assert!(
-        logged.lines().any(|line| line.contains("\"thread/resume\"")
-            && line.contains("\"approvalPolicy\": \"never\"")
-            && line.contains("\"sandbox\": \"danger-full-access\"")),
+        logged.lines().any(|line| {
+            line.contains("\"thread/settings/update\"")
+                && line.contains("\"approvalPolicy\": \"never\"")
+                && line.contains("\"sandboxPolicy\": {\"type\": \"dangerFullAccess\"}")
+        }),
         "full access permission policy: {logged}"
     );
     assert!(

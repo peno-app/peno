@@ -139,6 +139,44 @@ impl Provider for CodexProvider {
         PERMISSION_MODES
     }
 
+    fn switches_permission_mode_live(&self) -> bool {
+        true
+    }
+
+    fn set_permission_mode_line(
+        &self,
+        session_id: Option<&str>,
+        _config_id: Option<&str>,
+        mode: PermissionMode,
+    ) -> Option<(String, String)> {
+        let thread_id = session_id?;
+        let id = request_id("settings-update");
+        let mut params = json!({ "threadId": thread_id });
+        match mode {
+            PermissionMode::Ask | PermissionMode::AcceptEdits => {
+                params["approvalPolicy"] = json!("on-request");
+                params["approvalsReviewer"] = json!("user");
+                params["sandboxPolicy"] = json!({ "type": "readOnly" });
+            }
+            PermissionMode::Auto => {
+                params["approvalPolicy"] = json!("on-request");
+                params["approvalsReviewer"] = json!("auto_review");
+                params["sandboxPolicy"] = json!({ "type": "workspaceWrite" });
+            }
+            PermissionMode::FullAccess => {
+                params["approvalPolicy"] = json!("never");
+                params["sandboxPolicy"] = json!({ "type": "dangerFullAccess" });
+            }
+        }
+        let line = encode(&json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": "thread/settings/update",
+            "params": params,
+        }));
+        Some((id, line))
+    }
+
     fn adapter(&self, _resume: Option<&str>) -> Box<dyn SessionAdapter> {
         Box::new(CodexAdapter::new())
     }

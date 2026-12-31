@@ -188,7 +188,38 @@ impl ClaudeAdapter {
                 success,
                 response,
             } => {
-                if request_id.is_some_and(|id| id.starts_with(protocol::SET_MODEL_ID_PREFIX)) {
+                if request_id
+                    .as_deref()
+                    .is_some_and(|id| id.starts_with(protocol::SET_PERMISSION_MODE_ID_PREFIX))
+                {
+                    let id = request_id.unwrap_or_default();
+                    if success {
+                        let mode = response
+                            .get("response")
+                            .and_then(|payload| payload.get("mode"))
+                            .and_then(Value::as_str)
+                            .and_then(super::permission_mode_from_agent);
+                        let mut events = Vec::new();
+                        if let Some(mode) = mode {
+                            events.push(AgentEvent::PermissionModeChanged { mode: Some(mode) });
+                        }
+                        events.push(AgentEvent::PermissionModeRequestSucceeded { request_id: id });
+                        events
+                    } else {
+                        let message = response
+                            .get("error")
+                            .and_then(Value::as_str)
+                            .unwrap_or("unknown error");
+                        vec![AgentEvent::PermissionModeRequestFailed {
+                            request_id: id,
+                            message: format!("Claude: {message}"),
+                            busy: false,
+                        }]
+                    }
+                } else if request_id
+                    .as_deref()
+                    .is_some_and(|id| id.starts_with(protocol::SET_MODEL_ID_PREFIX))
+                {
                     let error = (!success).then(|| {
                         response
                             .get("error")

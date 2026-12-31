@@ -45,6 +45,27 @@ pub fn program() -> String {
         .unwrap_or_else(|| "claude".to_owned())
 }
 
+/// Map a provider-neutral mode to Claude Code's `--permission-mode` id.
+fn permission_mode_to_agent(mode: PermissionMode) -> &'static str {
+    match mode {
+        PermissionMode::Ask => "default",
+        PermissionMode::AcceptEdits => "acceptEdits",
+        PermissionMode::Auto => "auto",
+        PermissionMode::FullAccess => "bypassPermissions",
+    }
+}
+
+/// Map a Claude Code permission mode id back to the provider-neutral mode.
+pub(crate) fn permission_mode_from_agent(value: &str) -> Option<PermissionMode> {
+    match value {
+        "default" | "manual" => Some(PermissionMode::Ask),
+        "acceptEdits" => Some(PermissionMode::AcceptEdits),
+        "auto" => Some(PermissionMode::Auto),
+        "bypassPermissions" => Some(PermissionMode::FullAccess),
+        _ => None,
+    }
+}
+
 /// Launch arguments, with `--resume <session-id>` when resuming,
 /// `--effort <level>` when a reasoning effort was chosen, and the permission
 /// mode flag.
@@ -55,15 +76,7 @@ pub fn launch_args(
 ) -> Vec<String> {
     let mut args: Vec<String> = BASE_ARGS.iter().map(|s| (*s).to_owned()).collect();
     args.push("--permission-mode".to_owned());
-    args.push(
-        match permission_mode {
-            PermissionMode::Ask => "default",
-            PermissionMode::AcceptEdits => "acceptEdits",
-            PermissionMode::Auto => "auto",
-            PermissionMode::FullAccess => "bypassPermissions",
-        }
-        .to_owned(),
-    );
+    args.push(permission_mode_to_agent(permission_mode).to_owned());
     if let Some(id) = resume {
         args.push("--resume".to_owned());
         args.push(id.to_owned());
@@ -132,6 +145,34 @@ impl Provider for ClaudeProvider {
 
     fn permission_modes(&self) -> &'static [PermissionMode] {
         PERMISSION_MODES
+    }
+
+    fn switches_permission_mode_live(&self) -> bool {
+        true
+    }
+
+    fn set_permission_mode_line(
+        &self,
+        _session_id: Option<&str>,
+        _config_id: Option<&str>,
+        mode: PermissionMode,
+    ) -> Option<(String, String)> {
+        // Claude refuses `bypassPermissions` on a session it did not launch
+        // with; Full access is host-enforced until the next spawn resumes
+        // with the flag.
+        if mode == PermissionMode::FullAccess {
+            return None;
+        }
+        let request_id = format!(
+            "{}{}",
+            protocol::SET_PERMISSION_MODE_ID_PREFIX,
+            protocol::new_request_id()
+        );
+        let line = encode(&protocol::set_permission_mode_request(
+            &request_id,
+            permission_mode_to_agent(mode),
+        ));
+        Some((request_id, line))
     }
 
     fn adapter(&self, _resume: Option<&str>) -> Box<dyn SessionAdapter> {

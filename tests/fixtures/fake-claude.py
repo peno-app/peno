@@ -27,6 +27,9 @@ import time
 
 SESSION_ID = "11111111-2222-4333-8444-555555555555"
 MODEL = "fake-claude-model"
+# Mutable session permission mode, switched live by set_permission_mode.
+CURRENT_PERMISSION_MODE = "default"
+LAUNCHED_PERMISSION_MODE = "default"
 
 
 def send(obj):
@@ -534,7 +537,9 @@ def main():
         print("fake-claude 1.4.2 (Claude Code)")
         return
     permission_mode = permission_mode_from_argv(sys.argv[1:])
-    auto_approved = permission_mode in ("acceptEdits", "auto", "bypassPermissions")
+    global CURRENT_PERMISSION_MODE, LAUNCHED_PERMISSION_MODE
+    CURRENT_PERMISSION_MODE = permission_mode
+    LAUNCHED_PERMISSION_MODE = permission_mode
     log = os.environ.get("NSH_FAKE_CLAUDE_LOG")
     if log:
         with open(log, "a") as file:
@@ -646,6 +651,38 @@ def main():
                         },
                     }
                 )
+            elif subtype == "set_permission_mode":
+                mode = request.get("mode")
+                if log:
+                    with open(log, "a") as file:
+                        file.write(
+                            json.dumps({"control": "set_permission_mode", "mode": mode}) + "\n"
+                        )
+                if mode == "bypassPermissions" and LAUNCHED_PERMISSION_MODE != "bypassPermissions":
+                    send(
+                        {
+                            "type": "control_response",
+                            "response": {
+                                "subtype": "error",
+                                "request_id": msg.get("request_id", ""),
+                                "error": "Cannot set permission mode to bypassPermissions because the session was not launched with --dangerously-skip-permissions",
+                            },
+                        }
+                    )
+                    continue
+                if mode == "manual":
+                    mode = "default"
+                CURRENT_PERMISSION_MODE = mode
+                send(
+                    {
+                        "type": "control_response",
+                        "response": {
+                            "subtype": "success",
+                            "request_id": msg.get("request_id", ""),
+                            "response": {"mode": mode},
+                        },
+                    }
+                )
             else:
                 send(
                     {
@@ -677,7 +714,7 @@ def main():
                 "session_id": SESSION_ID,
                 "cwd": os.getcwd(),
                 "model": model,
-                "permissionMode": permission_mode,
+                "permissionMode": CURRENT_PERMISSION_MODE,
                 "tools": ["Read", "Write", "Bash"],
                 "slash_commands": ["review"],
             }
@@ -691,7 +728,10 @@ def main():
                 float(os.environ.get("NSH_FAKE_CLAUDE_STEP_GAP", "0") or "0"), log
             )
         elif "write" in text.lower() and "noperm" not in text.lower():
-            tool_turn("toolu_fake_write_1", auto_approved=auto_approved)
+            tool_turn(
+                "toolu_fake_write_1",
+                auto_approved=CURRENT_PERMISSION_MODE in ("acceptEdits", "auto", "bypassPermissions"),
+            )
         elif "screenshot" in text.lower():
             tool_image_turn("toolu_fake_image_1")
             reply = "Here is the screenshot."

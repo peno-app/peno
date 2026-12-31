@@ -206,7 +206,7 @@ def tool_turn_auto(turn_id, cwd):
     return stream_text("Created note.txt.", turn_id)
 
 
-def run_turn(turn_id, text, cwd, auto_review=False):
+def run_turn(turn_id, text, cwd, auto_review=False, approval_policy="on-request"):
     notify("turn/started", {"threadId": THREAD_ID, "turn": {"id": turn_id, "status": "inProgress"}})
     lower = text.lower()
     if "async question" in lower:
@@ -216,7 +216,7 @@ def run_turn(turn_id, text, cwd, auto_review=False):
     elif "ask a question" in lower:
         status = question_turn(turn_id)
     elif "write" in lower:
-        if auto_review:
+        if auto_review or approval_policy == "never":
             status = tool_turn_auto(turn_id, cwd)
         else:
             status = tool_turn(turn_id, cwd)
@@ -266,6 +266,7 @@ def main():
     current_model = MODEL
     cwd = os.getcwd()
     approvals_reviewer = "user"
+    approval_policy = "on-request"
     turn_seq = 0
     while True:
         msg = commands.get()
@@ -288,6 +289,8 @@ def main():
                 current_model = params["model"]
             if params.get("approvalsReviewer"):
                 approvals_reviewer = params["approvalsReviewer"]
+            if params.get("approvalPolicy"):
+                approval_policy = params["approvalPolicy"]
             respond(msg, result={"thread": {"id": THREAD_ID}, "model": current_model})
             notify("thread/started", {"thread": {"id": THREAD_ID}})
         elif method == "thread/resume":
@@ -295,7 +298,27 @@ def main():
                 current_model = params["model"]
             if params.get("approvalsReviewer"):
                 approvals_reviewer = params["approvalsReviewer"]
+            if params.get("approvalPolicy"):
+                approval_policy = params["approvalPolicy"]
             respond(msg, result={"thread": {"id": params.get("threadId", THREAD_ID)}, "model": current_model})
+        elif method == "thread/settings/update":
+            if os.environ.get("NSH_FAKE_CODEX_REJECT_SETTINGS"):
+                respond(msg, error="thread settings cannot be changed while a turn is running")
+                continue
+            if params.get("approvalPolicy"):
+                approval_policy = params["approvalPolicy"]
+            if params.get("approvalsReviewer"):
+                approvals_reviewer = params["approvalsReviewer"]
+            respond(msg, result={})
+            notify("thread/settings/updated", {"threadId": THREAD_ID, "threadSettings": {
+                "approvalPolicy": approval_policy,
+                "approvalsReviewer": approvals_reviewer,
+                "sandboxPolicy": params.get("sandboxPolicy") or {"type": "readOnly"},
+                "cwd": cwd,
+                "model": current_model,
+                "modelProvider": "fake",
+                "collaborationMode": {"mode": "default", "settings": {"model": current_model}},
+            }})
         elif method == "model/list":
             efforts = [
                 {"reasoningEffort": "low", "description": "Fast responses with lighter reasoning"},
@@ -317,7 +340,7 @@ def main():
             turn_id = f"turn_{turn_seq}"
             respond(msg, result={"turn": {"id": turn_id, "status": "inProgress"}})
             text = " ".join(block.get("text", "") for block in params.get("input", []) if isinstance(block, dict))
-            run_turn(turn_id, text, params.get("cwd") or cwd, approvals_reviewer == "auto_review")
+            run_turn(turn_id, text, params.get("cwd") or cwd, approvals_reviewer == "auto_review", approval_policy)
         elif method == "turn/steer":
             handle_steer(msg, None)
         elif method == "turn/interrupt":

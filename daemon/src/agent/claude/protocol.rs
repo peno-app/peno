@@ -548,12 +548,24 @@ pub fn list_models_request(request_id: &str) -> Value {
 /// Request id prefix that marks the reply to a `set_model` request.
 pub const SET_MODEL_ID_PREFIX: &str = "set-model-";
 
+/// Request id prefix that marks the reply to a `set_permission_mode` request.
+pub const SET_PERMISSION_MODE_ID_PREFIX: &str = "set-permission-mode-";
+
 /// Switch the session's model (`control_request` / `set_model`).
 pub fn set_model_request(request_id: &str, model: &str) -> Value {
     json!({
         "type": "control_request",
         "request_id": request_id,
         "request": { "subtype": "set_model", "model": model }
+    })
+}
+
+/// Switch the session's permission mode (`control_request` / `set_permission_mode`).
+pub fn set_permission_mode_request(request_id: &str, mode: &str) -> Value {
+    json!({
+        "type": "control_request",
+        "request_id": request_id,
+        "request": { "subtype": "set_permission_mode", "mode": mode }
     })
 }
 
