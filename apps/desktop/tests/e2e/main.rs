@@ -252,13 +252,10 @@ fn permission_allow_runs_tool_and_deny_cancels() {
         "permission bar should be gone"
     );
 
-    // 2) Deny: in a new session (new sessions default to Auto, so pick Ask)
+    // 2) Deny: a new session in the same workspace remembers the Ask mode
+    //    chosen above.
     app.press("id:workspace-new-session-0").unwrap();
     app.wait_for("New Session").unwrap();
-    app.wait_for("Permissions: Auto-review").unwrap();
-    app.press("id:permission-select").unwrap();
-    app.wait_for("id:permission-option-ask").unwrap();
-    app.press("id:permission-option-ask").unwrap();
     app.wait_for("Permissions: Default permissions").unwrap();
     app.type_text(input_selector(), "please write note.txt")
         .unwrap();

@@ -2,10 +2,12 @@
 
 mod agents;
 mod catalog;
+mod memory;
 
 pub(super) use agents::detect_agent_statuses;
 use agents::resolve_default_agent;
 pub(super) use catalog::LiveEfforts;
+pub(super) use memory::NewSessionSelection;
 
 use super::*;
 
@@ -53,7 +55,24 @@ impl Store {
     }
 
     pub fn set_agent_launch_effort(&self, kind: ProviderKind, effort: String) {
+        let trimmed = effort.trim().to_owned();
+        let changed_last = self
+            .last_efforts_signal()
+            .with_untracked(|efforts| efforts.get(&kind).cloned())
+            != (!trimmed.is_empty()).then_some(trimmed.clone());
+        if changed_last {
+            self.last_efforts_signal().update(|efforts| {
+                if trimmed.is_empty() {
+                    efforts.remove(&kind);
+                } else {
+                    efforts.insert(kind, trimmed.clone());
+                }
+            });
+        }
         self.update_agent_launch(kind, |config| config.effort = effort);
+        if changed_last {
+            self.save_state();
+        }
     }
 
     /// Default permission mode for new sessions of `kind`, falling back to
@@ -89,6 +108,16 @@ impl Store {
                 changed = true;
             }
         });
+        if self
+            .last_permission_modes_signal()
+            .with_untracked(|modes| modes.get(&kind).copied())
+            != Some(mode)
+        {
+            self.last_permission_modes_signal().update(|modes| {
+                modes.insert(kind, mode);
+            });
+            changed = true;
+        }
         if changed {
             self.save_state();
         }
@@ -474,6 +503,7 @@ impl Store {
             return;
         }
         self.default_agent_signal().set(Some(kind));
+        self.last_agent_signal().set(Some(kind));
         self.save_state();
     }
 

@@ -10,6 +10,7 @@ fn empty_snapshot() -> StateSnapshot {
         default_agent: None,
         default_models: Vec::new(),
         default_permission_modes: Vec::new(),
+        remember_last_used: true,
         agent_launch: Vec::new(),
         agent_models: Vec::new(),
         automations: Vec::new(),

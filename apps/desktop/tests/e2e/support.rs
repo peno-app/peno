@@ -516,7 +516,17 @@ pub(super) fn choose_agent_default(app: &mut Headless, agent: &str) {
     let option = format!("id:agent-option-{agent}");
     app.wait_for(&option).unwrap();
     app.press(&option).unwrap();
-    choose_option(app, "id:session-config-use-default");
+    if app
+        .wait_for_short("id:session-config-use-default", Duration::from_millis(300))
+        .is_ok()
+    {
+        choose_option(app, "id:session-config-use-default");
+    } else {
+        // The session already uses this agent's default (remembered selection).
+        app.press_key("escape").unwrap();
+        app.wait_for_gone("id:session-config-panel", Duration::from_secs(2))
+            .unwrap();
+    }
 }
 
 /// Hover a model row and wait for its thinking-level flyout to open.

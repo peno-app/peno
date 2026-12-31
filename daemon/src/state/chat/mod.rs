@@ -134,8 +134,8 @@ impl Store {
                     );
                     return true;
                 }
-                let kind = self.default_new_provider();
-                let entry = self.new_session_in(workspace, kind);
+                let selection = self.new_session_selection(Some(workspace));
+                let entry = self.new_session_in(workspace, selection);
                 workspace.active.set(Some(entry.id));
                 self.save_state();
             }

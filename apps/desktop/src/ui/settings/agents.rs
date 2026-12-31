@@ -61,7 +61,45 @@ pub(super) fn agents_tab(store: Store) -> impl IntoElement {
                     "Default permissions",
                     "默认权限方式",
                     default_permission_select(store, has_agent, default),
-                )),
+                ))
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .child(view().w(px(132.0)).child(field_label("Reuse last selection", "沿用上次选择")))
+                        .child(
+                            view()
+                                .flex_1()
+                                .min_w_0()
+                                .flex_row()
+                                .items_center()
+                                .gap_3()
+                                .child(
+                                    text(move || {
+                                        tr(
+                                            "New sessions reuse the last agent, model and permissions chosen in this workspace, then the last choice overall. Turn off to always use the defaults above.",
+                                            "新会话沿用此工作区上次选择的智能体、模型与权限，其次沿用全局上次选择。关闭后将始终使用上方默认配置。",
+                                        )
+                                    })
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_size(px(13.0))
+                                    .line_height(px(19.0))
+                                    .text_color(move || theme().muted_foreground),
+                                )
+                                .child(switch_control(
+                                    "setting-remember-last-used",
+                                    move || store.remember_last_used_signal().get(),
+                                    move |next: &bool| store.set_remember_last_used(*next),
+                                    move || {
+                                        Some(
+                                            tr("Reuse last selection", "沿用上次选择").into(),
+                                        )
+                                    },
+                                )),
+                        ),
+                ),
         )
         .child(
             view()

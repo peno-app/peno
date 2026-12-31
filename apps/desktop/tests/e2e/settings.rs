@@ -1879,3 +1879,37 @@ fn http_proxy_setting_validates_persists_and_reaches_agent_processes() {
     }
     let _ = std::fs::remove_dir_all(&data_dir);
 }
+
+#[test]
+fn new_sessions_reuse_workspace_selection_and_toggle_restores_defaults() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _project, _log) = start_app("selection-memory");
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+
+    // Picking a model in a session remembers it for the workspace.
+    open_session_picker(&mut app);
+    app.wait_for("id:model-option-haiku").unwrap();
+    app.press("id:model-option-haiku").unwrap();
+    wait_for_picker(&mut app, "Model: Haiku");
+    app.press_key("escape").unwrap();
+    app.wait_for_gone("id:session-config-panel", std::time::Duration::from_secs(2))
+        .unwrap();
+
+    app.press("id:workspace-new-session-0").unwrap();
+    wait_for_picker(&mut app, "Model: Haiku");
+
+    // Turning the preference off makes new sessions use the explicit defaults again.
+    app.press("id:settings-open").unwrap();
+    app.press("id:settings-nav-agents").unwrap();
+    app.wait_for("text:Default configuration").unwrap();
+    app.wait_for("id:setting-remember-last-used").unwrap();
+    app.press("id:setting-remember-last-used").unwrap();
+    app.press("id:settings-close").unwrap();
+    app.wait_for_gone("id:settings-nav-agents", std::time::Duration::from_secs(2))
+        .unwrap();
+
+    app.press("id:workspace-new-session-0").unwrap();
+    wait_for_picker(&mut app, "Model: Sonnet");
+}

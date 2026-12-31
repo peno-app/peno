@@ -509,6 +509,7 @@ impl Store {
             Some(bot.name.clone()),
             true,
             Some(bot_id),
+            None,
         );
         self.bot_workspace(bot_id)
     }

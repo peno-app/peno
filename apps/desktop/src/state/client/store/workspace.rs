@@ -67,6 +67,10 @@ impl Store {
         self.image_preview_signal().set(None);
     }
 
+    pub fn clear_workspace_selection(&self, id: WorkspaceId) {
+        self.call_or_log("clear_workspace_selection", json!({ "workspace": id }));
+    }
+
     pub fn workspace_by_id(&self, id: WorkspaceId) -> Option<WorkspaceModel> {
         self.workspaces_signal()
             .with_untracked(|list| list.iter().copied().find(|workspace| workspace.id == id))

@@ -541,6 +541,7 @@ impl Store {
             self.respond_permission(session_id, PermissionDecision::AllowOnce);
         }
         self.send_permission_mode_if_needed(session_id);
+        self.record_session_selection(session_id);
         self.save_state();
     }
     /// Handle a permission request: auto-allow in Full access or for

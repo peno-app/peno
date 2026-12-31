@@ -643,6 +643,18 @@ pub(crate) struct RestoredSession {
     pub(super) preview: Option<String>,
 }
 
+/// A remembered agent/model/effort/permission choice that seeds new sessions.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct SessionSelection {
+    pub provider: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<ModelInfo>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permission_mode: Option<String>,
+}
+
 impl PartialEq for WorkspaceModel {
     fn eq(&self, other: &Self) -> bool {
         self.id == other.id
@@ -724,6 +736,8 @@ pub struct WorkspaceModel {
     pub name: Signal<Option<SharedString>>,
     /// Whether the workspace's session list is collapsed.
     pub collapsed: Signal<bool>,
+    /// Last selection made in this workspace, reused by its new sessions.
+    pub last_selection: Signal<Option<SessionSelection>>,
 }
 
 impl WorkspaceModel {
@@ -736,6 +750,7 @@ impl WorkspaceModel {
         self.icon_thumb.dispose();
         self.name.dispose();
         self.collapsed.dispose();
+        self.last_selection.dispose();
     }
 }
 

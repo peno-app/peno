@@ -167,6 +167,7 @@ impl Store {
                     None,
                     false,
                     None,
+                    None,
                 );
                 self.workspaces_signal().with_untracked(Vec::len) - 1
             }
@@ -191,6 +192,7 @@ impl Store {
         name: Option<String>,
         collapsed: bool,
         bot_owner: Option<u64>,
+        last_selection: Option<SessionSelection>,
     ) {
         let path_text: SharedString = path.to_string_lossy().into_owned().into();
         let sessions: Vec<SessionEntry> = session_ids
@@ -274,6 +276,7 @@ impl Store {
                 )
             });
         let collapsed = self.owner.run(|| signal(collapsed));
+        let last_selection = self.owner.run(|| signal(last_selection));
         let workspace = WorkspaceModel {
             id,
             path,
@@ -285,6 +288,7 @@ impl Store {
             icon_thumb,
             name,
             collapsed,
+            last_selection,
         };
         self.workspaces_signal().update(|list| list.push(workspace));
         if select {
@@ -310,8 +314,8 @@ impl Store {
         // Create a session when there is none; bot home workspaces own their
         // single Home chat instead of generic project drafts.
         if workspace.bot_owner.is_none() && workspace.sessions.with_untracked(Vec::is_empty) {
-            let kind = self.default_new_provider();
-            self.new_session_in(workspace, kind);
+            let selection = self.new_session_selection(Some(workspace));
+            self.new_session_in(workspace, selection);
         }
         let selected = workspace.active.get_untracked().or_else(|| {
             workspace

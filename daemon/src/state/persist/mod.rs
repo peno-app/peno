@@ -184,6 +184,9 @@ impl Store {
                                 .name
                                 .with_untracked(|name| name.as_ref().map(|name| name.to_string())),
                             collapsed: workspace.collapsed.with_untracked(|collapsed| *collapsed),
+                            last_selection: workspace
+                                .last_selection
+                                .with_untracked(|selection| selection.clone()),
                         }
                     })
                     .collect()
@@ -205,6 +208,28 @@ impl Store {
                     .collect()
             });
             let default_permission_modes = i.default_permission_modes.with_untracked(|modes| {
+                modes
+                    .iter()
+                    .map(|(kind, mode)| (kind.as_str().to_owned(), mode.as_str().to_owned()))
+                    .collect()
+            });
+            let remember_last_used = Some(i.remember_last_used.with_untracked(|value| *value));
+            let last_agent = i
+                .last_agent
+                .with_untracked(|value| value.map(|kind| kind.as_str().to_owned()));
+            let last_models = i.last_models.with_untracked(|models| {
+                models
+                    .iter()
+                    .map(|(kind, model)| (kind.as_str().to_owned(), model.clone()))
+                    .collect()
+            });
+            let last_efforts = i.last_efforts.with_untracked(|efforts| {
+                efforts
+                    .iter()
+                    .map(|(kind, effort)| (kind.as_str().to_owned(), effort.clone()))
+                    .collect()
+            });
+            let last_permission_modes = i.last_permission_modes.with_untracked(|modes| {
                 modes
                     .iter()
                     .map(|(kind, mode)| (kind.as_str().to_owned(), mode.as_str().to_owned()))
@@ -284,6 +309,11 @@ impl Store {
                 default_agent,
                 default_models,
                 default_permission_modes,
+                remember_last_used,
+                last_agent,
+                last_models,
+                last_efforts,
+                last_permission_modes,
                 agent_launch,
                 agent_model_catalogs,
                 theme,
@@ -371,6 +401,12 @@ mod tests {
                 icon: Some("builtin:rocket".into()),
                 name: Some("Project".into()),
                 collapsed: true,
+                last_selection: Some(crate::state::SessionSelection {
+                    provider: "codex".into(),
+                    model: None,
+                    effort: Some("high".into()),
+                    permission_mode: Some("ask".into()),
+                }),
             }],
             active_workspace: Some(0),
             disabled_agents: vec!["pi".into()],
@@ -390,6 +426,24 @@ mod tests {
                 },
             )]),
             default_permission_modes: BTreeMap::from([("codex".into(), "full-access".into())]),
+            remember_last_used: Some(false),
+            last_agent: Some("codex".into()),
+            last_models: BTreeMap::from([(
+                "codex".into(),
+                crate::agent::events::ModelInfo {
+                    id: "gpt-y".into(),
+                    provider: None,
+                    name: "GPT Y".into(),
+                    resolved: None,
+                    context_window: None,
+                    credit_multiplier: None,
+                    reasoning_efforts: Vec::new(),
+                    default_effort: None,
+                    is_default: false,
+                },
+            )]),
+            last_efforts: BTreeMap::from([("codex".into(), "medium".into())]),
+            last_permission_modes: BTreeMap::from([("codex".into(), "ask".into())]),
             agent_launch: BTreeMap::from([(
                 "antigravity".into(),
                 PersistedAgentLaunch {
@@ -483,6 +537,12 @@ mod tests {
         assert_eq!(legacy.default_agent, None);
         assert!(legacy.default_models.is_empty());
         assert!(legacy.default_permission_modes.is_empty());
+        assert_eq!(legacy.remember_last_used, None);
+        assert_eq!(legacy.last_agent, None);
+        assert!(legacy.last_models.is_empty());
+        assert!(legacy.last_efforts.is_empty());
+        assert!(legacy.last_permission_modes.is_empty());
+        assert_eq!(legacy.workspaces[0].last_selection, None);
         assert!(legacy.agent_launch.is_empty());
         assert!(legacy.agent_model_catalogs.is_empty());
         assert_eq!(legacy.sidebar_width, None);

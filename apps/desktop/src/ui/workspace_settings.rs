@@ -62,6 +62,27 @@ pub fn workspace_settings(store: Store, workspace: WorkspaceModel) -> impl IntoE
                         .on_submit(move |text: &str| apply_workspace_name(store, workspace, text, name_draft)),
                 ))
                 .child(workspace_section_card(
+                    tr("Remembered selection", "已记住的选择"),
+                    tr(
+                        "New sessions in this workspace reuse this agent and model. Turn off \"Reuse last selection\" in Settings → Agents to always use the defaults instead.",
+                        "此工作区的新会话会沿用这里的智能体和模型。可在设置 → 智能体中关闭“沿用上次选择”，改用默认配置。",
+                    ),
+                    view().w_full().flex_row().items_center().gap_3()
+                        .child(text(move || workspace.last_selection.with(|selection| match selection {
+                            Some(selection) => match &selection.model {
+                                Some(model) => format!("{} · {}", selection.provider, model.name),
+                                None => selection.provider.clone(),
+                            },
+                            None => tr("No selection remembered yet.", "尚未记住选择。").to_owned(),
+                        })).flex_1().min_w(px(0.0)).text_size(px(13.0)).text_color(move || theme().muted_foreground))
+                        .child(when(move || workspace.last_selection.with(|selection| selection.is_some()), move || {
+                            Button::tr("Forget", "忘记").size(ControlSize::Md)
+                                .test_id("workspace-forget-selection")
+                                .on_press(move || store.clear_workspace_selection(workspace.id))
+                                .into_element()
+                        })),
+                ))
+                .child(workspace_section_card(
                     tr("Workspace icon", "工作区图标"),
                     tr("Pick a built-in icon, upload an image, or fetch from GitHub.", "选择内置图标、上传图片，或从 GitHub 获取。"),
                     view().w_full().gap_4()

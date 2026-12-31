@@ -17,7 +17,7 @@ use super::types::{
     AgentModelCatalog, AgentStatus, FollowUpBehavior, ItemData, PendingPermission,
     QueuedPromptSnapshot, SessionMeta, SessionStats,
 };
-use super::{SessionId, SessionModel, Store};
+use super::{SessionId, SessionModel, SessionSelection, Store};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StateSnapshot {
@@ -29,6 +29,9 @@ pub struct StateSnapshot {
     pub default_models: Vec<(ProviderKind, ModelInfo)>,
     #[serde(default)]
     pub default_permission_modes: Vec<(ProviderKind, PermissionMode)>,
+    /// Whether new sessions reuse the last selection.
+    #[serde(default)]
+    pub remember_last_used: bool,
     pub agent_launch: Vec<(ProviderKind, LaunchConfig)>,
     pub agent_models: Vec<(ProviderKind, AgentModelCatalog)>,
     pub automations: Vec<Automation>,
@@ -76,6 +79,9 @@ pub struct WorkspaceSnapshot {
     pub icon: Option<String>,
     pub name: Option<String>,
     pub collapsed: bool,
+    /// Last selection remembered for this workspace.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_selection: Option<SessionSelection>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -277,6 +283,7 @@ impl Store {
                         icon: workspace.icon.get_untracked().to_persisted(),
                         name: workspace.name.get_untracked().map(|name| name.to_string()),
                         collapsed: workspace.collapsed.get_untracked(),
+                        last_selection: workspace.last_selection.get_untracked(),
                     }
                 })
                 .collect::<Vec<_>>()
@@ -293,6 +300,7 @@ impl Store {
             .get_untracked()
             .into_iter()
             .collect();
+        let remember_last_used = self.remember_last_used_signal().get_untracked();
         let agent_launch = self
             .agent_launch_signal()
             .get_untracked()
@@ -333,6 +341,7 @@ impl Store {
             default_agent,
             default_models,
             default_permission_modes,
+            remember_last_used,
             agent_launch,
             agent_models,
             automations,

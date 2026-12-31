@@ -170,6 +170,16 @@ pub(crate) struct StoreInner {
     /// Preferred permission mode per provider for new sessions. A missing
     /// entry uses the provider's default permission mode.
     pub default_permission_modes: Signal<HashMap<ProviderKind, PermissionMode>>,
+    /// Whether new sessions reuse the last selection (workspace, then global).
+    pub remember_last_used: Signal<bool>,
+    /// Last provider used for a new session.
+    pub last_agent: Signal<Option<ProviderKind>>,
+    /// Last model used per provider.
+    pub last_models: Signal<HashMap<ProviderKind, ModelInfo>>,
+    /// Last reasoning effort used per provider.
+    pub last_efforts: Signal<HashMap<ProviderKind, String>>,
+    /// Last permission mode used per provider.
+    pub last_permission_modes: Signal<HashMap<ProviderKind, PermissionMode>>,
     /// Per-provider launch command and environment overrides.
     pub agent_launch: Signal<HashMap<ProviderKind, LaunchConfig>>,
     /// Model catalogs shared per provider (Settings, sessions and disk cache).
@@ -347,6 +357,37 @@ impl Store {
                     .then_some((kind, mode))
             })
             .collect::<HashMap<_, _>>();
+        let remember_last_used = persisted.remember_last_used.unwrap_or(true);
+        let last_agent = persisted
+            .last_agent
+            .as_deref()
+            .and_then(ProviderKind::from_name);
+        let last_models = std::mem::take(&mut persisted.last_models)
+            .into_iter()
+            .filter_map(|(name, model)| {
+                let kind = ProviderKind::from_name(&name)?;
+                (!model.id.is_empty()).then_some((kind, model))
+            })
+            .collect::<HashMap<_, _>>();
+        let last_efforts = std::mem::take(&mut persisted.last_efforts)
+            .into_iter()
+            .filter_map(|(name, effort)| {
+                let kind = ProviderKind::from_name(&name)?;
+                let effort = effort.trim();
+                (!effort.is_empty()).then_some((kind, effort.to_owned()))
+            })
+            .collect::<HashMap<_, _>>();
+        let last_permission_modes = std::mem::take(&mut persisted.last_permission_modes)
+            .into_iter()
+            .filter_map(|(name, mode)| {
+                let kind = ProviderKind::from_name(&name)?;
+                let mode = PermissionMode::from_name(&mode)?;
+                crate::agent::provider::provider(kind)
+                    .permission_modes()
+                    .contains(&mode)
+                    .then_some((kind, mode))
+            })
+            .collect::<HashMap<_, _>>();
         let agent_launch = std::mem::take(&mut persisted.agent_launch)
             .into_iter()
             .filter_map(|(name, config)| {
@@ -455,6 +496,11 @@ impl Store {
                 default_agent: signal(default_agent),
                 default_models: signal(default_models),
                 default_permission_modes: signal(default_permission_modes),
+                remember_last_used: signal(remember_last_used),
+                last_agent: signal(last_agent),
+                last_models: signal(last_models),
+                last_efforts: signal(last_efforts),
+                last_permission_modes: signal(last_permission_modes),
                 agent_launch: signal(agent_launch),
                 agent_models: signal(agent_models),
                 theme: signal(theme),
@@ -524,6 +570,7 @@ impl Store {
         let mut migrated_bot_sessions: HashMap<u64, Vec<RestoredSession>> = HashMap::new();
         for workspace in persisted.workspaces {
             let icon = WorkspaceIcon::from_persisted(workspace.icon.as_deref());
+            let last_selection = workspace.last_selection.clone();
             let mut sessions = Vec::new();
             for session in workspace
                 .sessions
@@ -555,6 +602,7 @@ impl Store {
                         Some(bot.name.clone()),
                         true,
                         Some(bot_owner),
+                        None,
                     );
                 } else {
                     // Keep sessions from a hidden workspace whose bot is gone
@@ -568,6 +616,7 @@ impl Store {
                         workspace.name,
                         workspace.collapsed,
                         None,
+                        last_selection,
                     );
                 }
             } else {
@@ -583,6 +632,7 @@ impl Store {
                     workspace.name,
                     workspace.collapsed,
                     None,
+                    last_selection,
                 );
             }
         }

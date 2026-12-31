@@ -6,6 +6,17 @@ impl Store {
     /// Switch the provider of a session that has not started yet (the agent is
     /// locked once the first message is sent).
     pub fn set_session_provider(&self, session_id: SessionId, kind: ProviderKind) {
+        self.switch_session_provider(session_id, kind, true);
+    }
+
+    /// Switch provider without recording it as the user's remembered choice
+    /// (used when a disabled agent forces unstarted sessions onto a fallback).
+    pub(in crate::state) fn switch_session_provider(
+        &self,
+        session_id: SessionId,
+        kind: ProviderKind,
+        record: bool,
+    ) {
         if !self.is_agent_available(kind) {
             return;
         }
@@ -80,6 +91,9 @@ impl Store {
         model.permission.set(None);
         self.seed_session_from_catalog(model, kind);
         self.ensure_agent_models_loaded(kind);
+        if record {
+            self.record_session_selection(session_id);
+        }
         self.save_state();
     }
 
@@ -315,6 +329,7 @@ impl Store {
             }
             self.ensure_process(session_id);
         }
+        self.record_session_selection(session_id);
         self.save_state();
     }
 
@@ -361,6 +376,7 @@ impl Store {
             }
         }
         if changed || recorded {
+            self.record_session_selection(session_id);
             self.save_state();
         }
     }

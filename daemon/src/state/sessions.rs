@@ -1,6 +1,7 @@
 //! Session lifecycle: creating, selecting, loading history and deleting sessions.
 
 use super::helpers::now_unix_millis;
+use super::settings::NewSessionSelection;
 use super::titles::{items_title, session_title};
 use super::*;
 
@@ -15,8 +16,8 @@ impl Store {
         if workspace.bot_owner.is_some() {
             return;
         }
-        let kind = self.default_new_provider();
-        let entry = self.new_session_in(workspace, kind);
+        let selection = self.new_session_selection(Some(workspace));
+        let entry = self.new_session_in(workspace, selection);
         workspace.active.set(Some(entry.id));
         self.save_state();
     }
@@ -36,8 +37,8 @@ impl Store {
             self.active_workspace_signal().set(Some(index));
         }
         self.refresh_git_checkout(workspace);
-        let kind = self.default_new_provider();
-        let entry = self.new_session_in(workspace, kind);
+        let selection = self.new_session_selection(Some(workspace));
+        let entry = self.new_session_in(workspace, selection);
         workspace.active.set(Some(entry.id));
         self.save_state();
     }
@@ -45,7 +46,7 @@ impl Store {
     pub(super) fn new_session_in(
         &self,
         workspace: WorkspaceModel,
-        kind: ProviderKind,
+        selection: NewSessionSelection,
     ) -> SessionEntry {
         // One draft per workspace: reuse a draft that already has composer
         // content, refresh an untouched empty draft to current defaults.
@@ -65,7 +66,7 @@ impl Store {
             active_was_draft = workspace.active.get_untracked() == Some(entry.id);
             self.remove_session_entry(workspace, entry.id);
         }
-        let entry = self.create_draft_session_in(workspace, kind);
+        let entry = self.create_draft_session_in(workspace, selection);
         if active_was_draft {
             workspace.active.set(Some(entry.id));
         }
@@ -75,12 +76,10 @@ impl Store {
     fn create_draft_session_in(
         &self,
         workspace: WorkspaceModel,
-        kind: ProviderKind,
+        selection: NewSessionSelection,
     ) -> SessionEntry {
         let cwd = PathBuf::from(workspace.path.get_untracked().as_ref());
-        let default_model = self
-            .default_models_signal()
-            .with_untracked(|models| models.get(&kind).cloned());
+        let kind = selection.kind;
         let entry = self.create_session_entry(
             &cwd,
             None,
@@ -90,9 +89,11 @@ impl Store {
             TitleSource::Default,
             TitleStage::Seed,
             now_unix_millis(),
-            default_model,
-            None,
-            None,
+            selection.model,
+            selection.effort,
+            selection
+                .permission_mode
+                .map(|mode| mode.as_str().to_owned()),
             None,
             None,
             false,
@@ -809,8 +810,8 @@ impl Store {
                 workspace.active.set(Some(next));
                 self.ensure_history_loaded(next);
             } else if workspace.bot_owner.is_none() {
-                let kind = self.default_new_provider();
-                let next = self.new_session_in(workspace, kind);
+                let selection = self.new_session_selection(Some(workspace));
+                let next = self.new_session_in(workspace, selection);
                 workspace.active.set(Some(next.id));
             } else {
                 workspace.active.set(None);
@@ -829,8 +830,8 @@ impl Store {
             workspace.active.set(next);
             if next.is_none() {
                 if workspace.bot_owner.is_none() {
-                    let kind = self.default_new_provider();
-                    let entry = self.new_session_in(workspace, kind);
+                    let selection = self.new_session_selection(Some(workspace));
+                    let entry = self.new_session_in(workspace, selection);
                     workspace.active.set(Some(entry.id));
                 }
             } else if let Some(next) = next {
@@ -1075,6 +1076,7 @@ mod tests {
                     None,
                     false,
                     None,
+                    None,
                 );
                 store.push_workspace(
                     dir_b.path().to_path_buf(),
@@ -1083,6 +1085,7 @@ mod tests {
                     WorkspaceIcon::None,
                     None,
                     false,
+                    None,
                     None,
                 );
                 let ws_a = store.workspaces_signal().get_untracked()[0];
@@ -1112,7 +1115,10 @@ mod tests {
                 let selected_a = make_started(dir_a.path(), "a-selected");
                 ws_a.sessions.update(|list| list.push(selected_a));
                 ws_a.active.set(Some(selected_a.id));
-                let draft_a = store.new_session_in(ws_a, ProviderKind::Claude);
+                let draft_a = store.new_session_in(
+                    ws_a,
+                    store.new_session_selection_for_agent(Some(ws_a), ProviderKind::Claude),
+                );
                 let selected_b = make_started(dir_b.path(), "b-selected");
                 ws_b.sessions.update(|list| list.push(selected_b));
                 ws_b.active.set(Some(selected_b.id));

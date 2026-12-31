@@ -451,6 +451,14 @@ impl Store {
         self.call_or_log("set_default_agent", json!({ "provider": kind }));
     }
 
+    pub fn remember_last_used_signal(&self) -> Signal<bool> {
+        self.inner.with(|inner| inner.remember_last_used)
+    }
+
+    pub fn set_remember_last_used(&self, enabled: bool) {
+        self.call_or_log("set_remember_last_used", json!({ "enabled": enabled }));
+    }
+
     pub fn settings_tab_signal(&self) -> Signal<SettingsTab> {
         self.inner.with(|inner| inner.settings_tab)
     }

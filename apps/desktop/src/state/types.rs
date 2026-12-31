@@ -480,6 +480,8 @@ pub struct WorkspaceModel {
     pub name: Signal<Option<SharedString>>,
     /// Whether the workspace's session list is collapsed.
     pub collapsed: Signal<bool>,
+    /// Last selection remembered for this workspace.
+    pub last_selection: Signal<Option<peno_daemon::state::SessionSelection>>,
 }
 
 /// The main window shows exactly one pane; chat retains the project/bot selection.

@@ -103,6 +103,7 @@ pub(crate) struct StoreInner {
     pub default_agent: Signal<Option<ProviderKind>>,
     pub default_models: Signal<HashMap<ProviderKind, ModelInfo>>,
     pub default_permission_modes: Signal<HashMap<ProviderKind, PermissionMode>>,
+    pub remember_last_used: Signal<bool>,
     pub agent_launch: Signal<HashMap<ProviderKind, LaunchConfig>>,
     pub agent_models: Signal<HashMap<ProviderKind, AgentModelCatalog>>,
     pub theme: Signal<ThemePreference>,

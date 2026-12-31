@@ -645,6 +645,16 @@ pub fn dispatch(store: &Store, method: &str, args: Value) -> Result<Value, Strin
             store.set_default_model(kind, model);
             ok()
         }
+        "set_remember_last_used" => {
+            let enabled: bool = arg(&args, "enabled")?;
+            store.set_remember_last_used(enabled);
+            ok()
+        }
+        "clear_workspace_selection" => {
+            let workspace = workspace(store, &args)?;
+            store.clear_workspace_selection(workspace.id);
+            ok()
+        }
         "set_default_permission_mode" => {
             let kind: ProviderKind = arg(&args, "provider")?;
             let mode_name: String = arg(&args, "mode")?;

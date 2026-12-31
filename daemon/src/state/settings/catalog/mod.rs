@@ -202,19 +202,34 @@ impl Store {
     /// Set or clear the default model used by new sessions of `kind`.
     pub fn set_default_model(&self, kind: ProviderKind, model: Option<ModelInfo>) {
         let mut changed = false;
-        self.default_models_signal().update(|models| match model {
-            Some(model) if !model.id.is_empty() => {
-                if models.get(&kind) != Some(&model) {
-                    models.insert(kind, model);
+        let model = model.filter(|model| !model.id.is_empty());
+        self.default_models_signal().update(|models| match &model {
+            Some(model) => {
+                if models.get(&kind) != Some(model) {
+                    models.insert(kind, model.clone());
                     changed = true;
                 }
             }
-            _ => {
+            None => {
                 if models.remove(&kind).is_some() {
                     changed = true;
                 }
             }
         });
+        let previous_last = self
+            .last_models_signal()
+            .with_untracked(|models| models.get(&kind).cloned());
+        if previous_last != model {
+            self.last_models_signal().update(|models| match &model {
+                Some(model) => {
+                    models.insert(kind, model.clone());
+                }
+                None => {
+                    models.remove(&kind);
+                }
+            });
+            changed = true;
+        }
         if changed {
             self.save_state();
             // A saved default effort that the newly selected model cannot run

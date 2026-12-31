@@ -194,7 +194,7 @@ impl Store {
                 .collect()
         });
         for id in ids {
-            self.set_session_provider(id, fallback);
+            self.switch_session_provider(id, fallback, false);
         }
     }
 

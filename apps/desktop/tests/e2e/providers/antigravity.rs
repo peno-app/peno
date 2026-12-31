@@ -177,15 +177,12 @@ fn antigravity_provider_chats_switches_models_approves_tools_and_stops() {
         "always allow log: {after}"
     );
 
-    // Deny selects the reject option.
+    // Deny selects the reject option. The new session remembers the Ask mode
+    // chosen earlier in this workspace.
     app.press("id:workspace-new-session-0").unwrap();
     app.wait_for("New Session").unwrap();
     open_session_picker(&mut app);
     choose_agent_default(&mut app, "antigravity");
-    app.wait_for("Permissions: Auto-review").unwrap();
-    app.press("id:permission-select").unwrap();
-    app.wait_for("id:permission-option-ask").unwrap();
-    app.press("id:permission-option-ask").unwrap();
     app.wait_for("Permissions: Default permissions").unwrap();
     app.type_text(input_selector(), "please write note.txt")
         .unwrap();

@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::agent::events::{EffortOption, ModelInfo};
+use crate::state::SessionSelection;
 use crate::state::model_log::ModelLog;
 use std::collections::{BTreeMap, HashMap};
 
@@ -25,6 +26,21 @@ pub struct PersistedState {
     /// Preferred permission mode per agent provider for new sessions.
     #[serde(default)]
     pub default_permission_modes: BTreeMap<String, String>,
+    /// Whether new sessions reuse the last selection; absent keeps it on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remember_last_used: Option<bool>,
+    /// Last agent used for a new session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_agent: Option<String>,
+    /// Last model used per agent provider.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub last_models: BTreeMap<String, ModelInfo>,
+    /// Last reasoning effort used per agent provider.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub last_efforts: BTreeMap<String, String>,
+    /// Last permission mode used per agent provider.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub last_permission_modes: BTreeMap<String, String>,
     /// Per-agent launch command and environment overrides, keyed by provider name.
     #[serde(default)]
     pub agent_launch: BTreeMap<String, PersistedAgentLaunch>,
@@ -133,6 +149,9 @@ pub struct PersistedWorkspace {
     /// Whether the workspace's session list is collapsed.
     #[serde(default, skip_serializing_if = "is_false")]
     pub collapsed: bool,
+    /// Last agent/model selection made in this workspace.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_selection: Option<SessionSelection>,
 }
 
 fn is_false(value: &bool) -> bool {

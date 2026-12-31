@@ -63,6 +63,7 @@ impl Store {
                 default_agent: signal(None),
                 default_models: signal(HashMap::new()),
                 default_permission_modes: signal(HashMap::new()),
+                remember_last_used: signal(true),
                 agent_launch: signal(HashMap::new()),
                 agent_models: signal(HashMap::new()),
                 theme: signal(theme),
@@ -411,6 +412,7 @@ impl Store {
                 icon,
                 name,
                 collapsed,
+                last_selection,
             } = workspace;
             let entries = sessions
                 .into_iter()
@@ -431,6 +433,7 @@ impl Store {
                 set_if_changed(workspace.icon, icon);
                 set_if_changed(workspace.name, name.map(SharedString::from));
                 set_if_changed(workspace.collapsed, collapsed);
+                set_if_changed(workspace.last_selection, last_selection);
                 workspace
             } else {
                 self.owner.run(|| WorkspaceModel {
@@ -443,6 +446,7 @@ impl Store {
                     icon: signal(icon),
                     name: signal(name.map(SharedString::from)),
                     collapsed: signal(collapsed),
+                    last_selection: signal(last_selection),
                 })
             };
             next_workspaces.push(workspace);
@@ -483,6 +487,10 @@ impl Store {
         set_if_changed(
             self.inner.with(|inner| inner.default_permission_modes),
             snapshot.default_permission_modes.into_iter().collect(),
+        );
+        set_if_changed(
+            self.inner.with(|inner| inner.remember_last_used),
+            snapshot.remember_last_used,
         );
         set_if_changed(
             self.inner.with(|inner| inner.agent_launch),

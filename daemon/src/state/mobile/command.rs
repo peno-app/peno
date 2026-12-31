@@ -217,16 +217,26 @@ impl SharedWorkspace {
                 // Do not move the link's selection when the requested target is gone.
                 return MISSING;
             };
-            let kind = match agent.as_deref() {
-                None => new_agent(store),
-                Some(id) => {
-                    ProviderKind::from_name(id).filter(|&kind| store.is_agent_available(kind))
+            let selection = match agent.as_deref() {
+                None => {
+                    let selection = store.new_session_selection(Some(workspace));
+                    if !store.is_agent_available(selection.kind) {
+                        return View::Error {
+                            reason: Problem::NoAgent,
+                        };
+                    }
+                    selection
                 }
-            };
-            let Some(kind) = kind else {
-                return View::Error {
-                    reason: Problem::NoAgent,
-                };
+                Some(id) => {
+                    let Some(kind) =
+                        ProviderKind::from_name(id).filter(|&kind| store.is_agent_available(kind))
+                    else {
+                        return View::Error {
+                            reason: Problem::NoAgent,
+                        };
+                    };
+                    store.new_session_selection_for_agent(Some(workspace), kind)
+                }
             };
             if workspace.id != self.id
                 && let Some(previous) = store.workspace_by_id(self.id)
@@ -235,10 +245,7 @@ impl SharedWorkspace {
                 // a draft with desktop composer content is kept.
                 store.discard_empty_drafts_except(previous, None);
             }
-            let entry = store.new_session_in(workspace, kind);
-            if entry.model.meta.get_untracked().provider != kind {
-                store.set_session_provider(entry.id, kind);
-            }
+            let entry = store.new_session_in(workspace, selection);
             let session = entry.id;
             self.id = workspace.id;
             self.open = Some(session);
@@ -641,7 +648,7 @@ pub(super) fn member(workspace: WorkspaceModel, id: SessionId) -> Option<Session
 }
 
 pub(super) fn new_agent(store: Store) -> Option<ProviderKind> {
-    let kind = store.default_new_provider();
+    let kind = store.new_session_selection(None).kind;
     store.is_agent_available(kind).then_some(kind)
 }
 
