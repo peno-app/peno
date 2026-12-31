@@ -28,6 +28,7 @@ use nsh_base::tooltip;
 use nsh_base::{PopoverEvent, SelectEntry, SelectItem, button, popover};
 use nsh_core::AccessibilityValue;
 use nsh_core::Checked;
+use nsh_core::keymap::{OverFocused, When};
 use nsh_core::LiveRegion;
 use nsh_core::element::{ImageSrc, input, svg};
 use nsh_core::picker::PickedStatus;
@@ -46,7 +47,7 @@ use crate::state::workspace_drop::{
 };
 use crate::state::{
     BranchBlocker, BranchChoices, BranchRow, BranchSwitchError, BranchTarget, FollowUpBehavior,
-    GitCheckout, GitOperation, PendingPermission, PermissionDecision, PermissionKind, SessionMeta,
+    SendMode, GitCheckout, GitOperation, PendingPermission, PermissionDecision, PermissionKind, SessionMeta,
     SessionModel, SessionStats, SessionStatus, Store, WorkspaceModel, WorktreeStatus,
     branch_choices,
 };
@@ -235,6 +236,15 @@ fn handle_submit(
 }
 
 fn submit_draft(store: Store, session: SessionModel, notice: Signal<Option<String>>) {
+    submit_draft_with_mode(store, session, notice, None);
+}
+
+fn submit_draft_with_mode(
+    store: Store,
+    session: SessionModel,
+    notice: Signal<Option<String>>,
+    mode: Option<SendMode>,
+) {
     store.voice_control().stop_internal();
     // Optimistic clearing swaps Send for Stop. The RPC must outlive that button,
     // but a session switch before the first poll must not send someone else's draft.
@@ -243,7 +253,7 @@ fn submit_draft(store: Store, session: SessionModel, notice: Signal<Option<Strin
             if store.active_session() != Some(session) {
                 return;
             }
-            let outcome = store.send_composer_with(None).await;
+            let outcome = store.send_composer_with(mode).await;
             notice.try_set(outcome_notice(&outcome));
         });
     });
@@ -297,6 +307,27 @@ fn input_card(
     let voice = store.voice_control();
     cleanup(move || voice.stop_internal());
     let status = computed(move || session.meta.with(|meta| meta.status));
+    on_key_with(
+        "mod+enter",
+        KeyOptions {
+            when: When::Always,
+            for_focus: true,
+            over_focused: OverFocused::Always,
+            ..Default::default()
+        },
+        move |_| {
+            if session.meta.with(|meta| meta.status) == SessionStatus::Idle
+                || session.draft.with(ComposerDraft::is_empty)
+            {
+                return;
+            }
+            let mode = match store.follow_up_behavior_signal().get_untracked() {
+                FollowUpBehavior::Queue => SendMode::Steer,
+                FollowUpBehavior::Steer => SendMode::Queue,
+            };
+            submit_draft_with_mode(store, session, notice, Some(mode));
+        },
+    );
     view()
         .test_id("composer-card")
         .element_ref(&card_ref)
