@@ -1,9 +1,7 @@
 //! The secondary preferences window. The sidebar and form header stay put; only
 //! the active pane owns scrollable content, local drafts and transient dialogs.
 
-mod about;
 mod agents;
-pub(super) use about::app_version;
 
 use nsh_base::{SelectItem, theme, tooltip};
 use nsh_core::element::{Input, input};
@@ -31,12 +29,6 @@ pub fn AgentsTab() -> impl IntoElement {
     agents::agents_tab(crate::bridge::store())
 }
 
-/// The About settings tab (not yet ported to TSX).
-#[component]
-pub fn AboutTab() -> impl IntoElement {
-    about::about_tab(crate::bridge::store())
-}
-
 pub(super) fn section_title(en: &'static str, zh: &'static str) -> impl IntoElement {
     text(move || tr(en, zh))
         .role(AccessibilityRole::Header)
@@ -52,17 +44,6 @@ pub(super) fn section_description(en: &'static str, zh: &'static str) -> impl In
         .text_sm()
         .line_height(px(21.0))
         .text_color(move || theme().muted_foreground)
-}
-
-fn settings_card(content: impl IntoElement) -> impl IntoElement {
-    view()
-        .w_full()
-        .rounded(px(CARD_RADIUS))
-        .border_curve(BorderCurve::Continuous)
-        .border_1()
-        .border_color(move || theme().border)
-        .bg(palette::surface_subtle)
-        .child(content)
 }
 
 pub(super) fn field_label(en: &'static str, zh: &'static str) -> impl IntoElement {

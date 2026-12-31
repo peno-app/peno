@@ -9,8 +9,7 @@ use super::controls::{
     IconButton, control_icon, feedback_ms, modal_dialog, modal_header, switch_control,
 };
 use super::settings::{
-    CARD_RADIUS, action_button, app_version, field_label, section_description, section_title,
-    settings_input,
+    CARD_RADIUS, action_button, field_label, section_description, section_title, settings_input,
 };
 use super::theme as palette;
 use crate::i18n::tr;
@@ -101,7 +100,7 @@ fn panel(store: Store, share: Share) -> impl IntoElement {
 }
 
 fn device_row(store: Store, share: Share, editor: Signal<Option<Editor>>) -> impl IntoElement {
-    let (version, _) = app_version(store);
+    let (version, _) = crate::update::app_version(store.current_version());
     view()
         .w_full()
         .flex_row()

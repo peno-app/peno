@@ -14,7 +14,7 @@ mod remote;
 mod settings;
 mod sidebar;
 pub(crate) mod theme;
-pub use settings::{AboutTab, AgentsTab};
+pub use settings::AgentsTab;
 pub use theme::brand_tokens;
 mod usage;
 mod workspace_settings;

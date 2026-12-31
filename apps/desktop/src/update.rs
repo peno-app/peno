@@ -14,6 +14,18 @@ const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
 const MAX_SIGNATURE_BYTES: u64 = 1024;
 const MAX_ARCHIVE_BYTES: u64 = 512 * 1024 * 1024;
 
+/// The installed version and build: what the updater reports, else what this
+/// binary was built from.
+pub fn app_version(current: Option<String>) -> (Option<String>, Option<u64>) {
+    let manifest =
+        serde_json::from_str::<serde_json::Value>(include_str!("../nsh.json")).unwrap_or_default();
+    let version = current.or_else(|| manifest["version"].as_str().map(str::to_owned));
+    let build = nsh_core::element::app_info()
+        .and_then(|info| info.build)
+        .or_else(|| manifest["build"].as_u64());
+    (version, build)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UpdateInfo {
     pub version: String,

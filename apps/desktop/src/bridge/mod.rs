@@ -3,6 +3,7 @@
 //! Each feature has one module here: a `state()` memo that TSX reads, and the
 //! commands that change it. Rust owns every value; TSX never keeps a copy.
 
+mod about;
 mod settings;
 
 use nsh_core::element::{Registry, create_root, global};
@@ -11,7 +12,9 @@ use nsh_core::prelude::*;
 use crate::state::Store;
 
 pub(crate) fn register(registry: &mut Registry) {
-    registry.module::<settings::Settings>();
+    registry
+        .module::<about::About>()
+        .module::<settings::Settings>();
 }
 
 /// The one client store of this surface, shared by TSX modules and the Rust
