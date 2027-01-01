@@ -29,6 +29,7 @@ pub use bots::{
     default_bot_soul,
 };
 pub(crate) use client::install::{InstallError, InstallPhase, can_install};
+pub(crate) use client::under_test_runner;
 pub use client::{Store, clamp_sidebar_width};
 pub use git::{
     BranchBlocker, BranchChoices, BranchEnvironment, BranchRow, BranchSwitchError, BranchTarget,

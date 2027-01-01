@@ -4,6 +4,7 @@
 // resume) lives in tests/e2e.rs (cargo test, using tests/fixtures/fake-claude.py).
 import { expect, open, test } from "nsh/test";
 
+// The app detects the test runner and stays off the user's background service.
 test("mounts the workspace shell", async () => {
   const app = await open(".");
   // Native hosts follow the system language, unlike the English headless runner.

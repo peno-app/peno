@@ -517,6 +517,24 @@ fn daemon_dir_uses_canonical_default_and_migrates_legacy_files_once() {
 }
 
 #[test]
+fn only_test_engines_are_kept_off_the_users_daemon() {
+    let temp = std::path::Path::new("/tmp");
+    assert!(is_test_engine(None, temp));
+    assert!(is_test_engine(Some(&temp.join("nsh-test-42-0")), temp));
+    // The e2e suite names its own data directory and drives a daemon there.
+    assert!(!is_test_engine(
+        Some(&temp.join("default-model-data")),
+        temp
+    ));
+    assert!(!is_test_engine(
+        Some(std::path::Path::new(
+            "/home/u/.local/share/app.peno.desktop"
+        )),
+        temp
+    ));
+}
+
+#[test]
 fn reconnect_backoff_is_bounded_exponential_and_resets_after_success() {
     let mut backoff = ReconnectBackoff::default();
     let delays: Vec<Duration> = (0..8).map(|_| backoff.next_delay()).collect();

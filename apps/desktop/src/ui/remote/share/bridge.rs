@@ -206,7 +206,7 @@ impl Share {
     }
 
     pub(crate) fn auto_resume(self, store: Store) {
-        if std::env::var_os("NSH_PENO_NO_STATE").is_some() {
+        if std::env::var_os("NSH_PENO_NO_STATE").is_some() || crate::state::under_test_runner() {
             return;
         }
         self.ensure_bridge(store);

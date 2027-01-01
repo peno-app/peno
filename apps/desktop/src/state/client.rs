@@ -41,6 +41,7 @@ pub(crate) mod install;
 
 mod convert;
 mod store;
+pub(crate) use store::under_test_runner;
 #[cfg(test)]
 mod tests;
 mod transport;

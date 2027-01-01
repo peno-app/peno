@@ -1,7 +1,19 @@
 use super::*;
 
+/// Whether this app runs in `nsh test`. Call inside the reactive runtime.
+pub(crate) fn under_test_runner() -> bool {
+    is_test_engine(data_dir().as_deref(), &std::env::temp_dir())
+}
+
 impl Store {
     pub fn new() -> Self {
+        // `nsh test` cannot pass an environment to the app, so a test engine
+        // without an explicit daemon directory must not reach the user's daemon.
+        if std::env::var_os("NSH_PENO_DAEMON_DIR").is_none() && under_test_runner() {
+            let isolated =
+                std::env::temp_dir().join(format!("peno-test-daemon-{}", std::process::id()));
+            return Self::build(isolated, false);
+        }
         let daemon_dir = resolve_and_migrate_daemon_dir(
             std::env::var_os("NSH_PENO_DAEMON_DIR"),
             peno_daemon::local::state_dir(),

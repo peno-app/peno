@@ -41,6 +41,17 @@ fn connect_daemon(dir: &Path) -> Result<(TcpStream, String), String> {
     }
 }
 
+/// Whether the engine is one `nsh test` made: headless it has no data directory,
+/// and with `--target` a throwaway `nsh-test-*` one. A user's app has neither.
+pub(super) fn is_test_engine(data_dir: Option<&Path>, temp_dir: &Path) -> bool {
+    data_dir.is_none_or(|dir| {
+        dir.starts_with(temp_dir)
+            && dir
+                .file_name()
+                .is_some_and(|name| name.to_string_lossy().starts_with("nsh-test-"))
+    })
+}
+
 pub(super) fn resolve_and_migrate_daemon_dir(
     env_override: Option<OsString>,
     canonical_dir: PathBuf,
