@@ -181,7 +181,7 @@ function Phone(props: { device: PairedDevice; state: RemoteState }) {
     editing.set(false);
   };
   return (
-    <View testID={`share-device-${id()}`} class="w-full min-h-[68px] flex-row items-center gap-3.5 border-b border-border py-3">
+    <View testID={`share-device-${id()}`} class="w-full min-h-[68px] flex-row items-center gap-3.5 border-b border-border bg-settings-nav-bg py-3">
       <View class="w-[30px] items-center">
         <Icon svg={icons.phone} size={21} />
       </View>
