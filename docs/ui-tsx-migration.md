@@ -533,6 +533,15 @@ a small crate, e.g. `daemon-api/` or inside `protocol/rust` as a `peno-daemon-ap
 - **JS call budget**: keep event handlers/computed light; heavy work (QR decode, image resize, markdown
   parsing, presentation grouping, updater download) stays in Rust/nshm or off the interaction path.
 
+**Measured (2027-01-01, headless `nsh test --trace`, debug build, fake CLI at about 20 deltas/s).**
+Session tree: streaming text does not rebuild it; a turn rebuilds it 6 to 7 times (0.25 ms in Rust at
+200 sessions, 1.9 ms at 2000). The bridge still sends the whole tree, and TSX keeps unchanged rows'
+identity (`app/lib/share.ts`), which cut a turn's view ops at 200 sessions from 610 to 13. The tree is
+not virtualized: the first render of 2000 sessions took one 473 ms commit. Typing is slow with many
+sessions (24 characters: 42 ms with none, 0.4 s at 200, 3.6 s at 2000) with or without the tree; the
+likely cause is the composer's synchronous `set_draft` applying a full snapshot, to be fixed with the
+composer port. The chat timeline targets (10k messages, 100 tok/s) are not measured yet.
+
 ### 7.4 i18n and shared presentation
 
 - UI chrome currently uses `app/lib/i18n.ts` `tr(en, zh)` over `nsh` `locale()` (plus Rust `tr` in

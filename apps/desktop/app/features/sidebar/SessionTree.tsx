@@ -1,16 +1,27 @@
-import { effect, Image, Scroll, signal, Text, View } from "nsh";
+import { computed, effect, Image, linkedSignal, Scroll, signal, Text, View } from "nsh";
 import { Button as BaseButton, ContextMenu, Menu } from "nsh/base";
 import { Sidebar, type SessionEntryRow, type TreeState, type WorkspaceEntry } from "peno/native";
 import { tr } from "../../lib/i18n";
 import { live } from "../../lib/live";
+import { share } from "../../lib/share";
 import { Button, Icon, IconButton, icons } from "../../ui";
 import { DropPreview } from "../overlays/FolderDrop";
 import { MENU, SessionMenuItems, WorkspaceMenuItems } from "./menus";
 import { resultCount, Row, SearchEmpty, SectionHeader } from "./parts";
 
-const tree = live<TreeState>(() => Sidebar.tree());
+const pushed = live<TreeState>(() => Sidebar.tree());
+// Unchanged rows keep their identity, so one session's change updates one row.
+const tree = computed<TreeState | undefined>((previous) => {
+  const next = pushed();
+  return next && share(previous, next);
+});
 
-const svgSource = (svg: string) => `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+const iconSources = computed(() =>
+  Object.fromEntries(
+    (tree()?.icons ?? []).map((entry) => [entry.id, `data:image/svg+xml;utf8,${encodeURIComponent(entry.icon)}`]),
+  ),
+);
+const iconSource = (agent: string) => iconSources()[agent] ?? "";
 
 function MoreTrigger(props: { testID: string; label: string; size: number; open: boolean; onPress: () => void }) {
   return (
@@ -60,7 +71,7 @@ function Session(props: { workspace: number; session: SessionEntryRow }) {
             highlighted={session().attention}
             onPress={() => Sidebar.selectSession(props.workspace, session().id)}
           >
-            <Image src={svgSource(session().icon)} accessible={false} class={`size-4 shrink-0 ${strong() ? "" : "opacity-70"}`} />
+            <Image src={iconSource(session().agent)} accessible={false} class={`size-4 shrink-0 ${strong() ? "" : "opacity-70"}`} />
             <If when={session().automated}>
               <Icon svg={icons.time} size={12} tone="muted-foreground" />
             </If>
@@ -109,9 +120,10 @@ function Workspace(props: { workspace: WorkspaceEntry; searching: boolean }) {
   const menu = signal(false);
   const context = signal(false);
   // Matches show even in folded folders; searching never saves a fold.
-  const searchFold = signal(false);
-  effect(() => {
-    if (!props.searching) searchFold.set(false);
+  const searchFold = linkedSignal(() => {
+    // A new search starts folded open.
+    void props.searching;
+    return false;
   });
   const workspace = () => props.workspace;
   const collapsed = () => (props.searching ? searchFold() : workspace().collapsed);

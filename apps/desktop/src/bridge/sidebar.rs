@@ -137,8 +137,8 @@ pub struct SessionEntryRow {
     pub title: String,
     /// Title and state, for screen readers.
     pub label: String,
-    /// Provider mark.
-    pub icon: String,
+    /// Provider id, naming one of the tree's icons.
+    pub agent: String,
     /// Shown in the reading pane.
     pub selected: bool,
     /// Finished or stopped while not being watched.
@@ -191,6 +191,8 @@ pub struct WorkspaceEntry {
 /// What the session tree shows.
 #[derive(Debug, Clone, PartialEq, JsObject)]
 pub struct TreeState {
+    /// Provider marks, sent once rather than with every row.
+    pub icons: Vec<FilterEntry>,
     /// Folder workspaces.
     pub workspaces: Vec<WorkspaceEntry>,
 }
@@ -225,9 +227,7 @@ fn session_row(
     Some(SessionEntryRow {
         id: id32(entry.id),
         label: format!("{} ({state})", meta.title),
-        icon: peno_provider_icons::svg(meta.provider.as_str())
-            .expect("every ProviderKind has a bundled provider icon")
-            .to_owned(),
+        agent: meta.provider.as_str().to_owned(),
         selected: store.active_workspace() == Some(workspace)
             && workspace.active.get() == Some(entry.id),
         attention,
@@ -375,6 +375,16 @@ impl Sidebar {
     pub fn tree(_cx: &mut ModuleCx) -> Memo<TreeState> {
         let store = store();
         computed(move || TreeState {
+            icons: crate::agent::provider::ALL_PROVIDERS
+                .iter()
+                .map(|kind| FilterEntry {
+                    id: kind.as_str().to_owned(),
+                    name: kind.display_name().to_owned(),
+                    icon: peno_provider_icons::svg(kind.as_str())
+                        .expect("every ProviderKind has a bundled provider icon")
+                        .to_owned(),
+                })
+                .collect(),
             workspaces: store
                 .workspaces_signal()
                 .get()
