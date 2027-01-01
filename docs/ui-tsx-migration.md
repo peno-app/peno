@@ -574,8 +574,24 @@ streamed delta invalidates only that row's memo; `List` uses `initialScrollAtEnd
 reply (about 40 deltas), streaming produced 59 commits, 687 view ops total (max 111 per commit),
 median 882 µs / p95 3159 µs / max 6137 µs, with ~2850 mounted nodes throughout — no full-list
 remounts. Typing with the TSX timeline after the draft-sync debounce: 19 ms / 17 ms / 79 ms at
-0 / 200 / 2000 sessions. The 10k-message and 100 tok/s kill-criteria benchmarks are still not
-measured.
+0 / 200 / 2000 sessions.
+
+**Measured kill criteria (2027-01-02, debug headless builds):**
+
+- **10k messages (mobile TSX timeline)**: `apps/mobile/tests/timeline_perf.rs`
+  (`cargo test --manifest-path apps/mobile/Cargo.toml --locked --test timeline_perf -- --ignored --nocapture`)
+  seeds a cached 10,000-message conversation and opens it on a manual clock. Opening took 121 ms
+  (4 batches, 1982 mount items, max 1254); scrolling 4000 points across 400 display frames took 50.5 ms
+  (891 mount items, max batch 1254). `List` stayed virtualized with no full-list remount.
+- **100 tok/s streaming (desktop TSX timeline)**: `tests/fixtures/fake-claude.py` with
+  `NSH_FAKE_CLAUDE_SLOW=0.01 NSH_FAKE_CLAUDE_STREAM_CHARS=4 NSH_FAKE_CLAUDE_REPLY_WORDS=800`
+  (4 chars per 10 ms ≈ 100 tok/s) against `nsh test --trace`, 200 saved sessions, ~1000 deltas.
+  Streaming produced 627 commits, 8456 view ops total (max 139 per commit), 6988 mount items total,
+  median 462 µs / p95 651 µs / max 5113 µs, with ~2837 mounted nodes throughout — no full-list
+  remounts and the reply completed.
+- **Gaps still unmeasured**: frame-rate/CPU on physical iOS/Android and desktop hosts, CJK IME
+  composition and cross-line copy/selection under the same loads, and a 10k-message desktop
+  benchmark (`timeline_perf.rs` currently covers the mobile timeline).
 
 ### 7.4 i18n and shared presentation
 

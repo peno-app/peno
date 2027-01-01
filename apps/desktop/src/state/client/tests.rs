@@ -339,7 +339,13 @@ fn subscription_reconnects_after_disconnect_and_reports_daemon_error() {
             http_proxy: "first-proxy".to_owned(),
             ..empty_snapshot()
         };
-        write_frame(&mut stream1, &TestServerMessage::State { snapshot: json!(first) }).unwrap();
+        write_frame(
+            &mut stream1,
+            &TestServerMessage::State {
+                snapshot: json!(first),
+            },
+        )
+        .unwrap();
         // Wait until the probe observed the first snapshot before disconnecting,
         // so the reconnect test cannot coalesce the two snapshots.
         drop_first_rx.recv().unwrap();
@@ -352,7 +358,13 @@ fn subscription_reconnects_after_disconnect_and_reports_daemon_error() {
             http_proxy: "second-proxy".to_owned(),
             ..empty_snapshot()
         };
-        write_frame(&mut stream2, &TestServerMessage::State { snapshot: json!(second) }).unwrap();
+        write_frame(
+            &mut stream2,
+            &TestServerMessage::State {
+                snapshot: json!(second),
+            },
+        )
+        .unwrap();
         hold_open_rx.recv().unwrap();
     });
 
