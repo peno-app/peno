@@ -1,17 +1,25 @@
 //! Session options and commands. Only expose choices advertised by the desktop.
 use super::*;
+#[cfg(test)]
 use crate::ui::{
     ICON_CHECK, ICON_CHEVRON_RIGHT, ICON_FOLDER, ICON_RETRY, ICON_SHIELD_CHECK, ICON_SPARK,
     feedback_ms, icon_control, row_control,
 };
+#[cfg(test)]
 use nsh_core::element::AnyElement;
 
+#[cfg(test)]
 const MODEL: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 10 5-10 5L2 8zM2 12l10 5 10-5M2 16l10 5 10-5"/></svg>"#;
+#[cfg(test)]
 const EFFORT: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12h5l3-9 4 18 3-9h5"/></svg>"#;
+#[cfg(test)]
 const ICON_SHIELD: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/></svg>"#;
+#[cfg(test)]
 const ICON_EDIT: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>"#;
+#[cfg(test)]
 const ICON_SHIELD_ALERT: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="M12 8v4M12 16h.01"/></svg>"#;
 
+#[cfg(test)]
 const ICON_CHEVRON_LEFT: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 6-6 6 6 6"/></svg>"#;
 pub(super) const PIN: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12M8 3v7l-4 5h16l-4-5V3M12 15v7"/></svg>"#;
 const ARCHIVE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3h18v5H3zM5 8v13h14V8M10 12h4"/></svg>"#;
@@ -56,6 +64,7 @@ fn sheet_menu(
         )
 }
 
+#[cfg(test)]
 fn option_summary_row(
     id: &'static str,
     leading: AnyElement,
@@ -96,6 +105,7 @@ fn option_summary_row(
         )
 }
 
+#[cfg(test)]
 pub(super) fn option_radio(
     test_id: String,
     checked: impl Fn() -> bool + Copy + 'static,
@@ -201,6 +211,7 @@ impl Chat {
         self.options_page.set(OptionsPage::Home);
     }
 
+    #[cfg(test)]
     fn options_title(page: OptionsPage) -> &'static str {
         match page {
             OptionsPage::Home => tr("Chat options", "聊天选项"),
@@ -212,6 +223,7 @@ impl Chat {
         }
     }
 
+    #[cfg(test)]
     fn options_header(self) -> impl IntoElement {
         let page = move || self.options_page.get();
         view()
@@ -269,10 +281,12 @@ impl Chat {
         self.controls.with(|c| permission_label(&c.permission_mode))
     }
 
+    #[cfg(test)]
     fn options_disabled(self) -> impl Fn() -> bool + Copy + 'static {
         move || self.pending.get() || self.phase.get() != Phase::Online
     }
 
+    #[cfg(test)]
     fn options_home(self) -> impl IntoElement {
         let disabled = self.options_disabled();
         let draft = move || self.current.with(|s| s.as_ref().is_some_and(|s| s.draft));
@@ -354,6 +368,7 @@ impl Chat {
             )
     }
 
+    #[cfg(test)]
     fn options_model_page(self) -> impl IntoElement {
         let disabled = self.options_disabled();
         scroll()
@@ -445,6 +460,7 @@ impl Chat {
             )
     }
 
+    #[cfg(test)]
     fn options_effort_page(self) -> impl IntoElement {
         let disabled = self.options_disabled();
         scroll()
@@ -511,6 +527,7 @@ impl Chat {
             )
     }
 
+    #[cfg(test)]
     fn options_permission_page(self) -> impl IntoElement {
         let disabled = self.options_disabled();
         scroll()
@@ -554,6 +571,7 @@ impl Chat {
             )
     }
 
+    #[cfg(test)]
     pub(super) fn session_sheet(self) -> impl IntoElement {
         crate::ui::sheet::body()
             .test_id("chat-options-sheet")
@@ -651,11 +669,11 @@ impl Chat {
     }
 }
 
-fn effort_display_name(id: &str, fallback: &str) -> String {
+pub(super) fn effort_display_name(id: &str, fallback: &str) -> String {
     peno_chat_presentation::effort_label(id, Some(fallback), i18n::chinese())
 }
 
-fn effort_hint_for(id: &str) -> Option<&'static str> {
+pub(super) fn effort_hint_for(id: &str) -> Option<&'static str> {
     Some(match id {
         "off" | "none" | "disabled" => tr(
             "Fastest response without extra reasoning",
@@ -676,10 +694,11 @@ fn effort_hint_for(id: &str) -> Option<&'static str> {
     })
 }
 
-fn permission_label(mode: &str) -> String {
+pub(super) fn permission_label(mode: &str) -> String {
     peno_chat_presentation::permission_mode_label(mode, i18n::chinese())
 }
 
+#[cfg(test)]
 fn permission_icon(mode: &str) -> &'static str {
     match mode {
         "accept-edits" => ICON_EDIT,
@@ -689,7 +708,7 @@ fn permission_icon(mode: &str) -> &'static str {
     }
 }
 
-fn permission_description(mode: &str) -> Option<&'static str> {
+pub(super) fn permission_description(mode: &str) -> Option<&'static str> {
     Some(match mode {
         "ask" => tr("Review each tool request.", "操作按需由你审批"),
         "accept-edits" => tr(

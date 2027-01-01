@@ -3,6 +3,7 @@ import { colorScheme } from "nsh";
 /** Stroke icons shared with the Rust screens, tinted for the current appearance. */
 const PATHS = {
   chevron: "m9 6 6 6-6 6",
+  back: "m15 6-6 6 6 6",
   check: "M20 6 9 17l-5-5",
   monitor: "M2 3h20v14H2zM8 21h8m-4-4v4",
   phone: "M7 2h10v20H7zM11 18h2",

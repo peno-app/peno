@@ -29,6 +29,7 @@ pub(crate) fn chat() -> Chat {
         device_name::capture_system_identity();
         let routes = signal(vec![Route::Home]);
         home::init_home_ui();
+        sheets::init_options_ui();
         let chat = Chat::new(routes);
         chat.picker.replace(Some(skills::Picker::new(chat)));
         chat.start();

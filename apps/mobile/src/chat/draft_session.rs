@@ -1,13 +1,18 @@
 //! Draft workspace/agent pages and the composer's option pills.
 
+#[cfg(test)]
 use super::controls::option_radio;
 use super::*;
-use crate::ui::{ICON_CHECK, ICON_FOLDER, feedback_ms, row_control};
+use crate::ui::row_control;
+#[cfg(test)]
+use crate::ui::{ICON_CHECK, ICON_FOLDER, feedback_ms};
+#[cfg(test)]
 use nsh_core::element::AnyElement;
 
 const ICON_CHEVRON_DOWN: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>"#;
 
 impl Chat {
+    #[cfg(test)]
     pub(super) fn options_workspace_page(self) -> impl IntoElement {
         let query = signal(String::new());
         let show_search = move || self.workspaces.with(|list| list.len() > 5);
@@ -102,6 +107,7 @@ impl Chat {
             )
     }
 
+    #[cfg(test)]
     pub(super) fn options_agent_page(self) -> impl IntoElement {
         let disabled = move || self.pending.get() || self.phase.get() != Phase::Online;
         let ordered = computed(move || {

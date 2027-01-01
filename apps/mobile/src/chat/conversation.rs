@@ -958,6 +958,7 @@ impl Chat {
             .child(self.attachment_sheet())
     }
 
+    #[cfg(test)]
     pub(super) fn options_sheet_host(self) -> impl IntoElement {
         crate::ui::sheet::surface()
             .open(move || Some(self.sheet_open.get()))

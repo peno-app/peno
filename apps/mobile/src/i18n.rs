@@ -779,6 +779,7 @@ pub fn new_session() -> &'static str {
     tr("New session", "新建会话")
 }
 
+#[cfg(test)]
 pub fn default_agent() -> &'static str {
     tr("Default", "默认")
 }
