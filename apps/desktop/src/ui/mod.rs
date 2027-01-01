@@ -596,7 +596,6 @@ fn chat_content(store: Store) -> impl IntoElement {
             // Only a session switch owns a new editor. A snapshot updating the
             // draft title, availability or timeline must not replace the input.
             Some(session) => untracked(|| session_pane(store, session)).into_element(),
-            None if store.bots_open() => untracked(|| bots::welcome(store)).into_element(),
             None => untracked(|| chat::welcome::empty_state(store)).into_element(),
         }))
 }

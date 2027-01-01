@@ -15,6 +15,7 @@ import {
 } from "peno/native";
 import { tr } from "../lib/i18n";
 import { live } from "../lib/live";
+import { BotsWelcome } from "../features/bots/BotsWelcome";
 import { AutomationsPage } from "../features/automations/AutomationsPage";
 import { UsagePage } from "../features/usage/UsagePage";
 import { Button } from "../ui";
@@ -49,6 +50,9 @@ export function MainLayout() {
         <View testID="main-pane" class="relative h-full min-w-0 flex-1 flex-col bg-background">
           <If when={page() === "chat"}>
             <ChatPane />
+          </If>
+          <If when={page() === "bots"}>
+            <BotsWelcome hasBots={shell()?.hasBots ?? false} />
           </If>
           <If when={page() === "usage"}>
             <UsagePage />

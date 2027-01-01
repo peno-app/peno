@@ -1,4 +1,5 @@
-//! Bot editor: identity, launch defaults and the two files sent with every message.
+//! Bot editor dialog: identity, launch defaults and the two files sent with every
+//! message. The welcome page is TSX.
 
 use nsh_base::{radio, radio_group, theme};
 use nsh_core::prelude::*;
@@ -6,57 +7,13 @@ use nsh_core::{DialogButton, DialogButtonStyle};
 
 use super::automations::{TRASH_ICON, editor};
 use super::bot_avatars::avatar_view;
-use super::controls::{
-    Button, ButtonTone, ControlSize, control_icon, feedback_ms, modal_dialog, modal_header,
-};
+use super::controls::{control_icon, feedback_ms, modal_dialog, modal_header};
 use super::panel;
 use crate::i18n::tr;
 use crate::state::{
     BOT_DOC_MAX_CHARS, BotId, BotInput, BotSettingsTarget, Store, default_bot_memory,
     default_bot_soul,
 };
-
-pub(super) fn welcome(store: Store) -> impl IntoElement {
-    let empty = computed(move || store.bots_signal().with(Vec::is_empty));
-    view()
-        .test_id("bots-welcome")
-        .flex_1()
-        .w_full()
-        .child(panel::header(super::BOT_ICON, || tr("Bots", "Bot")))
-        .child(scroll().flex_1().w_full().child(
-            super::chat_column().child(
-                panel::empty(
-                    "bots-empty-icon",
-                    super::BOT_ICON,
-                    move || {
-                        if empty.get() {
-                            tr("Create your first bot", "创建第一个 Bot")
-                        } else {
-                            tr("Choose a bot", "选择 Bot")
-                        }
-                    },
-                    move || {
-                        if empty.get() {
-                            tr(
-                                "Give your bot a persona and memory. It can work with or without a project folder.",
-                                "为 Bot 设置人格和记忆。它可以独立运行，也可以绑定工作区。",
-                            )
-                        } else {
-                            tr("Select a bot to continue its conversation.", "从列表中选择一个 Bot 继续对话。")
-                        }
-                    },
-                )
-                .child(
-                    Button::tr("New Bot", "新建 Bot")
-                        .test_id("bot-empty-create")
-                        .tone(ButtonTone::Primary)
-                        .size(ControlSize::Lg)
-                        .on_press(move || store.open_new_bot())
-                        .into_element(),
-                ),
-            ),
-        ))
-}
 
 pub(crate) fn bot_settings(store: Store, target: BotSettingsTarget) -> impl IntoElement {
     let bot = match target {

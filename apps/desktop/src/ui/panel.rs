@@ -1,13 +1,10 @@
 //! Shared shell for management panes, including the native title-bar inset.
 
 use nsh_base::{ButtonElement, button, theme};
-use nsh_core::element::{ImageSrc, color, svg};
 use nsh_core::prelude::*;
-use std::fmt::Write;
 
 use super::controls::control_icon;
 use super::controls::{BUTTON_ACTIVE_OPACITY, BUTTON_DISABLED_OPACITY, feedback_ms};
-use super::theme as ui_theme;
 
 pub(super) fn header(icon: &'static str, title: impl Fn() -> String + 'static) -> View {
     view()
@@ -71,37 +68,4 @@ pub(super) fn action(
                 .font_weight(FontWeight::MEDIUM)
                 .style_when(compact, |s| s.hidden()),
         )
-}
-
-pub(super) fn empty(
-    icon_id: &'static str,
-    icon: &'static str,
-    title: impl Fn() -> String + 'static,
-    description: impl Fn() -> String + 'static,
-) -> View {
-    view().w_full().max_w(px(480.0)).self_center()
-        .min_h(move || px((window().height.0 - 130.0).max(0.0)))
-        .py_8().items_center().justify_center().gap_4()
-        .child(view().test_id(icon_id)
-            .w(px(280.0)).max_w(relative(1.0)).aspect_ratio(256.0 / 144.0)
-            .items_center().justify_center()
-            .child(svg(move || {
-                let outline = color(theme().input).to_hex();
-                let orange = color(ui_theme::brand_accent()).to_hex();
-                let surface = color(theme().card).to_hex();
-                let paper = color(theme().background).to_hex();
-                let mut dots = String::new();
-                for i in -6..=6 {
-                    for j in -3..=3 {
-                        if i * i + 3 * j * j < 42 {
-                            let _ = write!(dots, r#"<circle cx="{}" cy="{}" r="1.15"/>"#, i * 20, j * 20);
-                        }
-                    }
-                }
-                ImageSrc::svg_markup(&format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 144"><g transform="translate(128 72)"><g fill="{outline}">{dots}</g><path d="M-66 38C-113 32-101-30-38-45S79-45 84-16" stroke="{outline}" fill="none" stroke-width="1.4" stroke-dasharray="3 5"/><circle cx="-85" cy="-22" r="5" fill="{orange}" stroke="{paper}" stroke-width="1.5"/><rect x="-45" y="-41" width="90" height="82" rx="20" fill="{surface}" stroke="{outline}" stroke-width="1.5"/><circle cx="77" cy="-37" r="9" fill="{orange}" stroke="{paper}" stroke-width="3"/></g></svg>"#))
-            }).absolute().inset_0().w_full().h_full().accessible(false))
-            .child(control_icon(icon, 48.0)))
-        .child(text(title).role(AccessibilityRole::Header).accessibility_level(2)
-            .text_size(px(27.0)).font_weight(FontWeight::SEMIBOLD).text_center())
-        .child(text(description).text_base().text_center().text_color(move || theme().muted_foreground))
 }
