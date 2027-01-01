@@ -253,6 +253,7 @@ impl Store {
     }
 
     pub(crate) async fn call_method(&self, method: &str, args: Value) -> Result<Value, String> {
+        self.flush_all_pending_drafts();
         let guard = self.next_rpc_snapshot_guard(false);
         match self.ipc_worker().call(method, args).await {
             Ok((result, snapshot)) => {
@@ -272,6 +273,7 @@ impl Store {
         method: &str,
         args: Value,
     ) -> Result<Value, String> {
+        self.flush_all_pending_drafts();
         // A synchronous reply can be applied before a previously submitted
         // async command (such as an install rescan) resumes on the UI thread.
         let guard = self.next_rpc_snapshot_guard(false);

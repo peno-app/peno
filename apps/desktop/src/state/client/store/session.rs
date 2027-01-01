@@ -159,19 +159,130 @@ impl Store {
             }
         }
         let due = self.inner.with(|inner| {
-            inner
-                .draft_sync_gates
-                .borrow_mut()
-                .entry(session_id)
-                .or_default()
-                .should_send(&draft)
+            let mut gates = inner.draft_sync_gates.borrow_mut();
+            let gate = gates.entry(session_id).or_default();
+            if gate.pending || !gate.should_send(&draft) {
+                return false;
+            }
+            gate.pending = true;
+            gate.generation = gate.generation.wrapping_add(1);
+            true
         });
         if due {
-            self.call_or_log(
+            // `set_draft` is O(sessions) on the daemon (it publishes a full
+            // snapshot reply) and its state is only needed for crash recovery or
+            // a later send. Debounce it off the keystroke path.
+            self.schedule_draft_sync(session_id);
+        }
+    }
+
+    /// Flush every pending debounced draft before submitting another RPC: the
+    /// daemon decides whether to keep a draft session from its own draft state,
+    /// so navigation and session-switch calls must see the latest text.
+    pub fn flush_all_pending_drafts(&self) {
+        let ids: Vec<SessionId> = self.inner.with(|inner| {
+            inner
+                .draft_sync_gates
+                .borrow()
+                .iter()
+                .filter(|(_, gate)| gate.pending)
+                .map(|(&id, _)| id)
+                .collect()
+        });
+        for id in ids {
+            self.flush_draft_sync(id);
+        }
+    }
+
+    /// Flush a pending debounced draft synchronously before leaving the session
+    /// or unmounting the composer. The daemon can drop an empty draft session on
+    /// navigation, so a delayed write would be lost.
+    pub fn flush_draft_sync(&self, session_id: SessionId) {
+        let Some(draft) = self
+            .session_model(session_id)
+            .map(|model| model.draft.get_untracked())
+        else {
+            return;
+        };
+        let pending = self.inner.with(|inner| {
+            let mut gates = inner.draft_sync_gates.borrow_mut();
+            let gate = gates.entry(session_id).or_default();
+            if !gate.pending {
+                return false;
+            }
+            gate.pending = false;
+            gate.generation = gate.generation.wrapping_add(1);
+            gate.last_sent = draft.clone();
+            true
+        });
+        if pending
+            && let Err(error) = self.ipc_worker().call_sync(
                 "set_draft",
                 json!({ "session": session_id, "draft": draft }),
-            );
+            )
+        {
+            eprintln!("peno-daemon call set_draft failed: {error}");
         }
+    }
+
+    fn schedule_draft_sync(&self, session_id: SessionId) {
+        let store = *self;
+        self.owner.run(move || {
+            drop(spawn(async move {
+                timer(Duration::from_millis(250)).await;
+                let Some(draft) = store
+                    .session_model(session_id)
+                    .map(|model| model.draft.get_untracked())
+                else {
+                    return;
+                };
+                let generation = store.inner.with(|inner| {
+                    let mut gates = inner.draft_sync_gates.borrow_mut();
+                    let gate = gates.entry(session_id).or_default();
+                    if !gate.pending {
+                        return None;
+                    }
+                    gate.pending = false;
+                    gate.last_sent = draft.clone();
+                    Some(gate.generation)
+                });
+                let Some(generation) = generation else {
+                    return;
+                };
+                let args = json!({ "session": session_id, "draft": draft });
+                match store.ipc_worker().call("set_draft", args).await {
+                    Ok(_) => {
+                        let latest = store
+                            .session_model(session_id)
+                            .map(|model| model.draft.get_untracked());
+                        let (stale, reschedule) = store.inner.with(|inner| {
+                            let mut gates = inner.draft_sync_gates.borrow_mut();
+                            let gate = gates.entry(session_id).or_default();
+                            if gate.generation != generation {
+                                return (true, false);
+                            }
+                            let changed = latest.is_some_and(|current| current != draft);
+                            if changed {
+                                gate.pending = true;
+                                gate.generation = gate.generation.wrapping_add(1);
+                            }
+                            (false, changed)
+                        });
+                        if stale {
+                            return;
+                        }
+                        store.set_daemon_error(None);
+                        if reschedule {
+                            store.schedule_draft_sync(session_id);
+                        }
+                    }
+                    Err(error) => {
+                        eprintln!("peno-daemon call set_draft failed: {error}");
+                        store.set_daemon_error(Some(error));
+                    }
+                }
+            }));
+        });
     }
 
     pub(super) fn session_model(&self, id: SessionId) -> Option<SessionModel> {

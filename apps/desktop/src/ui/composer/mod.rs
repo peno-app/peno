@@ -106,6 +106,7 @@ fn tooltip_bubble(label: impl Fn() -> String + 'static) -> impl IntoElement {
 }
 
 pub fn composer(store: Store, session: SessionModel, read_only: Memo<bool>) -> impl IntoElement {
+    cleanup(move || store.flush_draft_sync(session.id));
     effect(move || {
         let _ = session.draft.get();
         store.sync_draft_title(session.id);

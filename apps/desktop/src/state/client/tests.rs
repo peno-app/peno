@@ -578,6 +578,35 @@ fn draft_sync_gate_coalesces_keystrokes_and_dedups_unchanged_drafts() {
     assert!(gate.should_send(&first));
 }
 
+#[test]
+fn draft_sync_gate_debounce_cancels_on_send_and_tracks_generation() {
+    let mut gate = DraftSyncGate::default();
+    let first = ComposerDraft {
+        text: "a".into(),
+        ..ComposerDraft::default()
+    };
+    let due = !gate.pending && gate.should_send(&first);
+    assert!(due);
+    gate.pending = true;
+    gate.generation = 1;
+    let second = ComposerDraft {
+        text: "ab".into(),
+        ..first.clone()
+    };
+    assert!(
+        !(!gate.pending && gate.should_send(&second)),
+        "pending sync coalesces further keystrokes"
+    );
+    assert_eq!(gate.last_sent, first);
+    gate.mark_consumed();
+    assert!(
+        !gate.pending,
+        "consuming the draft cancels the pending sync"
+    );
+    assert_eq!(gate.generation, 2);
+    assert!(gate.should_send(&first));
+}
+
 struct FakeServerShared {
     send_calls: std::sync::atomic::AtomicUsize,
     releases: Mutex<HashMap<usize, SendOutcome>>,

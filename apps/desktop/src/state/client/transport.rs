@@ -127,7 +127,9 @@ impl ReconnectBackoff {
 
 #[derive(Default)]
 pub(crate) struct DraftSyncGate {
-    last_sent: ComposerDraft,
+    pub(super) last_sent: ComposerDraft,
+    pub(super) pending: bool,
+    pub(super) generation: u64,
 }
 
 impl DraftSyncGate {
@@ -141,6 +143,8 @@ impl DraftSyncGate {
 
     pub(super) fn mark_consumed(&mut self) {
         self.last_sent = ComposerDraft::default();
+        self.pending = false;
+        self.generation = self.generation.wrapping_add(1);
     }
 }
 

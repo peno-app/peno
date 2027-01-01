@@ -537,10 +537,18 @@ a small crate, e.g. `daemon-api/` or inside `protocol/rust` as a `peno-daemon-ap
 Session tree: streaming text does not rebuild it; a turn rebuilds it 6 to 7 times (0.25 ms in Rust at
 200 sessions, 1.9 ms at 2000). The bridge still sends the whole tree, and TSX keeps unchanged rows'
 identity (`app/lib/share.ts`), which cut a turn's view ops at 200 sessions from 610 to 13. The tree is
-not virtualized: the first render of 2000 sessions took one 473 ms commit. Typing is slow with many
-sessions (24 characters: 42 ms with none, 0.4 s at 200, 3.6 s at 2000) with or without the tree; the
-likely cause is the composer's synchronous `set_draft` applying a full snapshot, to be fixed with the
-composer port.
+not virtualized: the first render of 2000 sessions took one 473 ms commit.
+
+Typing latency was traced to the composer's synchronous `set_draft` RPC in `sync_draft_title`: at 200
+sessions, 27 calls took 1034 ms of 1133 ms total typing time (mean 38 ms/call) because the daemon
+publishes a full snapshot reply for every draft change and the client applied it synchronously. Even
+discarding the reply still left ~14 ms/call for the daemon's full-snapshot publication, so draft
+persistence is now debounced 250 ms off the keystroke path (`DraftSyncGate` in
+`src/state/client/transport.rs`, `Store::schedule_draft_sync`), with generation tracking so a send
+cancels stale writes, and an immediate flush before every other daemon RPC or composer unmount so
+navigation never drops a draft session. Measured 24 characters with `nsh test --trace`,
+before → after: 0 sessions 116 ms → 19 ms, 200 sessions 494 ms → 17 ms,
+2000 sessions 18.2 s → 79 ms.
 
 Chat timeline (TSX `app/features/chat/` over `src/bridge/chat.rs`): Rust exposes a lightweight row
 index (`Chat.rows()`) and one cached `Memo<RowView>` per stable item key (`Chat.row(key)`), so a
@@ -548,8 +556,9 @@ streamed delta invalidates only that row's memo; `List` uses `initialScrollAtEnd
 `maintainVisibleContentPosition` with virtualized cells. With 200 saved sessions and a 20-word slow
 reply (about 40 deltas), streaming produced 59 commits, 687 view ops total (max 111 per commit),
 median 882 µs / p95 3159 µs / max 6137 µs, with ~2850 mounted nodes throughout — no full-list
-remounts. Typing with the TSX timeline is unchanged (24 chars: 37 ms with none, 0.5 s at 200,
-4.1 s at 2000). The 10k-message and 100 tok/s kill-criteria benchmarks are still not measured.
+remounts. Typing with the TSX timeline after the draft-sync debounce: 19 ms / 17 ms / 79 ms at
+0 / 200 / 2000 sessions. The 10k-message and 100 tok/s kill-criteria benchmarks are still not
+measured.
 
 ### 7.4 i18n and shared presentation
 
