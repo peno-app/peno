@@ -1,5 +1,8 @@
 use super::*;
-use crate::ui::{self, ActionStyle, action_button, icon_control, row_control};
+use crate::ui::{self, row_control};
+#[cfg(test)]
+use crate::ui::{ActionStyle, action_button, icon_control};
+#[cfg(test)]
 use nsh_core::LiveRegion;
 
 /// The laptop and phone share a 256 × 144 coordinate system with the V2 art.
@@ -78,6 +81,7 @@ pub(super) fn compact_layout() -> bool {
     window().height < px(740.) || font_scale() > 1.3 || keyboard_height() > px(0.)
 }
 
+#[cfg(test)]
 fn title(label: impl Fn() -> &'static str + 'static) -> impl IntoElement {
     text(label)
         .role(AccessibilityRole::Header)
@@ -147,6 +151,7 @@ pub(super) fn guide(open: Signal<bool>) -> impl IntoElement {
 }
 
 impl Chat {
+    #[cfg(test)]
     pub(super) fn pairing_form(self, in_sheet: bool) -> impl IntoElement {
         let phase = if in_sheet { self.add_phase } else { self.phase };
         scroll()
@@ -195,6 +200,7 @@ impl Chat {
             )
     }
 
+    #[cfg(test)]
     fn invitation_form(self, in_sheet: bool) -> impl IntoElement {
         let ticket = if in_sheet {
             self.add_invitation
@@ -487,6 +493,7 @@ impl Chat {
             }))
     }
 
+    #[cfg(test)]
     fn pairing_progress(self, in_sheet: bool, phase: Signal<Phase>) -> impl IntoElement {
         let approval = if in_sheet {
             self.add_approval
@@ -619,6 +626,7 @@ impl Chat {
             )
     }
 
+    #[cfg(test)]
     fn reconnect_view(self) -> impl IntoElement {
         let state = move || self.reconnect.get().unwrap_or_else(ReconnectState::initial);
         let direct_only = self
@@ -720,6 +728,7 @@ impl Chat {
             )
     }
 
+    #[cfg(test)]
     fn recent_activity(self) -> impl IntoElement {
         view()
             .w_full()

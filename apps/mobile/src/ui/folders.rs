@@ -1,7 +1,9 @@
 //! The desktop switcher and flat workspace disclosures on Home.
 use super::*;
+#[cfg(test)]
 use nsh_base::{ContextMenuEvents, MenuPresentation, collapsible, context_menu};
 
+#[cfg(test)]
 pub(crate) fn desktops(open: impl Fn() + 'static) -> impl IntoElement {
     row_control("chat-devices")
         .min_w_12()
@@ -13,6 +15,7 @@ pub(crate) fn desktops(open: impl Fn() + 'static) -> impl IntoElement {
         .child(directory_title())
 }
 
+#[cfg(test)]
 pub(crate) fn directory_title() -> impl IntoElement {
     text(|| tr("Sessions", "会话"))
         .test_id("sessions-heading")
@@ -26,6 +29,7 @@ pub(crate) fn directory_title() -> impl IntoElement {
         .text_color(INK)
 }
 
+#[cfg(test)]
 pub(crate) fn desktop_switcher(
     name: impl Fn() -> String + Copy + 'static,
     connection: impl Fn() -> String + Copy + 'static,
@@ -132,12 +136,14 @@ pub(crate) fn workspace_icon_label(id: &str) -> (&'static str, &'static str) {
 }
 
 #[derive(Clone, PartialEq)]
+#[cfg(test)]
 pub(crate) enum WorkspaceIconView {
     Builtin(String),
     Image(SharedString),
 }
 
 #[derive(Clone, PartialEq)]
+#[cfg(test)]
 pub(crate) struct Group {
     pub id: u64,
     pub name: String,
@@ -147,6 +153,7 @@ pub(crate) struct Group {
 }
 
 #[derive(Clone, Copy)]
+#[cfg(test)]
 pub(crate) struct WorkspaceMenu {
     pub enabled: bool,
     pub can_manage: Memo<bool>,
@@ -155,6 +162,7 @@ pub(crate) struct WorkspaceMenu {
 }
 
 #[allow(clippy::too_many_arguments)]
+#[cfg(test)]
 pub(crate) fn workspace(
     group: ReadSignal<Group>,
     selected: Memo<bool>,

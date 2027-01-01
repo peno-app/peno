@@ -175,12 +175,6 @@ pub fn ScanHost() -> impl IntoElement {
     chat().scan_overlay()
 }
 
-/// The home screen's content, rendered inside the TSX page.
-#[component]
-pub fn HomeContent() -> impl IntoElement {
-    chat().home_content()
-}
-
 /// Registers the TSX-facing modules and native hosts.
 pub(crate) fn register(registry: &mut Registry) {
     registry
@@ -191,7 +185,6 @@ pub(crate) fn register(registry: &mut Registry) {
         .module::<progress::Progress>()
         .module::<home::Home>()
         .module::<usage::Usage>()
-        .register::<HomeContent>()
         .register::<home::HomeWorkspaceSettingsSheet>()
         .register::<home::HomeEmptyIllustration>()
         .register::<pairing::PairingArt>()

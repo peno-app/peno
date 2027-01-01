@@ -46,6 +46,7 @@ const INK: AdaptiveColor = AdaptiveColor::rgb(0x312f2c, 0xfff9ef);
 const MUTED: AdaptiveColor = AdaptiveColor::rgb(0x68645d, 0xc3bdb3);
 const SIDE: AdaptiveColor = AdaptiveColor::rgb(0xf6f4ee, 0x292825);
 const SOFT: AdaptiveColor = AdaptiveColor::rgb(0xf9f8f4, 0x2c2a27);
+#[cfg(test)]
 const SUBTLE: AdaptiveColor = AdaptiveColor::rgb(0x716b62, 0xb4aea4);
 #[cfg(test)]
 const CODE_BG: AdaptiveColor = AdaptiveColor::rgb(0xfaf9f6, 0x2c2a27);
@@ -64,8 +65,10 @@ const FOG: AdaptiveColor = AdaptiveColor::rgb(0xc9c3b9, 0xc9c3b9);
 // paper and bright orange on dark surfaces for readable text contrast.
 const BLUE: AdaptiveColor = AdaptiveColor::rgb(0x8c4306, 0xffb369);
 // Solid primary action fill: deep charcoal on light, ivory on dark.
+#[cfg(test)]
 pub(crate) const BLUE_BUTTON: AdaptiveColor = AdaptiveColor::rgb(0x312f2c, 0xfff9ef);
 // Foreground drawn on top of BLUE_BUTTON.
+#[cfg(test)]
 pub(crate) const BUTTON_TEXT: AdaptiveColor = AdaptiveColor::rgb(0xfff9ef, 0x312f2c);
 // Pure logo orange reserved for non-text accents (dots, active bars, progress tracks, scan frame).
 pub(crate) const BRAND_ORANGE: AdaptiveColor = AdaptiveColor::rgb(0xff8001, 0xff8001);
@@ -73,6 +76,7 @@ pub(crate) const BRAND_ORANGE: AdaptiveColor = AdaptiveColor::rgb(0xff8001, 0xff
 pub(crate) const ACCENT_TINT: AdaptiveColor = AdaptiveColor::rgb(0xffebd2, 0x4a3523);
 // The desktop switcher, scanner and image viewer keep a dark surface in both modes.
 pub(crate) const HERO_DARK: AdaptiveColor = AdaptiveColor::rgb(0x312f2c, 0x312f2c);
+#[cfg(test)]
 const GREEN: AdaptiveColor = AdaptiveColor::rgb(0x276949, 0x95dab5);
 const RED: AdaptiveColor = AdaptiveColor::rgb(0xad3733, 0xffada5);
 #[cfg(test)]

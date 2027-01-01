@@ -1,8 +1,10 @@
 //! Foreground session client. The desktop owns session identity, prompts and history.
 use super::*;
+#[cfg(test)]
+use crate::i18n::reconnect_progress;
 use crate::i18n::{
-    delete_session_message, link_error, reconnect_progress, reconnect_reason, request_error,
-    resume_error, session_access,
+    delete_session_message, link_error, reconnect_reason, request_error, resume_error,
+    session_access,
 };
 #[cfg(test)]
 use crate::ui::ICON_CHEVRON_RIGHT;
@@ -537,6 +539,7 @@ impl Chat {
         self.connect();
     }
 
+    #[cfg(test)]
     fn error_view(self) -> impl IntoElement {
         when(
             move || !self.error.get().is_empty(),
@@ -561,6 +564,7 @@ impl Chat {
         )
     }
 
+    #[cfg(test)]
     fn offline_directory_banner(self) -> impl IntoElement {
         view()
             .test_id("chat-offline-banner")
@@ -650,7 +654,8 @@ impl Chat {
             .child(self.home_content())
     }
 
-    /// The home screen's content, shared by the Rust page and the TSX shell.
+    /// The home screen's content, kept for Rust layout tests.
+    #[cfg(test)]
     pub(super) fn home_content(self) -> impl IntoElement {
         let online = move || self.phase.get() == Phase::Online;
         let show_directory =
@@ -688,6 +693,7 @@ impl Chat {
             )
     }
 
+    #[cfg(test)]
     fn directory_toolbar(self, searching: Memo<bool>) -> impl IntoElement {
         view()
             .test_id("sessions-toolbar")

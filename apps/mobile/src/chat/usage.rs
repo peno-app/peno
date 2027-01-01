@@ -139,6 +139,7 @@ impl Chat {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn usage_carousel(self) -> impl IntoElement {
         let refreshing = move || {
             self.visible_quotas
@@ -210,6 +211,7 @@ impl Chat {
             )
     }
 
+    #[cfg(test)]
     pub(super) fn usage_detail_sheet(self) -> impl IntoElement {
         crate::ui::sheet::surface()
             .open(move || self.usage_sheet.with(|s| Some(s.is_some())))
@@ -225,6 +227,7 @@ impl Chat {
             ))
     }
 
+    #[cfg(test)]
     fn usage_detail_content(self) -> impl IntoElement {
         let clock = signal(now_ms());
         set_interval(Duration::from_secs(30), move || clock.set(now_ms()));
@@ -258,6 +261,7 @@ impl Chat {
             ))
     }
 
+    #[cfg(test)]
     fn provider_details(
         self,
         quota: ReadSignal<ProviderQuota>,
@@ -395,6 +399,7 @@ impl Chat {
     }
 }
 
+#[cfg(test)]
 fn window_row(
     id: &str,
     row: ReadSignal<QuotaWindow>,

@@ -15,13 +15,16 @@ macro_rules! stroke_icon {
     };
 }
 
+#[cfg(test)]
 pub(crate) const ICON_QR_CODE: &str = stroke_icon!("M3 8V3h5m8 0h5v5M3 16v5h5m8 0h5v-5M2 12h20");
 pub(crate) const ICON_LINK: &str =
     stroke_icon!("M9 15l6-6M7 11l-3 3a4 4 0 1 0 6 6l3-3M11 7l3-3a4 4 0 1 1 6 6l-3 3");
 pub(crate) const ICON_BOOK: &str =
     stroke_icon!("M12 6q-5-3-10-2v15q5-1 10 2 5-3 10-2V4q-5-1-10 2v15");
+#[cfg(test)]
 pub(crate) const ICON_RETRY: &str =
     stroke_icon!("M21 10a9 9 0 0 0-15-5L3 8m0-5v5h5m-5 6a9 9 0 0 0 15 5l3-3m0 5v-5h-5");
+#[cfg(test)]
 pub(crate) const ICON_COPY_LOG: &str = stroke_icon!(
     "M10 8h9q2 0 2 2v9q0 2-2 2h-9q-2 0-2-2v-9q0-2 2-2ZM15 4q0-2-2-2H5Q3 2 3 4v10q0 2 2 2"
 );
@@ -38,22 +41,31 @@ pub(crate) const ICON_FLASH: &str = stroke_icon!("M14 2 4 14h7l-1 8 10-12h-7Z");
 pub(crate) const ICON_CAMERA: &str = stroke_icon!(
     "M4 7h4l2-3h4l2 3h4q2 0 2 2v9q0 2-2 2H4q-2 0-2-2V9q0-2 2-2ZM16 13a4 4 0 1 1-8 0 4 4 0 1 1 8 0Z"
 );
+#[cfg(test)]
 pub(crate) const ICON_CLIPBOARD: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M9 12h6M9 16h4"/></svg>"#;
 pub(crate) const ICON_CLOSE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m6 6 12 12M18 6 6 18"/></svg>"#;
+#[cfg(test)]
 pub(crate) const ICON_MONITOR: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8m-4-4v4"/></svg>"#;
 #[cfg(test)]
 pub(crate) const ICON_PHONE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/></svg>"#;
 pub(crate) const ICON_SHIELD_CHECK: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg>"#;
+#[cfg(test)]
 pub(crate) const ICON_LOCK: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>"#;
+#[cfg(test)]
 pub(crate) const ICON_CHECK: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>"#;
 pub(crate) const ICON_SPARK: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.4 6.6L21 12l-6.6 2.4L12 21l-2.4-6.6L3 12l6.6-2.4z"/></svg>"#;
 pub(crate) const ICON_WARNING: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 9v4m0 4h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/></svg>"#;
 pub(crate) const ICON_IMAGE_PICK: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>"#;
+#[cfg(test)]
 pub(crate) const ICON_EDIT: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>"#;
+#[cfg(test)]
 pub(crate) const ICON_PIN: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12M8 3v7l-4 5h16l-4-5V3M12 15v7"/></svg>"#;
+#[cfg(test)]
 pub(crate) const ICON_ARCHIVE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3h18v5H3zM5 8v13h14V8M10 12h4"/></svg>"#;
+#[cfg(test)]
 pub(crate) const ICON_TRASH: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/></svg>"#;
 pub(crate) const ICON_FOLDER: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2z"/></svg>"#;
+#[cfg(test)]
 pub(crate) const ICON_FOLDER_OPEN: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M2 17V6a2 2 0 0 1 2-2h5l2 3h8a2 2 0 0 1 2 2v2"/><path d="M2 17.5 5 11h17l-3 7a3 3 0 0 1-2.8 2H4a2 2 0 0 1-2-2.5Z"/></svg>"#;
 
 const ICON_SKILL: &str =
@@ -120,9 +132,12 @@ pub(crate) fn header_icon_control(id: &str) -> nsh_base::ButtonElement {
 
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum ActionStyle {
+    #[cfg(test)]
     Primary,
     Outline,
+    #[cfg(test)]
     Quiet,
+    #[cfg(test)]
     Ghost,
     Danger,
     Inverse,
@@ -132,9 +147,12 @@ pub(crate) enum ActionStyle {
 impl ActionStyle {
     fn colors(self) -> (AdaptiveColor, AdaptiveColor) {
         match self {
+            #[cfg(test)]
             Self::Primary => (BLUE_BUTTON, BUTTON_TEXT),
             Self::Outline => (PANEL, INK),
+            #[cfg(test)]
             Self::Quiet => (QUIET, MUTED),
+            #[cfg(test)]
             Self::Ghost => (AdaptiveColor::TRANSPARENT, INK),
             Self::Danger => (DANGER_BG, RED),
             Self::Inverse => (IVORY, HERO_DARK),
@@ -195,6 +213,7 @@ pub(crate) fn action_button(
         )
 }
 
+#[cfg(test)]
 pub(crate) fn trust_note(label: &'static str) -> impl IntoElement {
     view()
         .w_full()
@@ -214,6 +233,7 @@ pub(crate) fn trust_note(label: &'static str) -> impl IntoElement {
         )
 }
 
+#[cfg(test)]
 pub(crate) fn field_clear_button(
     id: &'static str,
     label_text: &'static str,
@@ -225,6 +245,7 @@ pub(crate) fn field_clear_button(
         .child(icon(ICON_CLOSE, 20., MUTED))
 }
 
+#[cfg(test)]
 pub(crate) fn paste_inline_button(
     id: &'static str,
     label_text: &'static str,
@@ -248,6 +269,7 @@ pub(crate) fn disclosure_chevron(open: Signal<bool>) -> impl IntoElement {
 }
 
 /// The V2 mark's open ring and orange dot, used only while a link is in progress.
+#[cfg(test)]
 pub(crate) fn link_progress(size: f32) -> impl IntoElement {
     let spin = motion();
     effect(move || {
