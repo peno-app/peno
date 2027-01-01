@@ -6,6 +6,7 @@ use nsh_core::prelude::*;
 
 use super::store;
 use crate::i18n::{chinese, tr};
+use crate::state::composer as draft_model;
 use crate::state::{
     FollowUpBehavior, PendingPermission, PermissionDecision, PermissionKind, SendMode,
     SessionStatus, SettingsTab, Store,
@@ -55,6 +56,42 @@ pub struct PermissionPrompt {
     pub has_reject: bool,
 }
 
+/// One queued follow-up shown above the composer.
+#[derive(Debug, Clone, PartialEq, JsObject)]
+pub struct QueueItemView {
+    /// Queue entry id.
+    pub id: u64,
+    /// Message text, trimmed.
+    pub text: String,
+    /// Localized attachment summary, empty when there are none.
+    pub attachment_label: String,
+    /// The entry is being steered into the running turn.
+    pub steering: bool,
+    /// The trimmed text is longer than two lines or 96 characters.
+    pub is_long: bool,
+}
+
+/// The queued follow-up panel.
+#[derive(Debug, Clone, PartialEq, JsObject)]
+pub struct QueueView {
+    /// Entries in order, up to the expanded limit chosen by the UI.
+    pub items: Vec<QueueItemView>,
+    /// Total queued entries.
+    pub total: u32,
+    /// The queue paused after a stop.
+    pub paused: bool,
+    /// The active session is idle.
+    pub idle: bool,
+    /// Steering the running turn is offered.
+    pub can_steer: bool,
+    /// The composer is read-only.
+    pub read_only: bool,
+    /// Localized steering action label.
+    pub steer_label: String,
+    /// Localized steering explanation.
+    pub steer_hint: String,
+}
+
 #[derive(Debug, Clone, PartialEq, JsObject)]
 pub struct ComposerState {
     /// A session is active.
@@ -89,6 +126,8 @@ pub struct ComposerState {
     pub read_only_name: String,
     /// Pending approval or question above the composer.
     pub permission: Option<PermissionPrompt>,
+    /// Queued follow-ups, when any are waiting.
+    pub queue: Option<QueueView>,
 }
 
 impl ComposerState {
@@ -110,6 +149,7 @@ impl ComposerState {
             picker_open: false,
             read_only_name: String::new(),
             permission: None,
+            queue: None,
         }
     }
 }
@@ -301,6 +341,130 @@ fn permission_prompt(store: Store, pending: &PendingPermission) -> PermissionPro
     }
 }
 
+use crate::state::{FallbackReason, SendOutcome};
+
+pub(crate) fn outcome_notice(outcome: &SendOutcome) -> Option<String> {
+    let text = match outcome {
+        SendOutcome::QueuedFallback { reason, .. } => match reason {
+            FallbackReason::WaitingPermission => tr(
+                "You can't steer while an approval is pending; queued instead.",
+                "等待审批时无法中途插入，已改为排队。",
+            ),
+            FallbackReason::SlashCommand => tr(
+                "Commands can't be steered mid-turn; queued instead.",
+                "命令不支持中途插入，已改为排队。",
+            ),
+            FallbackReason::SteerRefused => tr(
+                "Steering wasn't accepted; queued instead.",
+                "中途插入未被接受，已改为排队。",
+            ),
+            FallbackReason::SteerUnsupported | FallbackReason::SteerPending => tr(
+                "Steer isn't available right now; queued instead.",
+                "当前无法中途插入，已改为排队。",
+            ),
+        },
+        SendOutcome::QueueFull => tr(
+            "Queue is full (8). Wait for the next turn or remove a queued message.",
+            "队列已满（最多 8 条）。请等待下一回合或先移除一条。",
+        ),
+        SendOutcome::Rejected { reason } => match reason.as_str() {
+            "empty" => String::new(),
+            "blocked" => tr(
+                "This session can't accept messages right now.",
+                "当前会话暂时无法发送消息。",
+            ),
+            _ => tr("The message wasn't sent.", "消息未发送。"),
+        },
+        _ => return None,
+    };
+    if text.is_empty() { None } else { Some(text) }
+}
+
+fn queue_item_text(
+    id: u64,
+    text: &str,
+    attachments: &[crate::agent::events::MessageAttachment],
+    steering: bool,
+) -> QueueItemView {
+    let body = text.trim();
+    let names = attachments
+        .iter()
+        .map(|attachment| attachment.name.as_str())
+        .filter(|name| !name.is_empty())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let count = attachments.len();
+    let attachment_label = if count == 0 {
+        String::new()
+    } else if chinese() {
+        if names.is_empty() {
+            format!("{count} 个附件")
+        } else {
+            format!("{count} 个附件 · {names}")
+        }
+    } else if count == 1 {
+        if names.is_empty() {
+            "1 attachment".to_owned()
+        } else {
+            format!("1 attachment · {names}")
+        }
+    } else if names.is_empty() {
+        format!("{count} attachments")
+    } else {
+        format!("{count} attachments · {names}")
+    };
+    QueueItemView {
+        id,
+        text: body.to_owned(),
+        attachment_label,
+        steering,
+        is_long: body.chars().count() > 96 || body.lines().count() > 2,
+    }
+}
+
+fn queue_view(session: crate::state::SessionModel, read_only: bool) -> Option<QueueView> {
+    let queued = session.queue.get();
+    if queued.is_empty() && !session.queue_paused.get() {
+        return None;
+    }
+    let meta = session.meta.get();
+    let provider = meta.provider;
+    let steering = session.steering_id.get();
+    let items = queued
+        .iter()
+        .map(|item| {
+            let steering_now = steering == Some(item.id);
+            queue_item_text(item.id, &item.text, &item.attachments, steering_now)
+        })
+        .collect::<Vec<_>>();
+    Some(QueueView {
+        total: queued.len() as u32,
+        items,
+        paused: session.queue_paused.get(),
+        idle: meta.status == SessionStatus::Idle,
+        can_steer: session.can_steer.get(),
+        read_only,
+        steer_label: if provider == crate::agent::provider::ProviderKind::Claude {
+            tr("Interrupt & steer", "中断并插入").to_owned()
+        } else {
+            tr("Steer now", "立即插入").to_owned()
+        },
+        steer_hint: if provider == crate::agent::provider::ProviderKind::Claude {
+            tr(
+                "Interrupts the current reply and starts a new turn with this message.",
+                "中断当前回复，并用这条消息开始新一轮。",
+            )
+            .to_owned()
+        } else {
+            tr(
+                "Injects this message into the running turn.",
+                "把这条消息插入当前回合。",
+            )
+            .to_owned()
+        },
+    })
+}
+
 /// Composer shell state and commands.
 #[module]
 pub struct Composer;
@@ -388,6 +552,7 @@ impl Composer {
                 permission: session
                     .permission
                     .with(|pending| pending.as_ref().map(|p| permission_prompt(store, p))),
+                queue: queue_view(session, read_only),
             }
         })
     }
@@ -483,6 +648,73 @@ impl Composer {
     /// Opens Settings on the Agents tab from the read-only card.
     pub fn open_agents(_cx: &mut ModuleCx) {
         store().open_settings_at(SettingsTab::Agents);
+    }
+
+    /// Resumes a queue paused after stopping.
+    pub fn resume_queue(_cx: &mut ModuleCx) {
+        with_session(|store, session| store.resume_queue(session.id));
+    }
+
+    /// Removes one queued entry.
+    pub fn remove_queued(id: u64, _cx: &mut ModuleCx) {
+        signals().notice.set(None);
+        with_session(|store, session| store.remove_queued(session.id, id));
+    }
+
+    /// Promotes one queued entry to send immediately or steer the turn.
+    pub fn promote_queued(id: u64, _cx: &mut ModuleCx) {
+        let store = store();
+        let Some(session) = store.active_session() else {
+            return;
+        };
+        let notice = signals().notice;
+        store.owner_handle().run(|| {
+            spawn(async move {
+                let outcome = store.promote_queued(session.id, id).await;
+                notice.try_set(outcome_notice(&outcome));
+            });
+        });
+    }
+
+    /// Withdraws one queued entry back into the composer draft.
+    pub fn withdraw_queued(id: u64, _cx: &mut ModuleCx) {
+        let store = store();
+        let Some(session) = store.active_session() else {
+            return;
+        };
+        let notice = signals().notice;
+        store.owner_handle().run(|| {
+            spawn(async move {
+                let Some(queued) = store.withdraw_queued(session.id, id).await else {
+                    return;
+                };
+                let draft_sig = session.draft;
+                let mut caret = 0u32;
+                draft_sig.update(|draft| {
+                    if draft.is_empty() {
+                        *draft = queued;
+                    } else {
+                        if !queued.text.trim().is_empty() {
+                            if !draft.text.is_empty() && !draft.text.ends_with('\n') {
+                                draft.text.push_str("\n\n");
+                            } else if !draft.text.is_empty() {
+                                draft.text.push('\n');
+                            }
+                            draft.text.push_str(&queued.text);
+                        }
+                        let room =
+                            draft_model::MAX_ATTACHMENTS.saturating_sub(draft.attachments.len());
+                        draft
+                            .attachments
+                            .extend(queued.attachments.into_iter().take(room));
+                    }
+                    caret = draft.text.encode_utf16().count() as u32;
+                    draft.caret = caret;
+                });
+                store.request_composer_focus(caret);
+                notice.set(None);
+            });
+        });
     }
 
     /// Opens the agent/model picker (slash `/model`).

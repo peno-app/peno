@@ -183,10 +183,10 @@ fn with_active_session(
     }))
 }
 
-/// Queue panel and voice notice mounted by the TSX composer.
+/// Voice notice mounted by the TSX composer.
 #[component]
-pub fn ComposerQueueAndVoice() -> impl IntoElement {
-    with_active_session(|_store, _session| composer::composer_queue_and_voice().into_element())
+pub fn ComposerVoiceNotice() -> impl IntoElement {
+    with_active_session(|_store, _session| composer::composer_voice_notice().into_element())
 }
 
 /// Controlled composer input area mounted by the TSX composer.

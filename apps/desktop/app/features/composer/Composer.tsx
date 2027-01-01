@@ -4,7 +4,7 @@ import {
   Composer as ComposerBridge,
   ComposerAddMenu,
   ComposerInputArea,
-  ComposerQueueAndVoice,
+  ComposerVoiceNotice,
   ComposerStatusStrip,
   ComposerVoiceControls,
   SessionPicker,
@@ -14,6 +14,7 @@ import {
 import { live } from "../../lib/live";
 import { Icon, icons } from "../../ui";
 import { ComposerPermissionBar, ComposerReadOnlyCard } from "./ComposerPrompts";
+import { ComposerQueue } from "./ComposerQueue";
 import { PermissionSelect } from "./PermissionSelect";
 import { SessionConfigPicker } from "./SessionConfigPicker";
 
@@ -101,7 +102,14 @@ export function Composer() {
         <ComposerPermissionBar />
       </If>
       <If when={state()?.queueVisible || state()?.voiceNoticeVisible}>
-        <ComposerQueueAndVoice />
+        <View class="flex-col gap-3">
+          <If when={state()?.queueVisible}>
+            <ComposerQueue />
+          </If>
+          <If when={state()?.voiceNoticeVisible}>
+            <ComposerVoiceNotice />
+          </If>
+        </View>
       </If>
       <If
         when={state()?.readOnly}

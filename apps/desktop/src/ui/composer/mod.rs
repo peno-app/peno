@@ -4,14 +4,12 @@
 
 mod add_menu;
 mod attachments;
-mod queue;
 mod status;
 mod suggestions;
 pub(crate) mod voice;
 
 use add_menu::add_menu;
 use attachments::{attachment_strip, trigger_menu};
-use queue::{outcome_notice, queue_panel};
 use status::status_strip;
 
 use crate::bridge::store;
@@ -46,7 +44,7 @@ use crate::state::{
     Store, WorkspaceModel, WorktreeStatus, branch_choices,
 };
 use crate::ui::controls::{
-    Button, ButtonTone, ControlSize, IconButton, IconButtonTone, RowButton, control_icon,
+    Button, ControlSize, IconButton, IconButtonTone, RowButton, control_icon,
 };
 use crate::ui::format::{format_speed, format_tokens};
 use crate::ui::sidebar::workspace_display_name;
@@ -67,7 +65,6 @@ const CHEVRON_RIGHT_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" widt
 pub(super) const FILE_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/></svg>"#;
 
 const BOLT_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M14 2 4 14h7l-1 8 10-12h-7Z"/></svg>"#;
-const CLOCK_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>"#;
 const SEARCH_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5"/></svg>"#;
 const INPUT_PAD_X: f32 = 21.0;
 const INPUT_PAD_TOP: f32 = 18.0;
@@ -95,41 +92,13 @@ fn tooltip_bubble(label: impl Fn() -> String + 'static) -> impl IntoElement {
         )
 }
 
-fn read_only_state(store: Store, session: SessionModel) -> Memo<bool> {
-    computed(move || {
-        let meta = session.meta.get();
-        meta.started
-            && meta.status == SessionStatus::Idle
-            && store.agents_signal().with(|agents| {
-                agents
-                    .iter()
-                    .find(|agent| agent.kind == meta.provider)
-                    .is_some_and(|agent| !store.is_status_selectable(agent))
-            })
-    })
-}
-
-/// Queue panel and voice notice banner, mounted by the TSX composer shell.
-pub fn composer_queue_and_voice() -> impl IntoElement {
+/// Voice notice banner, mounted by the TSX composer shell.
+pub fn composer_voice_notice() -> impl IntoElement {
     let store = store();
-    let notice = crate::bridge::composer::notice_signal();
-    view()
-        .flex_col()
-        .gap_3()
-        .child(dynamic(move || {
-            let Some(session) = store.active_session() else {
-                return view().into_element();
-            };
-            let read_only = read_only_state(store, session);
-            if !session.queue.with(Vec::is_empty) || session.queue_paused.get() {
-                return queue_panel(store, session, notice, read_only).into_element();
-            }
-            view().into_element()
-        }))
-        .child(when(
-            move || store.voice_control().notice.with(Option::is_some),
-            move || voice::voice_notice_banner(store.voice_control(), store),
-        ))
+    view().child(when(
+        move || store.voice_control().notice.with(Option::is_some),
+        move || voice::voice_notice_banner(store.voice_control(), store),
+    ))
 }
 
 /// Add-attachment / skill / command menu, mounted by the TSX composer shell.
@@ -307,7 +276,7 @@ fn submit_draft_with_mode(
                 return;
             }
             let outcome = store.send_composer_with(mode).await;
-            notice.try_set(outcome_notice(&outcome));
+            notice.try_set(crate::bridge::composer::outcome_notice(&outcome));
         });
     });
 }
@@ -376,6 +345,33 @@ pub fn composer_input_area(
                 FollowUpBehavior::Steer => SendMode::Queue,
             };
             submit_draft_with_mode(store, session, notice, Some(mode));
+        },
+    );
+    on_key_with(
+        "mod+shift+enter",
+        KeyOptions {
+            when: When::Always,
+            for_focus: true,
+            over_focused: OverFocused::Always,
+            ..Default::default()
+        },
+        move |_| {
+            if !session.draft.with(ComposerDraft::is_empty)
+                || session.meta.with(|meta| meta.status == SessionStatus::Idle)
+                || !session.can_steer.get_untracked()
+            {
+                return;
+            }
+            let Some(id) = session
+                .queue
+                .with(|items| items.first().map(|item| item.id))
+            else {
+                return;
+            };
+            spawn(async move {
+                let outcome = store.promote_queued(session.id, id).await;
+                notice.try_set(crate::bridge::composer::outcome_notice(&outcome));
+            });
         },
     );
     view()

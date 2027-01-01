@@ -59,22 +59,13 @@ impl ControlSize {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ButtonTone {
-    Secondary,
-    Outline,
-    Ghost,
-}
-
 type LabelFn = Rc<dyn Fn() -> String>;
-type ToneFn = Rc<dyn Fn() -> ButtonTone>;
 type BoolFn = Rc<dyn Fn() -> bool>;
 type ActionFn = Rc<dyn Fn()>;
 
 pub(crate) struct Button {
     label: LabelFn,
     test_id: Option<String>,
-    tone: ToneFn,
     size: ControlSize,
     disabled: Option<BoolFn>,
     on_press: Option<ActionFn>,
@@ -85,7 +76,6 @@ impl Button {
         Self {
             label: Rc::new(label),
             test_id: None,
-            tone: Rc::new(|| ButtonTone::Secondary),
             size: ControlSize::Md,
             disabled: None,
             on_press: None,
@@ -94,11 +84,6 @@ impl Button {
 
     pub(crate) fn tr(label_en: &'static str, label_zh: &'static str) -> Self {
         Self::new(move || tr(label_en, label_zh).to_owned())
-    }
-
-    pub(crate) fn tone(mut self, tone: ButtonTone) -> Self {
-        self.tone = Rc::new(move || tone);
-        self
     }
 
     pub(crate) fn size(mut self, size: ControlSize) -> Self {
@@ -136,13 +121,8 @@ impl Button {
 
         let opacity_disabled = disabled.clone();
         let disabled_prop = disabled.clone();
-        let bg_tone = self.tone.clone();
-        let hover_tone = self.tone.clone();
         let hover_disabled_bg = disabled.clone();
         let hover_opacity_disabled = disabled.clone();
-        let hover_opacity_tone = self.tone.clone();
-        let border_tone = self.tone.clone();
-        let text_tone = self.tone;
         let mut element = button()
             .accessibility_label(move || Some(SharedString::from(accessibility())))
             .disabled(move || disabled_prop())
@@ -154,41 +134,21 @@ impl Button {
             .rounded(px(radius))
             .border_curve(BorderCurve::Continuous)
             .border_1()
-            .border_color(move || match border_tone() {
-                ButtonTone::Outline => theme().input.opacity(0.7),
-                _ => AdaptiveColor::TRANSPARENT,
-            })
-            .bg(move || match bg_tone() {
-                ButtonTone::Secondary => theme().foreground.opacity(SURFACE_HOVER_ALPHA),
-                ButtonTone::Outline => theme().card,
-                ButtonTone::Ghost => AdaptiveColor::TRANSPARENT,
-            })
+            .border_color(|| AdaptiveColor::TRANSPARENT)
+            .bg(move || theme().foreground.opacity(SURFACE_HOVER_ALPHA))
             .hover(move |s| {
-                s.bg(move || match hover_tone() {
-                    ButtonTone::Secondary => theme().foreground.opacity(if hover_disabled_bg() {
+                s.bg(move || {
+                    theme().foreground.opacity(if hover_disabled_bg() {
                         SURFACE_HOVER_ALPHA
                     } else {
                         SURFACE_HOVER_ALPHA_STRONG
-                    }),
-                    ButtonTone::Outline => theme().muted,
-                    ButtonTone::Ghost => {
-                        if hover_disabled_bg() {
-                            AdaptiveColor::TRANSPARENT
-                        } else {
-                            theme().foreground.opacity(SURFACE_HOVER_ALPHA)
-                        }
-                    }
+                    })
                 })
                 .opacity(move || {
                     if hover_opacity_disabled() {
                         BUTTON_DISABLED_OPACITY
-                    } else if matches!(
-                        hover_opacity_tone(),
-                        ButtonTone::Secondary | ButtonTone::Outline
-                    ) {
-                        BUTTON_HOVER_OPACITY
                     } else {
-                        1.0
+                        BUTTON_HOVER_OPACITY
                     }
                 })
             })
@@ -204,11 +164,7 @@ impl Button {
             .duration(feedback_ms)
             .focus_visible(|s| s.outline(px(2.0)).outline_color(move || theme().ring))
             .on_press(move || on_press())
-            .text_color(move || match text_tone() {
-                ButtonTone::Secondary => theme().foreground,
-                ButtonTone::Outline => theme().foreground,
-                ButtonTone::Ghost => theme().muted_foreground,
-            });
+            .text_color(move || theme().foreground);
         element = element.child(
             text(move || label())
                 .text_size(px(font_size))
