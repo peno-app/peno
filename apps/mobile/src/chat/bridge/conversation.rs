@@ -1,6 +1,6 @@
 //! The conversation screen's bridge: TSX owns the page layout, banners and
-//! timeline, while Rust keeps notices, composer and sheets as thin native slots
-//! until each one is ported.
+//! timeline, while Rust keeps options and previews as thin native slots until
+//! each one is ported.
 
 use super::*;
 
@@ -48,12 +48,6 @@ pub fn ConversationPreviews() -> impl IntoElement {
     chat().previews.overlay()
 }
 
-/// The add-attachment sheet.
-#[component]
-pub fn ConversationAttachmentSheet() -> impl IntoElement {
-    chat().attachment_sheet_host()
-}
-
 /// The chat options sheet.
 #[component]
 pub fn ConversationOptionsSheet() -> impl IntoElement {
@@ -64,6 +58,5 @@ pub(crate) fn register(registry: &mut Registry) {
     registry
         .module::<Conversation>()
         .register::<ConversationPreviews>()
-        .register::<ConversationAttachmentSheet>()
         .register::<ConversationOptionsSheet>();
 }

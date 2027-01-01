@@ -634,9 +634,8 @@ colors in sync; the WCAG contrast audit covers both light and dark appearances.
 The **conversation page** is now `apps/mobile/app/features/conversation/ConversationScreen.tsx` over
 `src/chat/bridge/conversation.rs` (`Conversation.state()` for the truncation/offline banners and
 composer availability). TSX owns the page layout, safe-area/keyboard padding and banners, while Rust
-keeps the virtualized timeline, notices, composer, preview overlay and attachment/options sheets as
-thin native slots (`ConversationTimeline`, `ConversationNotices`, `ConversationComposer`,
-`ConversationPreviews`, `ConversationAttachmentSheet`, `ConversationOptionsSheet`). The pre-TSX Rust
+keeps the preview overlay and options sheet as thin native slots (`ConversationPreviews`,
+`ConversationOptionsSheet`). The pre-TSX Rust
 `conversation()` view is retained under `#[cfg(test)]` for Rust layout tests. Desktop Link v2 e2e
 settings tests and the cached-offline conversation flow exercise the TSX page.
 
@@ -661,6 +660,12 @@ The **conversation notices** are now `apps/mobile/app/features/conversation/Noti
 notices, draft attachment strip and upload progress, file status, voice notices, error and
 read-only banners. Rust computes the localized DTOs and executes every command; the superseded Rust
 notice panels are gated `#[cfg(test)]` for retained Rust layout tests.
+
+The **add-attachment sheet** is now `apps/mobile/app/features/conversation/AttachmentSheet.tsx` over
+`src/chat/bridge/sheets.rs` (`AttachmentSheet.state()` + `set_open`, `closed`, `choose`). Rust keeps
+the deferred system photo/file picker and voice dictation; TSX owns the sheet surface, header and
+action rows. `onClose` runs the deferred picker after the exit animation, matching the native host.
+The superseded Rust `attachment_sheet()` / `attachment_sheet_host()` are gated `#[cfg(test)]`.
 
 ---
 

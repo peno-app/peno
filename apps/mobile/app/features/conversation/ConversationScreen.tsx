@@ -1,12 +1,12 @@
 import { Text, View } from "nsh";
 import {
   Conversation,
-  ConversationAttachmentSheet,
   ConversationOptionsSheet,
   ConversationPreviews,
   type ConversationState,
 } from "peno-mobile/native";
 import { live } from "../../lib/live";
+import { AttachmentSheetScreen } from "./AttachmentSheet";
 import { ComposerScreen } from "./ComposerScreen";
 import { NoticesScreen } from "./NoticesScreen";
 import { TimelineScreen } from "./TimelineScreen";
@@ -41,7 +41,7 @@ export function ConversationScreen() {
             {() => <ComposerScreen />}
           </If>
         </View>
-        <ConversationAttachmentSheet />
+        <AttachmentSheetScreen />
         <ConversationOptionsSheet />
       </View>
     </View>

@@ -14,6 +14,7 @@ mod devices;
 mod home;
 mod notices;
 mod pairing;
+mod sheets;
 mod timeline;
 
 /// The one client of this surface, shared by TSX modules and the Rust screens
@@ -200,4 +201,5 @@ pub(crate) fn register(registry: &mut Registry) {
     composer::register(registry);
     timeline::register(registry);
     notices::register(registry);
+    sheets::register(registry);
 }

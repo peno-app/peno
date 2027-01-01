@@ -188,6 +188,7 @@ impl Chat {
 }
 
 impl Chat {
+    #[cfg(test)]
     pub(super) fn attachment_sheet(self) -> impl IntoElement {
         let row = move |id: &'static str,
                         title: &'static str,

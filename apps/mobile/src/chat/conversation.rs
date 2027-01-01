@@ -944,6 +944,7 @@ impl Chat {
             )
     }
 
+    #[cfg(test)]
     pub(super) fn attachment_sheet_host(self) -> impl IntoElement {
         crate::ui::sheet::surface()
             .open(move || Some(self.attach_sheet_open.get()))
