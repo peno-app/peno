@@ -1,5 +1,5 @@
+import { t } from "nsh/i18n";
 import { Text, View } from "nsh";
-import { tr } from "../../lib/i18n";
 import {
   Card,
   icons,
@@ -13,7 +13,7 @@ import {
 import { Settings, type SettingsState } from "./store";
 
 const interfaceLanguages = () => [
-  { value: "auto", label: tr("System default", "跟随系统") },
+  { value: "auto", label: t("system_default_4d8e6c") },
   { value: "en", label: "English" },
   { value: "zh", label: "简体中文" },
 ];
@@ -25,44 +25,44 @@ function SettingName(props: { children: string }) {
 }
 
 export function GeneralTab(props: { state: SettingsState }) {
-  const titles = () => tr("Refine session titles with AI", "使用 AI 精炼会话标题");
-  const followUps = () => tr("Follow-ups while working", "运行中继续发送");
+  const titles = () => t("refine_session_titles_with_ai_2ed413");
+  const followUps = () => t("follow_ups_while_working_58f5fc");
   return (
     <View class="w-full gap-4 pt-[31px]">
-      <SectionTitle>{tr("Language and speech", "语言与语音")}</SectionTitle>
+      <SectionTitle>{t("language_and_speech_167010")}</SectionTitle>
       <Card class="px-[19px]">
         <View class="min-h-[77px] flex-row items-center gap-4">
-          <SettingName>{tr("Interface language", "界面语言")}</SettingName>
+          <SettingName>{t("interface_language_6e603f")}</SettingName>
           <View class="w-[201px] shrink-0">
             <Select
               testID="language-select"
-              label={tr("Interface language", "界面语言")}
+              label={t("interface_language_6e603f")}
               value={props.state.language}
               options={interfaceLanguages()}
               optionTestID={(value) => `language-${value}`}
-              emptyText={tr("No languages available", "暂无可用语言")}
+              emptyText={t("no_languages_available_f1b3cc")}
               onChange={(value) => Settings.setLanguage(value)}
             />
           </View>
         </View>
         <View class="h-px bg-border" />
         <View class="min-h-[77px] flex-row items-center gap-4">
-          <SettingName>{tr("Speech recognition language", "语音识别语言")}</SettingName>
+          <SettingName>{t("speech_recognition_language_814307")}</SettingName>
           <View class="w-[201px] shrink-0">
             <Select
               testID="speech-language-select"
-              label={tr("Speech recognition language", "语音识别语言")}
+              label={t("speech_recognition_language_814307")}
               value={props.state.speechLanguage}
               options={props.state.speechOptions}
               optionTestID={(value) => `speech-lang-option-${value}`}
-              emptyText={tr("No languages available", "暂无可用语言")}
+              emptyText={t("no_languages_available_f1b3cc")}
               onChange={(value) => Settings.setSpeechLanguage(value)}
             />
           </View>
         </View>
       </Card>
       <View class="pt-[22px]">
-        <SectionTitle>{tr("Sessions", "会话")}</SectionTitle>
+        <SectionTitle>{t("sessions_9549f4")}</SectionTitle>
       </View>
       <Card class="min-h-[112px] gap-3 px-[19px] pt-5 pb-4">
         <View class="flex-row items-center gap-4">
@@ -76,28 +76,22 @@ export function GeneralTab(props: { state: SettingsState }) {
         </View>
         <View class="max-w-[485px]">
           <SectionDescription>
-            {tr(
-              "Use the first exchange to suggest a short, searchable name for each new conversation.",
-              "根据首轮对话，为每个新会话生成简短、便于搜索的标题。",
-            )}
+            {t("use_the_first_exchange_to_suggest_a_short_search_761686")}
           </SectionDescription>
         </View>
       </Card>
       <Card class="gap-3 px-[19px] pt-5 pb-4">
         <FieldLabel>{followUps()}</FieldLabel>
         <SectionDescription>
-          {tr(
-            "Queue waits for the next turn. Steer adds your message to the current turn when supported. In Claude Code, it interrupts the reply and starts a new turn.",
-            "排队会等待当前回合结束后再发送。插入会尝试将消息加入当前回合（仅部分智能体支持）。在 Claude Code 中，插入会中断当前回复并开始新一轮。",
-          )}
+          {t("queue_waits_for_the_next_turn_steer_adds_your_me_57602e")}
         </SectionDescription>
         <Segmented
           label={followUps()}
           value={props.state.followUp}
           onChange={(value) => Settings.setFollowUp(value)}
           options={[
-            { value: "queue", testID: "follow-up-queue", label: tr("Queue", "排队"), icon: icons.queue },
-            { value: "steer", testID: "follow-up-steer", label: tr("Steer", "插入"), icon: icons.steer },
+            { value: "queue", testID: "follow-up-queue", label: t("queue_8142e2"), icon: icons.queue },
+            { value: "steer", testID: "follow-up-steer", label: t("steer_ee90ac"), icon: icons.steer },
           ]}
         />
       </Card>

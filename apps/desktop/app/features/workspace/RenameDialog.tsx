@@ -1,7 +1,7 @@
+import { t } from "nsh/i18n";
 import { effect, signal, Text, View, type JSX } from "nsh";
 import { Dialog, Input } from "nsh/base";
 import { Rename, type RenameState } from "peno/native";
-import { tr } from "../../lib/i18n";
 import { live } from "../../lib/live";
 import { Button, IconButton, icons } from "../../ui";
 
@@ -35,7 +35,7 @@ function RenameForm(props: { state: RenameState }) {
     isSession() ? `session-rename-save-${props.state.sessionId}` : "workspace-rename-save";
   const cancelId = () =>
     isSession() ? `session-rename-cancel-${props.state.sessionId}` : "workspace-rename-cancel";
-  const saveLabel = () => (isSession() ? tr("Save session name", "保存会话名称") : tr("Save", "保存"));
+  const saveLabel = () => (isSession() ? t("save_session_name_2c16fb") : t("save_82522e"));
 
   return (
     <View testID="rename-card" class="w-full min-h-[236px] flex-col">
@@ -45,7 +45,7 @@ function RenameForm(props: { state: RenameState }) {
         </Text>
         <IconButton
           testID="rename-dismiss"
-          label={tr("Close", "关闭")}
+          label={t("close_59a26f")}
           icon={icons.close}
           onPress={close}
         />
@@ -68,7 +68,7 @@ function RenameForm(props: { state: RenameState }) {
       </View>
       <View class="flex-row justify-end gap-3 px-7 pt-8 pb-6">
         <Button testID={cancelId()} variant="outline" onPress={close}>
-          {tr("Cancel", "取消")}
+          {t("cancel_bd576c")}
         </Button>
         <Button
           testID={saveId()}
@@ -77,7 +77,7 @@ function RenameForm(props: { state: RenameState }) {
           accessibilityLabel={saveLabel()}
           onPress={save}
         >
-          {tr("Rename", "重命名")}
+          {t("rename_4c48fd")}
         </Button>
       </View>
     </View>
@@ -92,7 +92,7 @@ export function RenameDialog(): JSX.Element {
       onOpenChange={(event) => {
         if (!event.open) Rename.close();
       }}
-      accessibilityLabel={current()?.title ?? tr("Rename", "重命名")}
+      accessibilityLabel={current()?.title ?? t("rename_4c48fd")}
       animation="fade"
       backdropClass="bg-scrim/35"
       closeOnEscape

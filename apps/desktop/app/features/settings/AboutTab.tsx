@@ -1,7 +1,7 @@
+import { t } from "nsh/i18n";
 import { Image, openUrl, Text, View } from "nsh";
 import { About, type AboutState } from "peno/native";
 import logo from "../../../assets/logo.png";
-import { tr } from "../../lib/i18n";
 import { live } from "../../lib/live";
 import {
   Button,
@@ -19,47 +19,47 @@ function status(state: AboutState): string {
   const version = state.updateVersion;
   switch (state.phase) {
     case "unsupported":
-      return tr("Update checks are available in packaged builds.", "正式打包版本支持检查更新。");
+      return t("update_checks_are_available_in_packaged_builds_910b58");
     case "checking":
-      return tr("Checking for updates…", "正在检查更新…");
+      return t("checking_for_updates_61de71");
     case "upToDate":
-      return tr("You're up to date.", "已是最新版本。");
+      return t("you_re_up_to_date_4859ef");
     case "available":
       return version
-        ? tr(`Version ${version} is available.`, `有新版本 ${version} 可用。`)
-        : tr("A new version is available.", "有新版本可用。");
+        ? t("version_version_is_available_281342", { version: version })
+        : t("a_new_version_is_available_933b6d");
     case "downloading":
       return version
-        ? tr(`Downloading version ${version}…`, `正在下载版本 ${version}…`)
-        : tr("Downloading update…", "正在下载更新…");
+        ? t("downloading_version_version_7e3787", { version: version })
+        : t("downloading_update_dd47ed");
     case "installing":
-      return tr("Installing update…", "正在安装更新…");
+      return t("installing_update_1c7958");
     case "restarting":
-      return tr("Restarting to finish the update…", "正在重启以完成更新…");
+      return t("restarting_to_finish_the_update_5f244f");
     case "failed":
-      return `${tr("Update failed", "更新失败")}: ${state.error ?? ""}`;
+      return `${t("update_failed_84ed4e")}: ${state.error ?? ""}`;
     default:
-      return tr("Check GitHub Releases for a newer version.", "从 GitHub Releases 检查新版本。");
+      return t("check_github_releases_for_a_newer_version_8dd100");
   }
 }
 
 function actionLabel(state: AboutState): string {
   switch (state.phase) {
     case "available":
-      return tr("Update and restart", "更新并重启");
+      return t("update_and_restart_31a4cb");
     case "failed":
-      return tr("Try again", "重试");
+      return t("try_again_761246");
     case "upToDate":
-      return tr("Check again", "再次检查");
+      return t("check_again_b07fb0");
     case "checking":
-      return tr("Checking…", "检查中…");
+      return t("checking_19e91a");
     case "downloading":
-      return state.percent != null ? `${state.percent.toFixed(0)}%` : tr("Downloading…", "下载中…");
+      return state.percent != null ? `${state.percent.toFixed(0)}%` : t("downloading_9b680f");
     case "installing":
     case "restarting":
-      return tr("Updating…", "更新中…");
+      return t("updating_b07cbc");
     default:
-      return tr("Check now", "立即检查");
+      return t("check_now_75889b");
   }
 }
 
@@ -86,14 +86,8 @@ const actionDisabled = (state: AboutState) =>
 function InstallBlocked(props: { state: AboutState }) {
   const message = () =>
     props.state.installAccess === "translocated"
-      ? tr(
-          "Peno is running from a temporary read-only copy. Quit Peno, move Peno.app to Applications, then reopen it to enable updates.",
-          "Peno 正在从系统的临时只读副本运行。请退出应用，将 Peno.app 移到「应用程序」文件夹后重新打开，即可启用更新。",
-        )
-      : `${tr(
-          "Updates can't be installed because this folder is not writable:",
-          "无法安装更新，因为该目录不可写：",
-        )} ${props.state.blockedDirectory ?? ""}`;
+      ? t("peno_is_running_from_a_temporary_read_only_copy__4ef0bf")
+      : `${t("updates_can_t_be_installed_because_this_folder_i_d7d0b6")} ${props.state.blockedDirectory ?? ""}`;
   return (
     <View class="w-full gap-2">
       <Text testID="update-install-blocked" class="text-sm leading-[21px] text-muted-foreground">
@@ -105,7 +99,7 @@ function InstallBlocked(props: { state: AboutState }) {
       <If when={props.state.downloadUrl}>
         {(url) => (
           <Button testID="update-download" variant="outline" size="sm" onPress={() => void openUrl(url())}>
-            {tr("Download update", "前往下载页面")}
+            {t("download_update_c2a79e")}
           </Button>
         )}
       </If>
@@ -119,14 +113,14 @@ function UpdatesCard(props: { state: AboutState }) {
     <Card class="min-h-[138px] gap-3 p-[19px]">
       <View class="flex-row items-center gap-3">
         <View class="flex-1">
-          <SectionTitle>{tr("Software update", "软件更新")}</SectionTitle>
+          <SectionTitle>{t("software_update_0f274f")}</SectionTitle>
         </View>
         <View class="min-w-[174px]">
           <Button
             testID="update-action"
             variant={actionVariant(props.state.phase)}
             disabled={actionDisabled(props.state)}
-            accessibilityLabel={unchecked() ? tr("Check for Updates", "检查更新") : actionLabel(props.state)}
+            accessibilityLabel={unchecked() ? t("check_for_updates_94495a") : actionLabel(props.state)}
             onPress={() => {
               if (props.state.phase === "available") About.installUpdate();
               else if (props.state.phase !== "unsupported") About.checkForUpdates();
@@ -152,7 +146,7 @@ function UpdatesCard(props: { state: AboutState }) {
           </If>
           <If when={props.state.installAccess === "writable" && props.state.busySessions}>
             <SectionDescription>
-              {tr("Finish running sessions before updating.", "请先等待运行中的会话结束再更新。")}
+              {t("finish_running_sessions_before_updating_8a4f62")}
             </SectionDescription>
           </If>
           <If when={props.state.notes}>{(notes) => <Markdown testID="update-notes" source={notes()} />}</If>
@@ -164,8 +158,8 @@ function UpdatesCard(props: { state: AboutState }) {
 
 export function AboutTab() {
   const version = (state: AboutState) => {
-    const text = `${tr("Version", "版本")} ${state.version ?? ""}`;
-    return state.build != null ? `${text}  ·  ${tr("Build", "构建")} ${state.build}` : text;
+    const text = `${t("version_12db55")} ${state.version ?? ""}`;
+    return state.build != null ? `${text}  ·  ${t("build_b0442d")} ${state.build}` : text;
   };
   return (
     <If when={about()}>

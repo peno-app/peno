@@ -1,6 +1,6 @@
+import { t } from "nsh/i18n";
 import { Image, Text, View } from "nsh";
 import { Radio, RadioGroup } from "nsh/base";
-import { tr } from "../../lib/i18n";
 import { Icon, icons, SectionDescription, SectionTitle } from "../../ui";
 import { themePreview, type ThemeChoice } from "./themePreview";
 import { Settings, type SettingsState } from "./store";
@@ -30,17 +30,14 @@ function ThemeOption(props: { choice: ThemeChoice; label: string; selected: bool
 export function AppearanceTab(props: { state: SettingsState }) {
   return (
     <View class="w-full gap-3.5 pt-9">
-      <SectionTitle>{tr("Theme", "主题")}</SectionTitle>
+      <SectionTitle>{t("theme_a1ee7c")}</SectionTitle>
       <SectionDescription>
-        {tr(
-          "Choose a light or dark workspace, or follow your system appearance.",
-          "选择浅色或深色工作区，也可以跟随系统外观。",
-        )}
+        {t("choose_a_light_or_dark_workspace_or_follow_your__69450e")}
       </SectionDescription>
-      <RadioGroup axis="horizontal" accessibilityLabel={tr("Theme", "主题")} class="mt-[33px] w-full flex-row gap-4">
-        <ThemeOption choice="system" label={tr("System", "跟随系统")} selected={props.state.theme === "system"} />
-        <ThemeOption choice="light" label={tr("Light", "浅色")} selected={props.state.theme === "light"} />
-        <ThemeOption choice="dark" label={tr("Dark", "深色")} selected={props.state.theme === "dark"} />
+      <RadioGroup axis="horizontal" accessibilityLabel={t("theme_a1ee7c")} class="mt-[33px] w-full flex-row gap-4">
+        <ThemeOption choice="system" label={t("system_1103b9")} selected={props.state.theme === "system"} />
+        <ThemeOption choice="light" label={t("light_e5f4fb")} selected={props.state.theme === "light"} />
+        <ThemeOption choice="dark" label={t("dark_fb5ce0")} selected={props.state.theme === "dark"} />
       </RadioGroup>
     </View>
   );

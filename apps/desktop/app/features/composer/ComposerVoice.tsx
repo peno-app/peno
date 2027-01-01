@@ -1,7 +1,7 @@
+import { t } from "nsh/i18n";
 import { Text, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { Composer as ComposerBridge, type ComposerState } from "peno/native";
-import { tr } from "../../lib/i18n";
 import { live } from "../../lib/live";
 import { Icon, icons } from "../../ui";
 
@@ -43,8 +43,8 @@ export function ComposerVoiceControls() {
           </View>
           <Text class="text-xs font-medium text-muted-foreground">
             {listening()
-              ? tr("Listening…", "正在聆听…")
-              : tr("Starting microphone…", "正在开启麦克风…")}
+              ? t("listening_49c417")
+              : t("starting_microphone_6dbaf5")}
           </Text>
           <Text class="rounded-[4px] border border-border bg-muted px-[5px] py-px text-[10px] font-medium text-muted-foreground">
             Esc
@@ -54,7 +54,7 @@ export function ComposerVoiceControls() {
       <BaseButton
         testID="composer-voice"
         accessibilityLabel={
-          active() ? tr("Finish voice input", "结束语音输入") : tr("Voice input", "语音输入")
+          active() ? t("finish_voice_input_65fd0a") : t("voice_input_629ea0")
         }
         onPress={() => ComposerBridge.toggleVoice()}
         class={`relative size-[34px] items-center justify-center rounded-full transition-colors motion-reduce:transition-none active:scale-95 focus-visible:outline-2 focus-visible:outline-ring ${
@@ -97,7 +97,7 @@ export function ComposerVoiceNotice() {
           else={
             <BaseButton
               testID="composer-voice-dismiss-notice"
-              accessibilityLabel={tr("Dismiss", "关闭提示")}
+              accessibilityLabel={t("dismiss_c17131")}
               onPress={() => ComposerBridge.dismissVoiceNotice()}
               class="size-6 flex-none items-center justify-center rounded-md hover:bg-foreground/6 active:opacity-70 focus-visible:outline-2 focus-visible:outline-ring"
             >
@@ -107,12 +107,12 @@ export function ComposerVoiceNotice() {
         >
           <BaseButton
             testID="composer-voice-open-settings"
-            accessibilityLabel={tr("Open system settings", "打开系统设置")}
+            accessibilityLabel={t("open_system_settings_a2d43c")}
             onPress={() => ComposerBridge.openVoiceSettings()}
             class="flex-none rounded-[7px] bg-brand px-3 py-[5px] hover:opacity-88 active:opacity-80 focus-visible:outline-2 focus-visible:outline-ring"
           >
             <Text class="text-xs font-semibold text-primary-foreground">
-              {tr("Open settings", "去设置")}
+              {t("open_settings_6c33df")}
             </Text>
           </BaseButton>
         </If>

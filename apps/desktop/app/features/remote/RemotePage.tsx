@@ -1,7 +1,7 @@
+import { t } from "nsh/i18n";
 import { Image, Scroll, signal, Text, View, type InputRef, type JSX } from "nsh";
 import { Dialog, Input, Radio, RadioGroup } from "nsh/base";
 import { Remote, type PairedDevice, type RemoteState, type Route } from "peno/native";
-import { tr } from "../../lib/i18n";
 import { live } from "../../lib/live";
 import { Button, Icon, IconButton, icons, PageHeader, Switch, ToolbarAction, type IconTone } from "../../ui";
 
@@ -55,22 +55,22 @@ function StatusText(props: { children: string }) {
 }
 
 function StartButton() {
-  return <ToolbarAction testID="share-start" icon={icons.qr} label={tr("Generate pairing code", "生成配对码")} primary onPress={() => Remote.start()} />;
+  return <ToolbarAction testID="share-start" icon={icons.qr} label={t("generate_pairing_code_f94542")} primary onPress={() => Remote.start()} />;
 }
 
 function CancelButton() {
   return (
     <Button testID="share-stop" variant="outline" onPress={() => Remote.stop()}>
-      {tr("Cancel", "取消")}
+      {t("cancel_bd576c")}
     </Button>
   );
 }
 
 function ScanPanel(props: { state: RemoteState }) {
   const label = () => {
-    if (props.state.phase === "copied") return tr("Pairing code copied", "配对码已复制");
-    if (props.state.phase === "copyFailed") return tr("Copy blocked", "复制被拦截");
-    return tr("Waiting for scan", "等待手机扫码");
+    if (props.state.phase === "copied") return t("pairing_code_copied_ef6fc4");
+    if (props.state.phase === "copyFailed") return t("copy_blocked_a01c04");
+    return t("waiting_for_scan_e3a9a9");
   };
   const tone = (): IconTone => {
     if (props.state.phase === "copied") return "success";
@@ -84,14 +84,14 @@ function ScanPanel(props: { state: RemoteState }) {
           when={props.state.qr}
           else={
             <Text class="px-3 text-center text-sm text-qr-ink">
-              {tr("QR unavailable. Copy the pairing code instead.", "无法生成二维码，请复制配对码。")}
+              {t("qr_unavailable_copy_the_pairing_code_instead_579fd5")}
             </Text>
           }
         >
           {(svg) => (
             <Image
               src={`data:image/svg+xml;utf8,${encodeURIComponent(svg())}`}
-              accessibilityLabel={tr("Pairing QR code", "配对二维码")}
+              accessibilityLabel={t("pairing_qr_code_9a668e")}
               class="size-full"
             />
           )}
@@ -109,7 +109,7 @@ function ScanPanel(props: { state: RemoteState }) {
           <ToolbarAction
             testID="share-copy"
             icon={icons.copy}
-            label={props.state.phase === "copied" ? tr("Copied", "已复制") : tr("Copy pairing code", "复制配对码")}
+            label={props.state.phase === "copied" ? t("copied_2e84b8") : t("copy_pairing_code_f9abb8")}
             primary
             onPress={() => Remote.copyInvitation()}
           />
@@ -125,14 +125,14 @@ function VerifyPanel(props: { state: RemoteState }) {
     <View class="w-full min-h-[192px] justify-center gap-4">
       <View class="flex-row items-center gap-3">
         <Icon svg={icons.lock} size={19} />
-        <SectionTitle>{tr("Compare with your phone", "请与手机上的验证码核对")}</SectionTitle>
+        <SectionTitle>{t("compare_with_your_phone_c27723")}</SectionTitle>
       </View>
       <Text testID="share-code" class="font-mono text-[33px] font-semibold text-foreground">
         {props.state.code}
       </Text>
       <StatusText>{props.state.status}</StatusText>
       <View class="flex-row gap-2.5">
-        <ToolbarAction testID="share-allow" icon={icons.check} label={tr("Codes match · Allow", "验证码一致，允许访问")} primary onPress={() => Remote.confirm()} />
+        <ToolbarAction testID="share-allow" icon={icons.check} label={t("codes_match_allow_96ef85")} primary onPress={() => Remote.confirm()} />
         <CancelButton />
       </View>
     </View>
@@ -145,7 +145,7 @@ function FailurePanel(props: { state: RemoteState }) {
       <View class="flex-row items-center gap-3">
         <Icon svg={icons.warning} size={24} tone="destructive" />
         <Text class="text-[17px] font-semibold text-foreground">
-          {props.state.expired ? tr("Pairing code expired", "配对码已过期") : tr("Connection failed", "连接失败")}
+          {props.state.expired ? t("pairing_code_expired_443524") : t("connection_failed_b4005d")}
         </Text>
       </View>
       <StatusText>{props.state.status}</StatusText>
@@ -195,7 +195,7 @@ function Phone(props: { device: PairedDevice; state: RemoteState }) {
               </View>
               <IconButton
                 testID={`share-device-alias-${id()}`}
-                label={action(tr("Set alias", "设置别名"))}
+                label={action(t("set_alias_304faa"))}
                 icon={icons.pencil}
                 onPress={() => {
                   draft.set(props.device.name);
@@ -208,7 +208,7 @@ function Phone(props: { device: PairedDevice; state: RemoteState }) {
           <View class="w-full flex-row items-center gap-1.5">
             <Input
               testID={`share-device-alias-input-${id()}`}
-              accessibilityLabel={tr("Phone alias", "手机别名")}
+              accessibilityLabel={t("phone_alias_28ae27")}
               value={draft()}
               autoFocus
               selectTextOnFocus
@@ -219,10 +219,10 @@ function Phone(props: { device: PairedDevice; state: RemoteState }) {
               class={`${FIELD} flex-1 border-input`}
             />
             <Button variant="primary" size="sm" onPress={save}>
-              {tr("Save", "保存")}
+              {t("save_82522e")}
             </Button>
             <Button size="sm" onPress={() => editing.set(false)}>
-              {tr("Cancel", "取消")}
+              {t("cancel_bd576c")}
             </Button>
           </View>
         </If>
@@ -250,11 +250,11 @@ function Phone(props: { device: PairedDevice; state: RemoteState }) {
           testID={`share-device-repair-${id()}`}
           variant="outline"
           size="sm"
-          accessibilityLabel={action(tr("Re-pair", "重新配对"))}
+          accessibilityLabel={action(t("re_pair_639794"))}
           disabled={props.state.busy}
           onPress={() => Remote.start()}
         >
-          {tr("Re-pair", "重新配对")}
+          {t("re_pair_639794")}
         </Button>
       </If>
       <If when={props.device.retry}>
@@ -262,20 +262,20 @@ function Phone(props: { device: PairedDevice; state: RemoteState }) {
           testID={`share-device-retry-${id()}`}
           variant="outline"
           size="sm"
-          accessibilityLabel={action(tr("Retry", "重试"))}
+          accessibilityLabel={action(t("retry_56a418"))}
           onPress={() => Remote.retry(id())}
         >
-          {tr("Retry", "重试")}
+          {t("retry_56a418")}
         </Button>
       </If>
       <Button
         testID={`share-device-disconnect-${id()}`}
         variant="outline"
         size="sm"
-        accessibilityLabel={action(tr("Unpair", "解除配对"))}
+        accessibilityLabel={action(t("unpair_fd8848"))}
         onPress={() => Remote.unpair(id())}
       >
-        {tr("Unpair", "解除配对")}
+        {t("unpair_fd8848")}
       </Button>
     </View>
   );
@@ -287,7 +287,7 @@ function PairCard(props: { state: RemoteState }) {
   const scanning = () => ["invite", "copied", "copyFailed"].includes(props.state.phase);
   return (
     <View class="w-full gap-[18px]">
-      <SectionTitle>{tr("Pair a phone", "配对手机")}</SectionTitle>
+      <SectionTitle>{t("pair_a_phone_8ce782")}</SectionTitle>
       <If
         when={idle() && !paired()}
         else={
@@ -343,7 +343,7 @@ function PairCard(props: { state: RemoteState }) {
 
 function RouteRow(props: { state: RemoteState; route?: Route; onEdit: (route: Route) => void }) {
   const id = () => props.route?.id ?? "";
-  const name = () => props.route?.name ?? tr("Peno official relay", "Peno 官方中转");
+  const name = () => props.route?.name ?? t("peno_official_relay_c177f0");
   const selected = () => props.state.selectedRoute === id();
   return (
     <View class="w-full min-h-[55px] flex-row items-center gap-2 border-b border-border">
@@ -360,7 +360,7 @@ function RouteRow(props: { state: RemoteState; route?: Route; onEdit: (route: Ro
         </View>
         <Text class="truncate w-[179px] max-w-[40%] text-sm font-medium text-foreground">{name()}</Text>
         <Text class={`truncate min-w-0 flex-1 text-[13px] text-muted-foreground ${props.route ? "font-mono" : ""}`}>
-          {props.route?.url ?? tr("Default", "默认")}
+          {props.route?.url ?? t("default_c6bdc5")}
         </Text>
       </Radio>
       <If when={props.route}>
@@ -368,14 +368,14 @@ function RouteRow(props: { state: RemoteState; route?: Route; onEdit: (route: Ro
           <View class="shrink-0 flex-row items-center gap-2">
             <IconButton
               testID={`route-edit-${route().id}`}
-              label={`${tr("Edit route", "编辑线路")} ${route().name}`}
+              label={`${t("edit_route_59937d")} ${route().name}`}
               icon={icons.pencil}
               disabled={props.state.busy}
               onPress={() => props.onEdit(route())}
             />
             <IconButton
               testID={`route-delete-${route().id}`}
-              label={`${tr("Delete route", "删除线路")} ${route().name}`}
+              label={`${t("delete_route_9285e6")} ${route().name}`}
               icon={icons.trash}
               disabled={props.state.busy}
               onPress={() => Remote.removeRoute(route().id)}
@@ -391,13 +391,13 @@ function Routes(props: { state: RemoteState; onEdit: (route?: Route) => void }) 
   return (
     <View class="w-full gap-4">
       <View class="flex-row items-center justify-between">
-        <SectionTitle>{tr("Connection route", "连接线路")}</SectionTitle>
-        <ToolbarAction testID="route-add" icon={icons.plus} label={tr("Add route…", "添加线路…")} disabled={props.state.busy} onPress={() => props.onEdit()} />
+        <SectionTitle>{t("connection_route_797f3f")}</SectionTitle>
+        <ToolbarAction testID="route-add" icon={icons.plus} label={t("add_route_148ac7")} disabled={props.state.busy} onPress={() => props.onEdit()} />
       </View>
       <Description>
-        {tr("New pairing codes include the selected route. LAN access works independently.", "新配对码会包含所选线路。局域网访问独立生效。")}
+        {t("new_pairing_codes_include_the_selected_route_lan_95a8a5")}
       </Description>
-      <RadioGroup axis="vertical" accessibilityLabel={tr("Connection route", "连接线路")} class="w-full flex-col">
+      <RadioGroup axis="vertical" accessibilityLabel={t("connection_route_797f3f")} class="w-full flex-col">
         <RouteRow state={props.state} onEdit={props.onEdit} />
         <Each of={props.state.routes} key={(route) => route.id}>
           {(route) => <RouteRow state={props.state} route={route()} onEdit={props.onEdit} />}
@@ -447,15 +447,15 @@ function FormDialog(props: {
           <Text role="header" class="truncate min-w-0 flex-1 text-[20px] font-semibold text-foreground">
             {props.title}
           </Text>
-          <IconButton testID={props.dismissID} label={tr("Close", "关闭")} icon={icons.close} onPress={props.onClose} />
+          <IconButton testID={props.dismissID} label={t("close_59a26f")} icon={icons.close} onPress={props.onClose} />
         </View>
         <View class="px-7 pt-2.5 pb-7">{props.children}</View>
         <View class="w-full flex-row justify-end gap-2.5 px-7 pb-7">
           <Button testID={props.cancelID} variant="outline" onPress={props.onClose}>
-            {tr("Cancel", "取消")}
+            {t("cancel_bd576c")}
           </Button>
           <Button testID={props.saveID} variant="primary" onPress={props.onSave}>
-            {tr("Save", "保存")}
+            {t("save_82522e")}
           </Button>
         </View>
       </View>
@@ -476,16 +476,16 @@ function RenameComputer(props: { state: RemoteState; onClose: () => void }) {
       dismissID="mobile-device-name-dismiss"
       cancelID="mobile-device-name-cancel"
       saveID="mobile-device-name-save"
-      title={tr("Rename this computer", "重命名这台电脑")}
+      title={t("rename_this_computer_5e0288")}
       class="w-[484px]"
       onClose={props.onClose}
       onSave={save}
     >
       <View class="gap-[9px]">
-        <FieldLabel>{tr("Device name", "设备名称")}</FieldLabel>
+        <FieldLabel>{t("device_name_4b1d71")}</FieldLabel>
         <Input
           testID="mobile-device-name-input"
-          accessibilityLabel={tr("Device name", "设备名称")}
+          accessibilityLabel={t("device_name_4b1d71")}
           value={draft()}
           autoFocus
           selectTextOnFocus
@@ -510,9 +510,9 @@ function RouteDialog(props: { state: RemoteState; route?: Route; onClose: () => 
     else props.onClose();
   };
   const message = () => {
-    if (error() === "name") return tr("Enter a name for this route.", "请填写线路名称。");
-    if (error() === "address") return tr("Enter a valid wss://host/v2/ws relay address.", "请填写有效的 wss://主机/v2/ws 中继地址。");
-    return tr("This relay address is already in the list.", "该中继地址已存在于线路列表中。");
+    if (error() === "name") return t("enter_a_name_for_this_route_40e2e2");
+    if (error() === "address") return t("enter_a_valid_wss_host_v2_ws_relay_address_800c85");
+    return t("this_relay_address_is_already_in_the_list_b44f57");
   };
   return (
     <FormDialog
@@ -521,20 +521,20 @@ function RouteDialog(props: { state: RemoteState; route?: Route; onClose: () => 
       dismissID="route-dialog-dismiss"
       cancelID="route-cancel"
       saveID="route-save"
-      title={props.route ? tr("Edit route", "编辑线路") : tr("Add route", "添加线路")}
+      title={props.route ? t("edit_route_59937d") : t("add_route_2bca2c")}
       class="w-[504px]"
       onClose={props.onClose}
       onSave={() => void save()}
     >
       <View class="gap-[11px]">
-        <FieldLabel>{tr("Name", "名称")}</FieldLabel>
+        <FieldLabel>{t("name_4406f4")}</FieldLabel>
         <Input
           testID="route-name-input"
-          accessibilityLabel={tr("Route name", "线路名称")}
+          accessibilityLabel={t("route_name_e89ead")}
           value={name()}
           autoFocus
           maxLength={props.state.routeNameMax}
-          placeholder={tr("e.g. Home relay", "例如：家里的中继")}
+          placeholder={t("e_g_home_relay_a96333")}
           onChange={({ value }) => {
             name.set(value);
             error.set(undefined);
@@ -543,12 +543,12 @@ function RouteDialog(props: { state: RemoteState; route?: Route; onClose: () => 
           class={`${FIELD} ${error() === "name" ? "border-destructive" : "border-input"}`}
         />
         <View class="pt-3">
-          <FieldLabel>{tr("Address", "地址")}</FieldLabel>
+          <FieldLabel>{t("address_ef2679")}</FieldLabel>
         </View>
         <Input
           ref={addressInput}
           testID="route-address-input"
-          accessibilityLabel={tr("Route address", "线路地址")}
+          accessibilityLabel={t("route_address_0fadac")}
           value={address()}
           autoCorrect={false}
           autoCapitalize="none"
@@ -562,7 +562,7 @@ function RouteDialog(props: { state: RemoteState; route?: Route; onClose: () => 
         />
         <If
           when={error()}
-          else={<Text class="text-[13px] leading-5 text-muted-foreground">{tr("Use the secure WebSocket address of your relay.", "请使用中继服务器的安全 WebSocket 地址。")}</Text>}
+          else={<Text class="text-[13px] leading-5 text-muted-foreground">{t("use_the_secure_websocket_address_of_your_relay_fae03c")}</Text>}
         >
           <Text testID="route-form-error" class="text-[13px] leading-5 text-destructive">{message()}</Text>
         </If>
@@ -580,14 +580,14 @@ function Page(props: { state: RemoteState }) {
   };
   return (
     <View testID="remote-page" class="w-full min-w-0 flex-1">
-      <PageHeader icon={icons.phone} title={tr("Remote connection", "远程连接")} />
+      <PageHeader icon={icons.phone} title={t("remote_connection_259671")} />
       <Scroll testID="remote-scroll" class="min-h-0 w-full flex-1">
         <View class="w-full max-w-[840px] self-center px-6 pt-[31px] pb-8">
           <View class="w-full flex-row items-center gap-5">
             <View class="min-w-0 flex-1">
               <DeviceRow state={props.state} />
             </View>
-            <ToolbarAction testID="mobile-device-name-edit" icon={icons.pencil} label={tr("Rename…", "重命名…")} onPress={() => editor.set({ kind: "rename" })} />
+            <ToolbarAction testID="mobile-device-name-edit" icon={icons.pencil} label={t("rename_9762d7")} onPress={() => editor.set({ kind: "rename" })} />
           </View>
           <View class="mt-[37px]">
             <PairCard state={props.state} />
@@ -598,18 +598,15 @@ function Page(props: { state: RemoteState }) {
           <View class="mt-10 gap-10">
             <Option
               testID="setting-lan-access"
-              label={tr("LAN access", "局域网访问")}
-              help={tr(
-                "Allow paired phones to connect directly on this network. When on, Peno advertises this computer via mDNS and includes local addresses in new pairing codes.",
-                "允许已配对的手机在当前网络内直连这台电脑。开启后，Peno 会通过 mDNS 广播这台电脑，并在新配对码中加入本地地址。",
-              )}
+              label={t("lan_access_fbf5cb")}
+              help={t("allow_paired_phones_to_connect_directly_on_this__74c3b3")}
               checked={props.state.lanAccess}
               onChange={(next) => Remote.setLanAccess(next)}
             />
             <Option
               testID="setting-prevent-sleep"
-              label={tr("Keep computer awake", "保持电脑唤醒")}
-              help={tr("Keep sessions reachable even when the display is off.", "即使屏幕关闭也能远程访问会话。")}
+              label={t("keep_computer_awake_50047f")}
+              help={t("keep_sessions_reachable_even_when_the_display_is_0648eb")}
               checked={props.state.preventSleep}
               onChange={(next) => Remote.setPreventSleep(next)}
             />

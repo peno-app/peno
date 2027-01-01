@@ -1,6 +1,6 @@
+import { t } from "nsh/i18n";
 import { Scroll, Text, View, type JSX } from "nsh";
 import { Dialog } from "nsh/base";
-import { tr } from "../../lib/i18n";
 import { Button, IconButton, icons, Switch } from "../../ui";
 
 export const INPUT =
@@ -59,7 +59,7 @@ export function EditorDialog(props: {
       <View testID={props.testID} class="h-full w-full">
         <View class="h-16 w-full shrink-0 flex-row items-center gap-3 px-6">
           <Text role="header" class="truncate min-w-0 flex-1 text-[20px] font-semibold text-foreground">{props.title}</Text>
-          <IconButton testID={props.dismissID} label={tr("Close", "关闭")} icon={icons.close} onPress={props.onClose} />
+          <IconButton testID={props.dismissID} label={t("close_59a26f")} icon={icons.close} onPress={props.onClose} />
         </View>
         <Scroll class="min-h-0 w-full flex-1">
           <View class="w-full gap-4 px-6 py-3">{props.children}</View>
@@ -68,7 +68,7 @@ export function EditorDialog(props: {
           {(message) => (
             <View testID={props.noticeID} class="w-full flex-row items-center gap-2 bg-danger-bg px-6 py-2">
               <Text role="alert" accessibilityLiveRegion="assertive" class="min-w-0 flex-1 text-[13px] text-destructive">{message()}</Text>
-              <IconButton testID={`${props.noticeID}-dismiss`} label={tr("Dismiss", "关闭")} icon={icons.close} onPress={props.onDismissNotice} />
+              <IconButton testID={`${props.noticeID}-dismiss`} label={t("dismiss_9171d3")} icon={icons.close} onPress={props.onDismissNotice} />
             </View>
           )}
         </If>
@@ -76,19 +76,19 @@ export function EditorDialog(props: {
           <View class="flex-row items-center gap-3">
             <Switch
               testID={`${props.prefix}-enabled`}
-              label={`${tr("Enabled", "启用")}: ${props.enabled ? tr("On", "已开启") : tr("Off", "已关闭")}`}
+              label={`${t("enabled_dc984c")}: ${props.enabled ? t("on_e89148") : t("off_7046a1")}`}
               checked={props.enabled}
               onChange={props.onEnabled}
             />
-            <Text class="text-sm font-medium text-foreground">{tr("Enabled", "启用")}</Text>
+            <Text class="text-sm font-medium text-foreground">{t("enabled_dc984c")}</Text>
           </View>
           {props.extra}
           <View class="grow flex-row flex-wrap justify-end gap-3">
             <Button testID={`${props.prefix}-cancel`} variant="outline" onPress={props.onClose}>
-              {tr("Cancel", "取消")}
+              {t("cancel_bd576c")}
             </Button>
             <Button testID={`${props.prefix}-save`} variant="primary" onPress={props.onSave}>
-              {props.create ? tr("Create", "创建") : tr("Save", "保存")}
+              {props.create ? t("create_bc2e9f") : t("save_82522e")}
             </Button>
           </View>
         </View>

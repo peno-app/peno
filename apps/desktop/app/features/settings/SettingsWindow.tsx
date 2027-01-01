@@ -1,8 +1,8 @@
+import { t } from "nsh/i18n";
 import { computed, effect, Image, platform, Scroll, Text, View, type ScrollRef } from "nsh";
 import { Tab, Tabs } from "nsh/base";
 import { titleBar, Window, type TitleBarOptions } from "nsh/desktop";
 import logo from "../../../assets/logo.png";
-import { tr } from "../../lib/i18n";
 import { Icon, IconButton, icons } from "../../ui";
 import { AboutTab } from "./AboutTab";
 import { AdvancedTab } from "./AdvancedTab";
@@ -12,11 +12,11 @@ import { GeneralTab } from "./GeneralTab";
 import { Settings, settings, type SettingsState } from "./store";
 
 const destinations = [
-  { id: "general", icon: icons.settings, title: () => tr("General", "通用") },
-  { id: "appearance", icon: icons.sun, title: () => tr("Appearance", "外观") },
-  { id: "agents", icon: icons.terminal, title: () => tr("Agents", "智能体") },
-  { id: "advanced", icon: icons.sliders, title: () => tr("Advanced", "高级") },
-  { id: "about", icon: icons.info, title: () => tr("About", "关于") },
+  { id: "general", icon: icons.settings, title: () => t("general_c08f64") },
+  { id: "appearance", icon: icons.sun, title: () => t("appearance_e10ad8") },
+  { id: "agents", icon: icons.terminal, title: () => t("agents_14e90f") },
+  { id: "advanced", icon: icons.sliders, title: () => t("advanced_5d51f8") },
+  { id: "about", icon: icons.info, title: () => t("about_80cd45") },
 ];
 
 const chrome: TitleBarOptions = {
@@ -30,13 +30,13 @@ function Navigation(props: { tab: string }) {
     <View testID="settings-nav" class="h-full w-[216px] shrink-0 border-r border-border bg-settings-nav-bg">
       <View desktop={{ windowDrag: true }} class="min-h-[122px] shrink-0 justify-center pl-[22px]" style={{ paddingTop: Math.max(titleBar().height, 50) }}>
         <Text role="header" accessibilityLevel={1} class="text-[22px] font-semibold text-foreground">
-          {tr("Settings", "设置")}
+          {t("settings_394949")}
         </Text>
       </View>
       <Scroll class="min-h-0 w-full flex-1 px-3">
         <Tabs
           orientation="vertical"
-          accessibilityLabel={tr("Settings", "设置")}
+          accessibilityLabel={t("settings_394949")}
           indicatorClass="left-0 right-0 rounded-[11px] bg-nav-selected-bg"
           class="w-full flex-col gap-2"
         >
@@ -93,7 +93,7 @@ function Panel(props: { state: SettingsState }) {
             {/* Windows keeps its own caption close button. */}
             <If when={platform.os !== "windows"}>
               <View desktop={{ windowDrag: false }}>
-                <IconButton testID="settings-close" label={tr("Close settings", "关闭设置")} icon={icons.close} onPress={() => Settings.close()} />
+                <IconButton testID="settings-close" label={t("close_settings_c24eb9")} icon={icons.close} onPress={() => Settings.close()} />
               </View>
             </If>
           </View>
@@ -133,7 +133,7 @@ export function SettingsWindow() {
       defaultPosition="parentCenter"
       defaultSize={{ width: 896, height: 732 }}
       minSize={{ width: 780, height: 560 }}
-      title={tr("Settings", "设置")}
+      title={t("settings_394949")}
       titleBar={chrome}
       transparent={platform.os !== "windows"}
       backdrop={platform.os === "macos" ? "sidebar" : "none"}

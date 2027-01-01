@@ -1,7 +1,7 @@
+import { t } from "nsh/i18n";
 import { computed, effect, Image, linkedSignal, Scroll, signal, Text, View } from "nsh";
 import { Button as BaseButton, ContextMenu, Menu } from "nsh/base";
 import { Sidebar, type SessionEntryRow, type TreeState, type WorkspaceEntry } from "peno/native";
-import { tr } from "../../lib/i18n";
 import { live } from "../../lib/live";
 import { share } from "../../lib/share";
 import { Button, Icon, IconButton, icons } from "../../ui";
@@ -98,7 +98,7 @@ function Session(props: { workspace: number; session: SessionEntryRow }) {
               trigger={
                 <MoreTrigger
                   testID={`session-more-${session().id}`}
-                  label={`${tr("Session actions for", "会话操作：")} ${session().title}`}
+                  label={`${t("session_actions_for_ad24df")} ${session().title}`}
                   size={24}
                   open={menu()}
                   onPress={() => {}}
@@ -146,7 +146,7 @@ function Workspace(props: { workspace: WorkspaceEntry; searching: boolean }) {
             <View class="w-full flex-row items-center gap-0.5 rounded-lg hover:bg-foreground/6">
               <BaseButton
                 testID={`workspace-toggle-${workspace().index}`}
-                accessibilityLabel={`${collapsed() ? tr("Expand", "展开") : tr("Collapse", "折叠")} ${workspace().name}`}
+                accessibilityLabel={`${collapsed() ? t("expand_199d34") : t("collapse_7f29e5")} ${workspace().name}`}
                 expanded={!collapsed()}
                 onPress={toggle}
                 class="h-8 min-w-0 flex-1 flex-row items-center gap-2 rounded-lg px-2 active:bg-foreground/12 focus-visible:outline-2 focus-visible:outline-ring"
@@ -168,7 +168,7 @@ function Workspace(props: { workspace: WorkspaceEntry; searching: boolean }) {
                     testID={`workspace-attention-${workspace().index}`}
                     accessible
                     role="status"
-                    accessibilityLabel={`${attention()} ${tr("sessions need attention", "个会话待处理")}`}
+                    accessibilityLabel={`${attention()} ${t("sessions_need_attention_748300")}`}
                     class="shrink-0 flex-row items-center gap-[3px] rounded-[9px] bg-brand-accent/16 px-1.5 py-0.5"
                   >
                     <View class="size-[5px] rounded-full bg-brand-accent" />
@@ -180,7 +180,7 @@ function Workspace(props: { workspace: WorkspaceEntry; searching: boolean }) {
                     testID={`workspace-running-${workspace().index}`}
                     accessible
                     role="status"
-                    accessibilityLabel={`${running()} ${tr("sessions running", "个会话运行中")}`}
+                    accessibilityLabel={`${running()} ${t("sessions_running_0a92c7")}`}
                     class="shrink-0 flex-row items-center gap-[3px]"
                   >
                     <View class="size-1.5 rounded-full border border-brand-accent" />
@@ -198,7 +198,7 @@ function Workspace(props: { workspace: WorkspaceEntry; searching: boolean }) {
                 trigger={
                   <MoreTrigger
                     testID={`workspace-more-${workspace().index}`}
-                    label={`${tr("More actions for", "更多操作：")} ${workspace().name}`}
+                    label={`${t("more_actions_for_a71add")} ${workspace().name}`}
                     size={28}
                     open={menu()}
                     onPress={() => {}}
@@ -209,7 +209,7 @@ function Workspace(props: { workspace: WorkspaceEntry; searching: boolean }) {
               </Menu>
               <BaseButton
                 testID={`workspace-new-session-${workspace().index}`}
-                accessibilityLabel={`${tr("New session in", "在此项目中新建会话：")} ${workspace().name}`}
+                accessibilityLabel={`${t("new_session_in_8924f1")} ${workspace().name}`}
                 onPress={() => Sidebar.newSessionIn(workspace().id)}
                 class="mr-1 size-7 items-center justify-center rounded-md hover:bg-sidebar-foreground/8 focus-visible:outline-2 focus-visible:outline-ring"
               >
@@ -249,13 +249,13 @@ export function SessionTree(props: { query: string; onClear: () => void }) {
   };
   const results = () => shown().reduce((total, workspace) => total + Math.max(workspace.sessions.length, 1), 0);
   const expanded = () => workspaces().some((workspace) => !workspace.collapsed);
-  const foldLabel = () => (expanded() ? tr("Collapse all", "折叠全部") : tr("Expand all", "展开全部"));
+  const foldLabel = () => (expanded() ? t("collapse_all_e9bc39") : t("expand_all_04baeb"));
   return (
     <View class="min-h-0 w-full flex-1">
       <Scroll class="min-h-0 w-full flex-1">
         <View testID="workspaces-section" class="relative w-full flex-col pt-1">
           <If when={!(searching() && results() === 0)}>
-            <SectionHeader title={searching() ? resultCount(results()) : tr("Workspaces", "工作区")}>
+            <SectionHeader title={searching() ? resultCount(results()) : t("workspaces_48c53d")}>
               <If when={!searching()}>
                 <View class="flex-row items-center gap-1">
                   <If when={workspaces().length > 0}>
@@ -268,7 +268,7 @@ export function SessionTree(props: { query: string; onClear: () => void }) {
                       onPress={() => Sidebar.setAllCollapsed(expanded())}
                     />
                   </If>
-                  <IconButton testID="open-folder" label={tr("Open Folder", "打开文件夹")} icon={icons.folderPlus} tooltip compact onPress={() => Sidebar.openFolder()} />
+                  <IconButton testID="open-folder" label={t("open_folder_d1a887")} icon={icons.folderPlus} tooltip compact onPress={() => Sidebar.openFolder()} />
                 </View>
               </If>
             </SectionHeader>
@@ -276,10 +276,10 @@ export function SessionTree(props: { query: string; onClear: () => void }) {
           <If when={!searching() && tree() !== undefined && workspaces().length === 0}>
             <View class="items-start gap-4 px-5 pt-3 pb-6">
               <Text class="text-sm leading-[21px] text-muted-foreground">
-                {tr("Open a folder to see its sessions here.", "打开文件夹，在此查看其中的会话。")}
+                {t("open_a_folder_to_see_its_sessions_here_c2ed9d")}
               </Text>
               <Button testID="directory-open-folder" variant="outline" onPress={() => Sidebar.openFolder()}>
-                {tr("Open folder…", "打开文件夹…")}
+                {t("open_folder_0e6db5")}
               </Button>
             </View>
           </If>
@@ -289,13 +289,13 @@ export function SessionTree(props: { query: string; onClear: () => void }) {
           <DropPreview zone="sidebar" />
         </View>
         <If when={searching() && results() === 0}>
-          <SearchEmpty hint={tr("Try another workspace or session.", "试试其他工作区或会话。")} onClear={props.onClear} />
+          <SearchEmpty hint={t("try_another_workspace_or_session_8d3526")} onClear={props.onClear} />
         </If>
       </Scroll>
       <View class="w-full shrink-0 border-t border-sidebar-border px-3 py-2">
-        <Row testID="sidebar-open-folder" label={tr("Open folder…", "打开文件夹…")} onPress={() => Sidebar.openFolder()}>
+        <Row testID="sidebar-open-folder" label={t("open_folder_0e6db5")} onPress={() => Sidebar.openFolder()}>
           <Icon svg={icons.folderOpen} size={17} tone="muted-foreground" />
-          <Text class="text-sm font-medium text-muted-foreground">{tr("Open folder…", "打开文件夹…")}</Text>
+          <Text class="text-sm font-medium text-muted-foreground">{t("open_folder_0e6db5")}</Text>
         </Row>
       </View>
     </View>

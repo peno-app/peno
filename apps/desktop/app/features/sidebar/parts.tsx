@@ -1,6 +1,6 @@
+import { t } from "nsh/i18n";
 import { Text, View, type JSX } from "nsh";
 import { Button as BaseButton } from "nsh/base";
-import { tr } from "../../lib/i18n";
 import { Button, Icon, icons } from "../../ui";
 
 /** A navigation row of the directory pane. */
@@ -39,17 +39,17 @@ export function SectionHeader(props: { title: string; children?: JSX.Element }) 
 }
 
 export function resultCount(count: number): string {
-  return tr(count === 1 ? "1 result" : `${count} results`, `${count} 条结果`);
+  return count === 1 ? t("one_result") : t("n_results", { count });
 }
 
 export function SearchEmpty(props: { hint: string; onClear: () => void }) {
   return (
     <View testID="sidebar-search-empty" class="items-center gap-4 px-4 pt-16 pb-8">
       <Icon svg={icons.search} size={27} tone="muted-foreground" />
-      <Text class="text-base font-medium text-sidebar-foreground">{tr("No matches", "没有匹配的结果")}</Text>
+      <Text class="text-base font-medium text-sidebar-foreground">{t("no_matches_c389fe")}</Text>
       <Text class="text-center text-sm leading-[21px] text-muted-foreground">{props.hint}</Text>
       <Button testID="sidebar-search-empty-clear" variant="outline" onPress={props.onClear}>
-        {tr("Clear search", "清除搜索")}
+        {t("clear_search_6bcc4c")}
       </Button>
     </View>
   );

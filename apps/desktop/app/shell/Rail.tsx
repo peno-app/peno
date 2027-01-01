@@ -1,20 +1,20 @@
+import { t } from "nsh/i18n";
 import { Image, Text, View, windowSize } from "nsh";
 import { Button, Tooltip } from "nsh/base";
 import { titleBar } from "nsh/desktop";
 import { MainShell } from "peno/native";
 import logo from "../../assets/logo.png";
-import { tr } from "../lib/i18n";
 import { Icon, icons } from "../ui";
 
 const destinations = [
-  { id: "sessions", testID: "sessions-open", icon: icons.sessions, title: () => tr("Sessions", "会话"), show: () => tr("Show sessions", "显示会话列表") },
-  { id: "schedule", testID: "automations-open", icon: icons.schedule, title: () => tr("Schedule", "定时任务"), show: () => tr("Show automations", "显示定时任务列表") },
-  { id: "bots", testID: "bots-open", icon: icons.bot, title: () => tr("Bots", "Bot"), show: () => tr("Show bots", "显示 Bot 列表") },
-  { id: "usage", testID: "usage-open", icon: icons.usage, title: () => tr("Usage", "用量"), show: () => tr("Show usage", "显示用量列表") },
+  { id: "sessions", testID: "sessions-open", icon: icons.sessions, title: () => t("sessions_9549f4"), show: () => t("show_sessions_7c73ef") },
+  { id: "schedule", testID: "automations-open", icon: icons.schedule, title: () => t("schedule_03dee9"), show: () => t("show_automations_77c1ea") },
+  { id: "bots", testID: "bots-open", icon: icons.bot, title: () => t("bots_04744d"), show: () => t("show_bots_4742b8") },
+  { id: "usage", testID: "usage-open", icon: icons.usage, title: () => t("usage_ecb668"), show: () => t("show_usage_f20709") },
 ];
 const footer = [
-  { id: "remote", testID: "remote-open", icon: icons.phone, title: () => tr("Remote", "远程连接"), show: () => tr("Remote connection", "远程连接") },
-  { id: "settings", testID: "settings-open", icon: icons.settings, title: () => tr("Settings", "设置"), show: () => tr("Settings", "设置") },
+  { id: "remote", testID: "remote-open", icon: icons.phone, title: () => t("remote_a36f30"), show: () => t("remote_connection_259671") },
+  { id: "settings", testID: "settings-open", icon: icons.settings, title: () => t("settings_394949"), show: () => t("settings_394949") },
 ];
 type Destination = (typeof destinations)[number];
 

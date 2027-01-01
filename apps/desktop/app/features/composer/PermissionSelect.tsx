@@ -1,7 +1,7 @@
+import { t } from "nsh/i18n";
 import { signal, Text, View, type JSX } from "nsh";
 import { Button as BaseButton, Popover } from "nsh/base";
 import { SessionPicker, type SessionPickerState } from "peno/native";
-import { tr } from "../../lib/i18n";
 import { live } from "../../lib/live";
 import { Icon, icons } from "../../ui";
 
@@ -49,7 +49,7 @@ export function PermissionSelect(): JSX.Element {
       <View class="w-full flex-col rounded-2xl border border-border bg-popover p-2 shadow-md">
         <If when={(current()?.permissionModes.length ?? 0) === 0}>
           <Text class="p-2 text-sm text-muted-foreground">
-            {tr("No permission modes available.", "暂无可选权限模式。")}
+            {t("no_permission_modes_available_d2ef6c")}
           </Text>
         </If>
         <Each of={current()?.permissionModes ?? []} key={(mode) => mode.value}>

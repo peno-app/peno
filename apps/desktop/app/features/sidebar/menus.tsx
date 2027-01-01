@@ -1,7 +1,7 @@
+import { t } from "nsh/i18n";
 import { Text, View } from "nsh";
 import { MenuItem, MenuSeparator } from "nsh/base";
 import { Sidebar, type SessionEntryRow, type WorkspaceEntry } from "peno/native";
-import { tr } from "../../lib/i18n";
 import { Icon, icons } from "../../ui";
 
 export const MENU = "flex-col gap-0.5 rounded-[14px] border border-border/45 bg-card p-1.5 shadow-md";
@@ -27,14 +27,14 @@ export function WorkspaceMenuItems(props: { workspace: WorkspaceEntry }) {
   return (
     <>
       <MenuItem testID={`workspace-menu-new-session-${index()}`} class={ITEM} onSelect={() => Sidebar.newSessionIn(id())}>
-        <Label icon={icons.plus} label={tr("New session", "新建会话")} />
+        <Label icon={icons.plus} label={t("new_session_c140ce")} />
       </MenuItem>
       <Divider />
       <MenuItem testID={`workspace-menu-rename-${index()}`} class={ITEM} onSelect={() => Sidebar.renameWorkspace(id())}>
-        <Label icon={icons.pencil} label={tr("Rename", "重命名")} />
+        <Label icon={icons.pencil} label={t("rename_4c48fd")} />
       </MenuItem>
       <MenuItem testID={`workspace-menu-settings-${index()}`} class={ITEM} onSelect={() => Sidebar.workspaceSettings(id())}>
-        <Label icon={icons.settings} label={tr("Workspace settings", "工作区设置")} />
+        <Label icon={icons.settings} label={t("workspace_settings_28e114")} />
       </MenuItem>
       <Divider />
       <MenuItem testID={`workspace-menu-reveal-${index()}`} class={ITEM} onSelect={() => Sidebar.revealWorkspace(id())}>
@@ -42,7 +42,7 @@ export function WorkspaceMenuItems(props: { workspace: WorkspaceEntry }) {
       </MenuItem>
       <Divider />
       <MenuItem testID={`workspace-menu-delete-${index()}`} destructive class={ITEM} onSelect={() => Sidebar.removeWorkspace(id())}>
-        <Label icon={icons.trash} label={tr("Delete workspace", "删除工作区")} destructive />
+        <Label icon={icons.trash} label={t("delete_workspace_bdf4b0")} destructive />
       </MenuItem>
     </>
   );
@@ -53,7 +53,7 @@ export function SessionMenuItems(props: { workspace: number; session: SessionEnt
   return (
     <>
       <MenuItem testID={`session-menu-rename-${id()}`} class={ITEM} onSelect={() => Sidebar.renameSession(props.workspace, id())}>
-        <Label icon={icons.pencil} label={tr("Rename session", "重命名会话")} />
+        <Label icon={icons.pencil} label={t("rename_session_ce965f")} />
       </MenuItem>
       <MenuItem
         testID={`session-menu-regenerate-${id()}`}
@@ -64,17 +64,17 @@ export function SessionMenuItems(props: { workspace: number; session: SessionEnt
       >
         <Label
           icon={icons.refresh}
-          label={props.session.titlePending ? tr("Generating title…", "正在生成标题…") : tr("Regenerate title", "重新生成标题")}
+          label={props.session.titlePending ? t("generating_title_3bdc54") : t("regenerate_title_db36f9")}
           spinning={props.session.titlePending}
         />
       </MenuItem>
       <If when={props.session.hasProviderId}>
         <MenuItem testID={`session-menu-copy-id-${id()}`} class={ITEM} onSelect={() => Sidebar.copySessionId(id())}>
-          <Label icon={icons.copy} label={tr("Copy session ID", "复制会话 ID")} />
+          <Label icon={icons.copy} label={t("copy_session_id_05ef0b")} />
         </MenuItem>
       </If>
       <MenuItem testID={`session-menu-delete-${id()}`} destructive class={ITEM} onSelect={() => Sidebar.deleteSession(props.workspace, id())}>
-        <Label icon={icons.trash} label={tr("Delete session", "删除会话")} destructive />
+        <Label icon={icons.trash} label={t("delete_session_4e366f")} destructive />
       </MenuItem>
     </>
   );

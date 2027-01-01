@@ -1,8 +1,8 @@
+import { t } from "nsh/i18n";
 import { computed, effect, Image, Overlay, signal, Text, View, type JSX } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { titleBar } from "nsh/desktop";
 import { Overlays, type Preview } from "peno/native";
-import { tr } from "../../lib/i18n";
 import { Icon, icons } from "../../ui";
 import { overlays } from "./store";
 
@@ -76,19 +76,19 @@ function Viewer(props: { image: Preview }) {
       </Text>
       <View testID="image-viewer-toolbar" class="absolute right-0 bottom-[18px] left-0 flex-row justify-center">
         <View class="flex-row items-center gap-3 rounded-2xl border border-rail-foreground/14 bg-rail-bg px-4 py-2">
-          <Control testID="image-viewer-zoom-out" label={tr("Zoom out", "缩小")} class="size-8 rounded-lg" onPress={() => setZoom(zoom() / 1.2)}>
+          <Control testID="image-viewer-zoom-out" label={t("zoom_out_f38066")} class="size-8 rounded-lg" onPress={() => setZoom(zoom() / 1.2)}>
             <Icon svg={icons.minus} size={20} tone="rail-foreground" />
           </Control>
-          <Control testID="image-viewer-zoom-reset" label={tr("Reset zoom", "重置缩放")} class="min-w-[52px] cursor-pointer rounded-lg px-1.5 py-[5px]" onPress={reset}>
+          <Control testID="image-viewer-zoom-reset" label={t("reset_zoom_421c88")} class="min-w-[52px] cursor-pointer rounded-lg px-1.5 py-[5px]" onPress={reset}>
             <Text class="text-xs text-rail-foreground">{`${Math.round(zoom() * 100)}%`}</Text>
           </Control>
-          <Control testID="image-viewer-zoom-in" label={tr("Zoom in", "放大")} class="size-8 rounded-lg" onPress={() => setZoom(zoom() * 1.2)}>
+          <Control testID="image-viewer-zoom-in" label={t("zoom_in_c32988")} class="size-8 rounded-lg" onPress={() => setZoom(zoom() * 1.2)}>
             <Icon svg={icons.plus} size={20} tone="rail-foreground" />
           </Control>
         </View>
       </View>
       <View class="absolute top-6" style={{ right: 24 + titleBar().right }}>
-        <Control testID="image-viewer-close" label={tr("Close image", "关闭图片")} class="size-12 rounded-xl" onPress={close}>
+        <Control testID="image-viewer-close" label={t("close_image_e46ea3")} class="size-12 rounded-xl" onPress={close}>
           <Icon svg={icons.close} size={23} tone="rail-foreground" />
         </Control>
       </View>

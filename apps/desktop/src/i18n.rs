@@ -116,4 +116,81 @@ mod tests {
             ("Reveal in Finder", "在访达中打开")
         );
     }
+
+    fn placeholders(value: &str) -> std::collections::BTreeSet<String> {
+        let mut found = std::collections::BTreeSet::new();
+        let mut rest = value;
+        while let Some(start) = rest.find("%{") {
+            let Some(end) = rest[start..].find('}') else {
+                break;
+            };
+            found.insert(rest[start + 2..start + end].to_owned());
+            rest = &rest[start + end + 1..];
+        }
+        found
+    }
+
+    #[test]
+    fn tsx_locale_catalogs_are_in_sync() {
+        let en: serde_json::Map<String, serde_json::Value> =
+            serde_json::from_str(include_str!("../locales/en.json")).unwrap();
+        let zh: serde_json::Map<String, serde_json::Value> =
+            serde_json::from_str(include_str!("../locales/zh-CN.json")).unwrap();
+        assert_eq!(en.keys().collect::<Vec<_>>(), zh.keys().collect::<Vec<_>>());
+        for (key, value) in &en {
+            let en_text = value.as_str().unwrap_or_else(|| panic!("{key}: string"));
+            let zh_text = zh[key].as_str().unwrap_or_else(|| panic!("{key}: string"));
+            assert!(
+                !en_text.trim().is_empty() && !zh_text.trim().is_empty(),
+                "{key}"
+            );
+            assert_eq!(placeholders(en_text), placeholders(zh_text), "{key}");
+        }
+    }
+
+    #[test]
+    fn every_tsx_translation_key_exists_in_both_catalogs() {
+        let en: serde_json::Map<String, serde_json::Value> =
+            serde_json::from_str(include_str!("../locales/en.json")).unwrap();
+        let zh: serde_json::Map<String, serde_json::Value> =
+            serde_json::from_str(include_str!("../locales/zh-CN.json")).unwrap();
+        let mut seen = 0usize;
+        for entry in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/app"))
+            .unwrap()
+            .flatten()
+        {
+            let mut stack = vec![entry.path()];
+            while let Some(path) = stack.pop() {
+                if path.is_dir() {
+                    stack.extend(std::fs::read_dir(path).unwrap().flatten().map(|e| e.path()));
+                } else if matches!(
+                    path.extension().and_then(|ext| ext.to_str()),
+                    Some("ts" | "tsx")
+                ) {
+                    let source = std::fs::read_to_string(&path).unwrap();
+                    for line in source.lines() {
+                        for (index, _) in line.match_indices("t(\"") {
+                            let before = line[..index].chars().next_back();
+                            if before.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_') {
+                                continue;
+                            }
+                            let key = line[index + 3..].split('"').next().unwrap();
+                            if key.is_empty()
+                                || !key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                            {
+                                continue;
+                            }
+                            assert!(
+                                en.contains_key(key) && zh.contains_key(key),
+                                "missing key {key} in {}",
+                                path.display()
+                            );
+                            seen += 1;
+                        }
+                    }
+                }
+            }
+        }
+        assert!(seen > 400, "expected migrated UI strings, found {seen}");
+    }
 }

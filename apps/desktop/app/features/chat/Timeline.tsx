@@ -1,6 +1,6 @@
+import { t } from "nsh/i18n";
 import { computed, List, signal, Text, View, type ListRef } from "nsh";
 import { Chat, type RowMeta, type RowView, type TimelineIndex } from "peno/native";
-import { tr } from "../../lib/i18n";
 import { live } from "../../lib/live";
 import { share } from "../../lib/share";
 import { Icon, icons } from "../../ui";
@@ -38,7 +38,7 @@ function Pending(props: { label: string }) {
           <View class="size-1 rounded-full bg-brand-accent" />
           <View class="size-1 rounded-full bg-brand-accent opacity-70" />
         </View>
-        <Text class="text-[13px] text-muted-foreground">{props.label || tr("Thinking…", "正在思考…")}</Text>
+        <Text class="text-[13px] text-muted-foreground">{props.label || t("thinking_d03829")}</Text>
       </View>
     </View>
   );
@@ -72,13 +72,10 @@ export function Timeline() {
         empty={
           <View class="w-full items-center gap-2 pt-20">
             <Text class="text-[15px] font-semibold text-foreground">
-              {tr("Start a new conversation", "开始一段新对话")}
+              {t("start_a_new_conversation_5f2f70")}
             </Text>
             <Text class="text-[13px] text-muted-foreground">
-              {tr(
-                "Send a message below to start the conversation.",
-                "在下方输入消息，Agent 会在当前项目目录中开始工作。",
-              )}
+              {t("send_a_message_below_to_start_the_conversation_ee4644")}
             </Text>
           </View>
         }
@@ -90,12 +87,12 @@ export function Timeline() {
         <View class="absolute bottom-2.5 left-0 right-0 flex-row justify-center" style={{ pointerEvents: "none" }}>
           <View
             role="button"
-            accessibilityLabel={tr("Jump to latest message", "跳到最新消息")}
+            accessibilityLabel={t("jump_to_latest_message_12631f")}
             onPress={() => list?.scrollToEnd()}
             class="pointer-events-auto flex-row items-center gap-[5px] rounded-lg border border-border bg-card px-3 py-1.5 shadow-sm hover:bg-accent active:opacity-70"
           >
             <Icon svg={icons.chevronDown} size={14} tone="accent-ink" />
-            <Text class="text-xs text-card-foreground">{tr("Jump to latest", "跳到最新")}</Text>
+            <Text class="text-xs text-card-foreground">{t("jump_to_latest_a1db53")}</Text>
           </View>
         </View>
       </If>

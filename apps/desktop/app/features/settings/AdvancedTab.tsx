@@ -1,5 +1,5 @@
+import { t } from "nsh/i18n";
 import { computed, effect, signal, Text, View } from "nsh";
-import { tr } from "../../lib/i18n";
 import { TextField, FieldLabel, HelpText, SectionDescription, SectionTitle } from "../../ui";
 import { Settings, type SettingsState } from "./store";
 
@@ -31,20 +31,17 @@ export function AdvancedTab(props: { state: SettingsState }) {
 
   return (
     <View class="w-full pt-[34px]">
-      <SectionTitle>{tr("Network", "网络")}</SectionTitle>
+      <SectionTitle>{t("network_ba64b0")}</SectionTitle>
       <View class="mt-[13px]">
         <SectionDescription>
-          {tr(
-            "Use a proxy for agent connections and usage requests. Leave the field empty to use the system settings.",
-            "为智能体连接和用量请求设置代理。留空则使用系统设置。",
-          )}
+          {t("use_a_proxy_for_agent_connections_and_usage_requ_98bd2d")}
         </SectionDescription>
       </View>
       <View class="mt-10 gap-[13px]">
-        <FieldLabel>{tr("HTTP proxy", "HTTP 代理")}</FieldLabel>
+        <FieldLabel>{t("http_proxy_f713a1")}</FieldLabel>
         <TextField
           testID="http-proxy-input"
-          label={tr("HTTP proxy", "HTTP 代理")}
+          label={t("http_proxy_f713a1")}
           value={proxy()}
           placeholder="http://127.0.0.1:8080"
           invalid={error() !== undefined}
@@ -56,7 +53,7 @@ export function AdvancedTab(props: { state: SettingsState }) {
         />
         <If
           when={error()}
-          else={<HelpText>{tr("Supported protocols: HTTP, HTTPS and SOCKS.", "支持 HTTP、HTTPS 和 SOCKS 协议。")}</HelpText>}
+          else={<HelpText>{t("supported_protocols_http_https_and_socks_6e6006")}</HelpText>}
         >
           {(message) => (
             <Text testID="http-proxy-error" class="text-[13px] leading-5 text-destructive">
@@ -66,20 +63,17 @@ export function AdvancedTab(props: { state: SettingsState }) {
         </If>
       </View>
       <View class="mt-10 gap-[13px]">
-        <FieldLabel>{tr("Proxy bypass rules", "代理绕过规则")}</FieldLabel>
+        <FieldLabel>{t("proxy_bypass_rules_11c757")}</FieldLabel>
         <TextField
           testID="http-proxy-bypass-input"
-          label={tr("Proxy bypass rules", "代理绕过规则")}
+          label={t("proxy_bypass_rules_11c757")}
           value={bypass()}
           placeholder="localhost, 127.0.0.1, .internal"
           onChange={bypass.set}
           onCommit={applyBypass}
         />
         <HelpText>
-          {tr(
-            "Separate hosts with commas or semicolons. Loopback connections always bypass the proxy.",
-            "用逗号或分号分隔主机名。本机回环连接始终绕过代理。",
-          )}
+          {t("separate_hosts_with_commas_or_semicolons_loopbac_e89ec0")}
         </HelpText>
       </View>
     </View>

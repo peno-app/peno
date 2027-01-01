@@ -1,7 +1,7 @@
+import { t } from "nsh/i18n";
 import { Image, Text, View } from "nsh";
 import { titleBar } from "nsh/desktop";
 import { Chat, type ChatHeader } from "peno/native";
-import { tr } from "../../lib/i18n";
 import { live } from "../../lib/live";
 import { Button as BaseButton, Menu, MenuItem, Tooltip } from "nsh/base";
 import { Button, Icon, icons } from "../../ui";
@@ -24,7 +24,7 @@ function SessionMenu() {
       trigger={
         <BaseButton
           testID="header-session-more"
-          accessibilityLabel={tr("Session actions", "会话操作")}
+          accessibilityLabel={t("session_actions_5c87b5")}
           class="size-7 items-center justify-center rounded-md hover:bg-foreground/6"
         >
           <Icon svg={icons.more} size={18} tone="muted-foreground" />
@@ -38,7 +38,7 @@ function SessionMenu() {
       >
         <View class="flex-row items-center gap-3">
           <Icon svg={icons.pencil} size={17} tone="muted-foreground" />
-          <Text>{tr("Rename session…", "重命名会话…")}</Text>
+          <Text>{t("rename_session_c3cfde")}</Text>
         </View>
       </MenuItem>
       <MenuItem
@@ -49,7 +49,7 @@ function SessionMenu() {
       >
         <View class="flex-row items-center gap-3">
           <Icon svg={icons.copy} size={17} tone="muted-foreground" />
-          <Text>{tr("Copy session ID", "复制会话 ID")}</Text>
+          <Text>{t("copy_session_id_05ef0b")}</Text>
         </View>
       </MenuItem>
     </Menu>
@@ -108,31 +108,28 @@ function WorkspaceWelcome(props: { state: ChatHeader }) {
         class="max-w-full w-[332px]"
       />
       <Text role="header" accessibilityLevel={1} class="mt-6 text-[32px] font-semibold text-foreground">
-        {tr("Open a workspace", "打开工作区")}
+        {t("open_a_workspace_bc3977")}
       </Text>
       <Text class="mt-4 max-w-[460px] text-center text-base text-muted-foreground">
-        {tr(
-          "Choose a project folder to start a session with a local agent.",
-          "选择项目文件夹，与本地智能体开始会话。",
-        )}
+        {t("choose_a_project_folder_to_start_a_session_with__41dafd")}
       </Text>
       <View class="mt-8 flex-row items-center gap-3">
         <Button
           testID="welcome-open-folder"
-          accessibilityLabel={tr("Open a workspace folder", "打开工作区文件夹")}
+          accessibilityLabel={t("open_a_workspace_folder_c46376")}
           icon={icons.folderPlus}
           onPress={() => Chat.openFolder()}
         >
-          {tr("Open folder…", "打开文件夹…")}
+          {t("open_folder_0e6db5")}
         </Button>
         <If when={state().hasWorkspace}>
           <Button variant="outline" onPress={() => Chat.newSession()}>
-            {tr("New Session", "新建会话")}
+            {t("new_session_6b146e")}
           </Button>
         </If>
       </View>
       <Text class="mt-8 text-center text-sm text-muted-foreground">
-        {tr("Or drop a folder anywhere in this window.", "也可以将文件夹拖到窗口中的任意位置。")}
+        {t("or_drop_a_folder_anywhere_in_this_window_cdeb2c")}
       </Text>
     </View>
   );
@@ -143,7 +140,7 @@ function RestoringHistory() {
     <View testID="history-loading" role="status" accessibilityLiveRegion="polite" class="flex-1 items-center justify-center gap-4">
       <Icon svg={icons.signal} size={32} tone="foreground" />
       <Text class="text-base font-medium text-muted-foreground">
-        {tr("Loading conversation…", "正在加载会话…")}
+        {t("loading_conversation_5c0f41")}
       </Text>
       <View class="mt-6 w-[76%] max-w-[576px] gap-4" accessibilityElementsHidden>
         <View class="h-[10px] w-[77%] rounded-full bg-muted" />
@@ -158,7 +155,7 @@ function DraftIntro(props: { state: ChatHeader }) {
   return (
     <View testID="new-session-intro" class="min-h-0 w-full shrink items-center justify-end pb-8">
       <Text role="header" accessibilityLevel={1} class="text-center text-[30px] font-semibold text-foreground">
-        {tr("What should we work on?", "今天想做什么？")}
+        {t("what_should_we_work_on_9cc102")}
       </Text>
       <Text class="mt-3 max-w-full truncate text-center font-mono text-sm text-muted-foreground">
         {props.state.draftSubtitle}
@@ -196,7 +193,7 @@ export function ChatPage() {
               testID="new-session-hint"
               class="mb-12 mt-4 text-center text-sm text-muted-foreground max-[599px]:hidden"
             >
-              {tr("Type / for commands or @ to include a file.", "输入 / 查看命令，输入 @ 引用文件。")}
+              {t("type_for_commands_or_to_include_a_file_42d6d6")}
             </Text>
           </If>
         </View>

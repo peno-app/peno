@@ -1,3 +1,4 @@
+import { t } from "nsh/i18n";
 import { Clipboard, Image, Scroll, Text, View, signal, effect } from "nsh";
 import { Button as BaseButton, Collapsible, DiffView, TextView, Tooltip, type TextViewImage } from "nsh/base";
 import { Button } from "../../ui";
@@ -9,7 +10,6 @@ import {
   type RowView,
   type StepView,
 } from "peno/native";
-import { tr } from "../../lib/i18n";
 import { Icon, icons } from "../../ui";
 import { svgSource } from "./ChatPage";
 
@@ -63,11 +63,11 @@ function CopyIcon(props: { label: string; text: string }) {
   return (
     <View
       tooltip={
-        <TooltipBubble label={copied() ? tr("Copied", "已复制") : props.label} />
+        <TooltipBubble label={copied() ? t("copied_2e84b8") : props.label} />
       }
     >
       <BaseButton
-        accessibilityLabel={`${props.label}${copied() ? ` — ${tr("copied", "已复制")}` : ""}`}
+        accessibilityLabel={`${props.label}${copied() ? ` — ${t("copied_f458d9")}` : ""}`}
         onPress={() => { void copy(); }}
         class="size-6 shrink-0 items-center justify-center rounded-md hover:bg-foreground/6"
       >
@@ -91,7 +91,7 @@ function CopyTextButton(props: { text: string }) {
   };
   return (
     <Button variant="ghost" size="sm" onPress={() => { void copy(); }}>
-      {copied() ? tr("Copied", "已复制") : tr("Copy", "复制")}
+      {copied() ? t("copied_2e84b8") : t("copy_f5a24d")}
     </Button>
   );
 }
@@ -162,7 +162,7 @@ function UserRow(props: { meta: RowMeta; view: RowView }) {
                 {(src) => (
                   <BaseButton
                     testID="message-image"
-                    accessibilityLabel={`${tr("View image", "查看图片")} ${attachment.name}`}
+                    accessibilityLabel={`${t("view_image_9a5b1c")} ${attachment.name}`}
                     onPress={() => Chat.openImage(src(), attachment.alt)}
                     class="size-40 overflow-hidden rounded-2xl border border-border bg-muted hover:opacity-90"
                   >
@@ -182,7 +182,7 @@ function UserRow(props: { meta: RowMeta; view: RowView }) {
           key={props.meta.key}
           relative={props.view.timeRelative}
           absolute={props.view.timeAbsolute}
-          copyLabel={tr("Copy message", "复制消息")}
+          copyLabel={t("copy_message_193d2c")}
           copyText={data()?.text ?? ""}
         />
       </If>
@@ -253,7 +253,7 @@ function AssistantRow(props: { meta: RowMeta; view: RowView }) {
               return (
                 <View class="w-full overflow-hidden rounded-2xl border border-border bg-surface-subtle">
                   <View class="min-h-11 flex-row items-center gap-2 border-b border-border px-4">
-                    <Text class="flex-1 text-sm font-medium">{tr("Changes", "更改")}</Text>
+                    <Text class="flex-1 text-sm font-medium">{t("changes_a37203")}</Text>
                     <CopyTextButton text={code.code} />
                   </View>
                   <DiffView patch={code.code} layout="unified" class="w-full" style={{ height }} />
@@ -264,7 +264,7 @@ function AssistantRow(props: { meta: RowMeta; view: RowView }) {
               <View class="w-full overflow-hidden rounded-2xl border border-border bg-surface-subtle">
                 <View class="flex-row items-center justify-between gap-2 border-b border-border bg-card py-1 pl-3 pr-1.5">
                   <Text class="font-mono text-[13px] font-medium text-muted-foreground">
-                    {code.language || tr("Code", "代码")}
+                    {code.language || t("code_a22671")}
                   </Text>
                   <CopyTextButton text={code.code} />
                 </View>
@@ -288,7 +288,7 @@ function AssistantRow(props: { meta: RowMeta; view: RowView }) {
           key={props.meta.key}
           relative={props.view.timeRelative}
           absolute={props.view.timeAbsolute}
-          copyLabel={tr("Copy reply", "复制回复")}
+          copyLabel={t("copy_reply_4b16d1")}
           copyText={data()?.markdown ?? ""}
           stats={data()?.stats}
           statsExact={data()?.statsExact}
@@ -341,7 +341,7 @@ function ProcessStepBody(props: { kind: string; body?: StepView["body"] }) {
                   <BaseButton
                     testID="tool-image"
                     accessibilityLabel={image.alt}
-                    onPress={() => Chat.openImage(image.src, tr("Tool image", "工具图片"))}
+                    onPress={() => Chat.openImage(image.src, t("tool_image_552ef5"))}
                     class="h-[200px] w-[280px] overflow-hidden rounded-lg border border-border bg-muted hover:opacity-90"
                   >
                     <Image src={image.src} accessibilityLabel={image.alt} class="size-full object-contain" />

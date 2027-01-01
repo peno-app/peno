@@ -1,6 +1,6 @@
+import { t } from "nsh/i18n";
 import { Image, Scroll, Text, View } from "nsh";
 import { Sidebar, type BotEntry, type DirectoryState } from "peno/native";
-import { tr } from "../../lib/i18n";
 import { Icon, IconButton, icons } from "../../ui";
 import { resultCount, Row, SearchEmpty, SectionHeader } from "./parts";
 
@@ -72,7 +72,7 @@ export function AutomationList(props: { state: DirectoryState; query: string; on
     <FilterList
       query={props.query}
       onClear={props.onClear}
-      all={{ testID: "sidebar-automation-all", label: tr("All automations", "全部任务"), icon: icons.time }}
+      all={{ testID: "sidebar-automation-all", label: t("all_automations_39f664"), icon: icons.time }}
       items={props.state.automations.map((item) => ({
         id: item.id,
         testID: `sidebar-automation-${item.id}`,
@@ -80,8 +80,8 @@ export function AutomationList(props: { state: DirectoryState; query: string; on
         icon: icons.time,
       }))}
       selected={props.state.automation}
-      emptyText={tr("No automations yet", "还没有定时任务")}
-      searchHint={tr("Try another automation name.", "试试其他任务名称。")}
+      emptyText={t("no_automations_yet_6a3a77")}
+      searchHint={t("try_another_automation_name_d54b10")}
       onSelect={(id) => Sidebar.selectAutomation(id)}
     />
   );
@@ -92,7 +92,7 @@ export function UsageList(props: { state: DirectoryState; query: string; onClear
     <FilterList
       query={props.query}
       onClear={props.onClear}
-      all={{ testID: "sidebar-usage-all", label: tr("All providers", "全部智能体"), icon: icons.usage }}
+      all={{ testID: "sidebar-usage-all", label: t("all_providers_d7ccd9"), icon: icons.usage }}
       items={props.state.providers.map((item) => ({
         id: item.id,
         testID: `sidebar-usage-${item.id}`,
@@ -101,16 +101,16 @@ export function UsageList(props: { state: DirectoryState; query: string; onClear
       }))}
       selected={props.state.provider}
       emptyText={
-        props.state.loadingUsage ? tr("Loading usage…", "正在读取用量…") : tr("No usage data", "暂无用量数据")
+        props.state.loadingUsage ? t("loading_usage_54ba81") : t("no_usage_data_fc6a09")
       }
-      searchHint={tr("Try another provider name.", "试试其他智能体名称。")}
+      searchHint={t("try_another_provider_name_fc04b0")}
       onSelect={(id) => Sidebar.selectProvider(id)}
     />
   );
 }
 
 function Bot(props: { bot: BotEntry }) {
-  const settings = () => `${tr("Bot settings for", "Bot 设置：")} ${props.bot.name}`;
+  const settings = () => `${t("bot_settings_for_c7427f")} ${props.bot.name}`;
   return (
     <View class={`w-full px-4 py-[3px] ${props.bot.enabled ? "" : "opacity-60"}`}>
       <View class="w-full flex-row items-center">
@@ -119,7 +119,7 @@ function Bot(props: { bot: BotEntry }) {
           <Text class="truncate min-w-0 flex-1 text-sm font-medium text-sidebar-foreground/90">{props.bot.name}</Text>
           <If when={!props.bot.enabled}>
             <View class="shrink-0 rounded-[5px] bg-sidebar-foreground/8 px-[5px] py-px">
-              <Text class="text-xs font-medium text-muted-foreground">{tr("Off", "停用")}</Text>
+              <Text class="text-xs font-medium text-muted-foreground">{t("off_12df96")}</Text>
             </View>
           </If>
           <If when={props.bot.activity !== "idle"}>
@@ -146,7 +146,7 @@ export function BotList(props: { state: DirectoryState; query: string; onClear: 
         <SectionHeader title={resultCount(shown().length)} />
       </If>
       <If when={searching() && shown().length === 0}>
-        <SearchEmpty hint={tr("Try another bot name or summary.", "试试其他 Bot 名称或简介。")} onClear={props.onClear} />
+        <SearchEmpty hint={t("try_another_bot_name_or_summary_3d0525")} onClear={props.onClear} />
       </If>
       <Each of={shown()} key={(bot) => bot.id}>
         {(bot) => <Bot bot={bot()} />}

@@ -1,6 +1,6 @@
+import { t } from "nsh/i18n";
 import { computed, effect, View } from "nsh";
 import { Models, type Launch, type WorkspaceChoice } from "peno/native";
-import { tr } from "../../lib/i18n";
 import { icons, Select } from "../../ui";
 import { ModelPicker, PickerTrigger } from "../picker/ModelPicker";
 import { catalogs } from "../picker/store";
@@ -63,21 +63,21 @@ export function LaunchFields(props: {
 
   const workspaceOptions = () => [
     ...(standalone()
-      ? [{ value: STANDALONE, label: tr("None (standalone)", "无（独立运行）"), description: tr("Runs in the bot's own home folder.", "在 Bot 自己的主目录中运行。") }]
+      ? [{ value: STANDALONE, label: t("none_standalone_98b52e"), description: t("runs_in_the_bot_s_own_home_folder_2562ab") }]
       : []),
     ...props.workspaces.map((workspace) => ({ value: workspace.path, label: workspace.name, description: workspace.path })),
   ];
   const workspaceLabel = () => {
     const path = props.value.workspace;
     if (path !== "") return props.workspaces.find((entry) => entry.path === path)?.name ?? folderName(path);
-    return standalone() ? tr("None (standalone)", "无（独立运行）") : tr("Select a workspace", "选择工作区");
+    return standalone() ? t("none_standalone_98b52e") : t("select_a_workspace_e4e4c3");
   };
   const modelLabel = () =>
-    modelKey() === "" ? tr("Default", "默认") : (row()?.name ?? (props.value.modelName || modelKey()));
+    modelKey() === "" ? t("default_c6bdc5") : (row()?.name ?? (props.value.modelName || modelKey()));
   const levels = () => row()?.levels ?? [];
   const levelLabel = () =>
     levels().find((level) => level.value === props.value.effort)?.label ??
-    (props.value.effort === "" ? tr("Default", "默认") : props.value.effort);
+    (props.value.effort === "" ? t("default_c6bdc5") : props.value.effort);
   const ids = {
     agentPrefix: `${props.prefix}-agent-option-`,
     modelPrefix: `${props.prefix}-model-option-`,
@@ -87,10 +87,10 @@ export function LaunchFields(props: {
   return (
     <View class="w-full gap-4">
       <View class="w-full flex-row flex-wrap gap-5">
-        <Field label={standalone() ? tr("Workspace (optional)", "工作区（可选）") : tr("Workspace", "工作区")} class="min-w-[224px] flex-1">
+        <Field label={standalone() ? t("workspace_optional_3db977") : t("workspace_3e10cd")} class="min-w-[224px] flex-1">
           <Select
             testID={`${props.prefix}-workspace`}
-            label={tr("Workspace", "工作区")}
+            label={t("workspace_3e10cd")}
             value={props.value.workspace === "" && standalone() ? STANDALONE : props.value.workspace}
             display={workspaceLabel()}
             icon={icons.folderOpen}
@@ -98,11 +98,11 @@ export function LaunchFields(props: {
             optionTestID={(value) =>
               `${props.prefix}-workspace-option-${workspaceOptions().findIndex((option) => option.value === value)}`
             }
-            emptyText={tr("No workspaces available.", "暂无可选工作区。")}
+            emptyText={t("no_workspaces_available_5e8759")}
             onChange={(value) => set({ workspace: value === STANDALONE ? "" : value })}
           />
         </Field>
-        <Field label={tr("Agent", "智能体")} class="min-w-[224px] flex-1">
+        <Field label={t("agent_96c0a0")} class="min-w-[224px] flex-1">
           <ModelPicker
             mode="form"
             ids={ids}
@@ -113,7 +113,7 @@ export function LaunchFields(props: {
             trigger={
               <PickerTrigger
                 testID={`${props.prefix}-agent`}
-                label={tr("Agent", "智能体")}
+                label={t("agent_96c0a0")}
                 text={agent()?.name ?? "—"}
                 icon={agent()?.icon}
               />
@@ -122,7 +122,7 @@ export function LaunchFields(props: {
         </Field>
       </View>
       <View class="w-full flex-row flex-wrap gap-5">
-        <Field label={tr("Model", "模型")} class="min-w-[224px] flex-1">
+        <Field label={t("model_dc9ac1")} class="min-w-[224px] flex-1">
           <ModelPicker
             mode="form"
             ids={ids}
@@ -130,33 +130,33 @@ export function LaunchFields(props: {
             model={modelKey()}
             onAgent={selectAgent}
             onModel={selectModel}
-            trigger={<PickerTrigger testID={`${props.prefix}-model`} label={tr("Model", "模型")} text={modelLabel()} />}
+            trigger={<PickerTrigger testID={`${props.prefix}-model`} label={t("model_dc9ac1")} text={modelLabel()} />}
           />
         </Field>
         <If when={levels().length > 0}>
-          <Field label={tr("Thinking level", "思考程度")} class="min-w-[224px] flex-1">
+          <Field label={t("thinking_level_6bbc6f")} class="min-w-[224px] flex-1">
             <Select
               testID={`${props.prefix}-effort`}
-              label={tr("Thinking level", "思考程度")}
+              label={t("thinking_level_6bbc6f")}
               value={props.value.effort || DEFAULT}
               display={levelLabel()}
-              options={[{ value: DEFAULT, label: tr("Default", "默认") }, ...levels()]}
+              options={[{ value: DEFAULT, label: t("default_c6bdc5") }, ...levels()]}
               optionTestID={(value) => `${props.prefix}-effort-option-${value === DEFAULT ? "default" : value}`}
-              emptyText={tr("No thinking levels available.", "暂无可选思考程度。")}
+              emptyText={t("no_thinking_levels_available_56ae1a")}
               onChange={(value) => set({ effort: value === DEFAULT ? "" : value })}
             />
           </Field>
         </If>
       </View>
-      <Field label={tr("Permissions", "权限")}>
+      <Field label={t("permissions_9f4e97")}>
         <Select
           testID={`${props.prefix}-permission`}
-          label={tr("Permissions", "权限")}
+          label={t("permissions_9f4e97")}
           value={props.value.permission}
           icon={icons.shield}
           options={agent()?.permissionModes ?? []}
           optionTestID={(value) => `${props.prefix}-permission-option-${value}`}
-          emptyText={tr("No permission modes available.", "暂无可选权限模式。")}
+          emptyText={t("no_permission_modes_available_d2ef6c")}
           onChange={(permission) => set({ permission })}
         />
       </Field>

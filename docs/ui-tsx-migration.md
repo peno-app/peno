@@ -74,7 +74,7 @@ the TSX shell.
 |---|---|
 | `apps/desktop/nsh.json` | `"rust": "."`, no `"root"`, `"theme": "../peno-ui/theme.json"`, no `capabilities` key, updater `github` config, `nsh-extra` `speech` dependency |
 | `apps/mobile/nsh.json` | `"rust": "."`, no `"root"`, `"theme": "../peno-ui/theme.json"`, `schemes: ["peno"]`, Android updater `url`, `nsh-scanner 0.3.0`, `nsh-extra` `push` + `speech` |
-| Desktop TSX baseline | `App.tsx` → `app/shell/MainWindow.tsx` hosts `<Window>` with `app/shell/MainLayout.tsx` plus `<SettingsWindow/>`. The TSX layout places the chat timeline (`app/features/chat/` over `src/bridge/chat.rs`), composer shell (`app/features/composer/` over `src/bridge/{composer,composer_status,session_picker}.rs`) and shared agent/model picker (`app/features/picker/`); The composer input card, attachments, inline trigger suggestions, drag/drop/paste handling, permission/approval bar, read-only card, queued follow-up panel, add menu (`ComposerAddMenu.tsx` using TSX `keymap.bind`), voice controls/notice and input area (`ComposerInput.tsx`) are TSX over `src/bridge/composer.rs` with TSX input focus/selection bridging through `composer_focus_request`; the status strip with workspace/branch/context/speed tooltips and branch picker (`ComposerStatus.tsx` over `src/bridge/composer_status.rs`) is TSX; no Rust composer UI widgets remain. `src/bridge/shell.rs` selects the page. All settings tabs (including the default-configuration picker) are TSX. Shared controls live in `app/ui/` (`Button`, `Card`, `Icon`, `IconButton`, `Markdown`, `ProgressBar`, `Segmented`, `Select`, `Switch`, `TextField`, `icons`, `typography`); `app/lib/live.ts` mirrors Rust `state()` memos, `app/lib/i18n.ts` provides reactive `tr(en, zh)` over `nsh` `locale()` |
+| Desktop TSX baseline | `App.tsx` → `app/shell/MainWindow.tsx` hosts `<Window>` with `app/shell/MainLayout.tsx` plus `<SettingsWindow/>`. The TSX layout places the chat timeline (`app/features/chat/` over `src/bridge/chat.rs`), composer shell (`app/features/composer/` over `src/bridge/{composer,composer_status,session_picker}.rs`) and shared agent/model picker (`app/features/picker/`); The composer input card, attachments, inline trigger suggestions, drag/drop/paste handling, permission/approval bar, read-only card, queued follow-up panel, add menu (`ComposerAddMenu.tsx` using TSX `keymap.bind`), voice controls/notice and input area (`ComposerInput.tsx`) are TSX over `src/bridge/composer.rs` with TSX input focus/selection bridging through `composer_focus_request`; the status strip with workspace/branch/context/speed tooltips and branch picker (`ComposerStatus.tsx` over `src/bridge/composer_status.rs`) is TSX; no Rust composer UI widgets remain. `src/bridge/shell.rs` selects the page. All settings tabs (including the default-configuration picker) are TSX. Shared controls live in `app/ui/` (`Button`, `Card`, `Icon`, `IconButton`, `Markdown`, `ProgressBar`, `Segmented`, `Select`, `Switch`, `TextField`, `icons`, `typography`); `app/lib/live.ts` mirrors Rust `state()` memos, and `locales/{en,zh-CN}.json` + `nsh/i18n` `t()` provide typed reactive strings |
 | Desktop Rust baseline | Crate at `apps/desktop/src/` (`#[native_module("peno/native")]`): `bridge/{mod,settings,about}.rs` exposes `Settings`/`About` modules (`state()` `Memo` + commands) over one `global::<Option<Store>>()` shared with Rust UI; The navigation rail (`app/shell/Rail.tsx`) and the directory pane (`app/features/sidebar/` over `src/bridge/sidebar.rs`) are TSX. The whole sidebar, including the session tree, is TSX. The shared agent/model picker is TSX (`app/features/picker/`, session state from `src/bridge/session_picker.rs`, settings defaults from `src/bridge/models.rs`); the Bot and automation dialogs (`app/features/editors/` over `src/bridge/editors.rs`) and the composer use it too. Rust still owns the composer draft model, suggestion ranking, voice session state, branch-switch RPCs and the draft title sync/flush hooks; the input card, attachments, trigger suggestions, drag/drop/paste, permission bar, read-only card, queue panel, add menu, voice controls/notice and status strip/branch picker are TSX over `bridge/{composer,composer_status}.rs`; the chat timeline is TSX with per-row bridge memos (`src/bridge/chat.rs`); the Remote page is TSX (`app/features/remote/` over `src/bridge/remote.rs`, pairing logic in `src/remote/`); the automations page is TSX (`app/features/automations/` over `src/bridge/automations.rs`) and opens the TSX automation dialog; the usage page is TSX (`app/features/usage/` over `src/bridge/usage.rs`); `theme.rs` mirrors `theme.json` for Rust `theme()` reads; 97 Rust files, 265 Rust tests |
 | Mobile TSX baseline | `App.tsx` → `app/shell/AppShell.tsx` wraps `<Window><Shell class="flex-1"/></Window>` from `peno-mobile/native`; no mobile feature screens or bridge modules are ported yet; the shared `apps/peno-ui/theme.json` carries both apps' roles (including mobile aliases such as `side`/`soft`/`brand`/`hero-dark`/`viewer`/`code-surface`); `src/lib.rs` mirrors tokens through `theme_tokens` and exports `Shell` |
 | Mobile Rust baseline | 42 files, 139 Rust tests; `peno-link` Link v2: Noise `KKpsk0`, relay WSS, LAN direct WebSocket listener, mDNS discovery, pairing/invite validation, identity/keychain, chunked E2EE attachments |
@@ -337,7 +337,7 @@ flowchart LR
 
 - **Baseline controls**: PR #24 already created `apps/desktop/app/ui/` with `Button`, `Card`, `Icon`, `IconButton`,
   `Markdown`, `ProgressBar`, `Segmented`, `Select`, `Switch`, `TextField`, icons and typography, plus
-  `app/lib/live.ts`/`i18n.ts`. The migration grows these into the shared package below instead of starting
+  `app/lib/live.ts` and `apps/desktop/locales/`. The migration grows these into the shared package below instead of starting
   over; the settings tabs are the reference composition.
 - **Single design system package (target)** `apps/peno-ui/` holds:
   - `theme.json` — canonical shadcn `cssVars` for light/dark, merged from the current per-app
@@ -562,11 +562,14 @@ measured.
 
 ### 7.4 i18n and shared presentation
 
-- UI chrome currently uses `app/lib/i18n.ts` `tr(en, zh)` over `nsh` `locale()` (plus Rust `tr` in
-  `src/i18n.rs` for unported screens and bridge strings). Move migrated UI strings to `locales/en.json` and
-  `locales/zh-CN.json` per app (or shared fragments) using `nsh/i18n` `t()` with typed keys; map
-  `LanguagePreference::Auto/English/Chinese` to `setLocale(null/"en"/"zh-CN")` and persist the existing
-  `language` Storage key. Keep `tr` while porting so both paths follow the same locale.
+- Desktop TSX strings now live in `apps/desktop/locales/{en,zh-CN}.json` (444 paired keys) and are read
+  through `nsh/i18n` `t()` with typed keys generated into `.nsh/types/nsh/translations.d.ts`; `app/lib/i18n.ts`
+  is removed. `LanguagePreference::Auto/English/Chinese` maps to `set_locale(None/"en"/"zh-CN")` in
+  `src/i18n.rs::apply_language` and persists the existing `language` Storage key, so both TSX catalogs and
+  Rust `tr` follow the same locale. Rust `src/i18n.rs` keeps `tr` for bridge strings and shared domain
+  labels; unit tests assert locale catalog parity (same keys, non-empty values, matching `%{...}` placeholders)
+  and that every `t("...")` key in `app/` exists in both catalogs. Mobile TSX will get its own `locales/`
+  catalogs when its screens are ported.
 - Shared domain output: process group titles/summaries, tool action labels, permission/effort labels,
   message previews, speech error text and Link errors stay in `peno-chat-presentation` / `peno-link` /
   daemon, exported through nshm synchronous functions or localized at command time. Avoid two copies of
@@ -739,7 +742,7 @@ apps/
       features/settings/           # TSX: SettingsWindow, GeneralTab, AppearanceTab, AdvancedTab, AboutTab, store.ts
       ui/                          # TSX controls: Button, Card, Icon, IconButton, Markdown, ProgressBar,
                                    #   Segmented, Select, Switch, TextField, icons.ts, typography.tsx
-      lib/{i18n,live}.ts           # tr(en, zh) over nsh locale(); live() mirror of Rust state() memos
+      lib/live.ts                 # live() mirror of Rust state() memos; locales/{en,zh-CN}.json + nsh/i18n t()
     src/                           # Rust crate at "rust": "."; #[native_module("peno/native")]
       lib.rs                       # registry: tokens_from, Shell, ui::AgentsTab, bridge modules
       bridge/{mod,settings,about}.rs  # one global::<Option<Store>>; Settings/About state() memos + commands
@@ -777,7 +780,8 @@ apps/
     app/
       shell/MainWindow.tsx         # <Window> + TSX shell + <SettingsWindow/> (no Rust Shell)
       ui/index.ts                  # re-exports ../peno-ui + desktop-only patterns
-      lib/{i18n,live}.ts           # locale catalogs/live helpers
+      locales/{en,zh-CN}.json      # typed nsh/i18n catalogs
+      lib/live.ts                 # live() mirror of Rust state() memos; locales/{en,zh-CN}.json + nsh/i18n t()
       features/{shell,sidebar,chat,composer,settings,automations,bots,usage,remote,workspace}/
     ext/peno-native/               # thin Rust crate/nshm (moved from src/): daemon client/store,
       Cargo.toml                   #   bridge modules, updater, installer, presentation, platform helpers

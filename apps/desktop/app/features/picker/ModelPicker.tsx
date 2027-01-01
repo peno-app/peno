@@ -1,3 +1,4 @@
+import { t } from "nsh/i18n";
 import { computed, effect, Scroll, signal, Text, View, windowSize, type JSX } from "nsh";
 import { Button as BaseButton, HoverCard, Input, Popover, Toolbar } from "nsh/base";
 import {
@@ -7,7 +8,6 @@ import {
   type ModelRow,
   type SessionPickerState,
 } from "peno/native";
-import { tr } from "../../lib/i18n";
 import { live } from "../../lib/live";
 import { Button, Icon, IconButton, icons } from "../../ui";
 import { catalogs } from "./store";
@@ -92,7 +92,7 @@ function ModelOption(props: {
   const prepare = () => {
     if (props.row.thinking.state === "loading") Models.ensureThinking(props.kind, props.row.key);
   };
-  const label = () => `${tr("Thinking", "思考程度")}: ${props.row.thinking.summary}`;
+  const label = () => `${t("thinking_ef9856")}: ${props.row.thinking.summary}`;
   // The flyout opens on the side of the half of the row the pointer is in.
   const side = signal<"left" | "right">("right");
   let width = 0;
@@ -168,12 +168,12 @@ function ModelOption(props: {
       >
         <View testID={`model-effort-menu-${props.rowKey}`} class="w-[214px] flex-col rounded-[14px] border border-border/45 bg-card p-2 shadow-md">
           <View class="w-full flex-row items-center gap-1.5 px-2 pt-1.5 pb-1">
-            <Text class="shrink-0 text-sm font-semibold text-foreground">{tr("Thinking level", "思考程度")}</Text>
+            <Text class="shrink-0 text-sm font-semibold text-foreground">{t("thinking_level_6bbc6f")}</Text>
             <Text class="truncate min-w-0 flex-1 text-[13px] text-muted-foreground">{props.row.name}</Text>
           </View>
           <If
             when={props.row.thinking.state === "ready"}
-            else={<Text class="p-2 text-xs text-muted-foreground">{tr("Loading thinking levels…", "正在加载思考程度…")}</Text>}
+            else={<Text class="p-2 text-xs text-muted-foreground">{t("loading_thinking_levels_1df22e")}</Text>}
           >
             <Each of={props.row.thinking.options} key={(option) => option.value}>
               {(option) => (
@@ -248,8 +248,8 @@ function Panel(props: PickerProps & { close: () => void }) {
         <Input
           testID="session-config-search"
           autoFocus
-          accessibilityLabel={tr("Find agent or model", "搜索智能体或模型")}
-          placeholder={tr("Find agent or model", "搜索智能体或模型")}
+          accessibilityLabel={t("find_agent_or_model_947f9b")}
+          placeholder={t("find_agent_or_model_947f9b")}
           value={query()}
           autoCorrect={false}
           autoCapitalize="none"
@@ -260,7 +260,7 @@ function Panel(props: PickerProps & { close: () => void }) {
       <View class="mt-1 w-full flex-row gap-2">
         <If when={!props.started}>
         <Scroll testID="agent-section" class="w-[54px] shrink-0 border-r border-border" style={{ height: height() }}>
-          <Toolbar axis="vertical" accessibilityLabel={tr("Agents", "智能体")} class="gap-1 py-1 pl-2">
+          <Toolbar axis="vertical" accessibilityLabel={t("agents_14e90f")} class="gap-1 py-1 pl-2">
             <Each of={rail()} key={(agent) => agent.kind}>
               {(agent) => (
                 <BaseButton
@@ -282,7 +282,7 @@ function Panel(props: PickerProps & { close: () => void }) {
         <View class="min-w-0 flex-1">
           <If
             when={visible()}
-            else={<Text class="p-3 text-sm text-muted-foreground">{tr("No matching agents or models", "没有匹配的智能体或模型")}</Text>}
+            else={<Text class="p-3 text-sm text-muted-foreground">{t("no_matching_agents_or_models_f0faf3")}</Text>}
           >
             {(current) => {
               const kind = () => current().kind;
@@ -315,7 +315,7 @@ function Panel(props: PickerProps & { close: () => void }) {
                           props.close();
                         }}
                       >
-                        {tr("Use default", "使用默认")}
+                        {t("use_default_406ddc")}
                       </Button>
                     </If>
                   </View>
@@ -358,13 +358,13 @@ function Panel(props: PickerProps & { close: () => void }) {
                       <If when={models().length === 0}>
                         <Text class="p-2 text-sm text-muted-foreground">
                           {current().loading || !current().loaded
-                            ? tr("Loading models…", "正在加载模型…")
-                            : tr("No models available", "暂无可用模型")}
+                            ? t("loading_models_4e750d")
+                            : t("no_models_available_8bfb62")}
                         </Text>
                       </If>
                       <If when={models().length > 0 && (current().loading || !current().loaded)}>
                         <Text testID="model-refreshing" class="p-2 text-xs text-muted-foreground">
-                          {tr("Refreshing…", "正在刷新…")}
+                          {t("refreshing_25df19")}
                         </Text>
                       </If>
                     </View>
@@ -382,16 +382,16 @@ function Panel(props: PickerProps & { close: () => void }) {
             class={`truncate min-w-0 flex-1 text-xs ${footer()?.failed ? "text-destructive" : "text-muted-foreground"}`}
           >
             {footer()?.loading
-              ? tr("Refreshing models…", "正在刷新模型…")
+              ? t("refreshing_models_01e77f")
               : footer()?.failed
-                ? tr("Refresh failed", "刷新失败")
+                ? t("refresh_failed_47dd34")
                 : footer()?.loaded
-                  ? `${footer()?.models.length} ${tr("models", "个模型")}`
+                  ? `${footer()?.models.length} ${t("models_1a81ba")}`
                   : ""}
           </Text>
           <IconButton
             testID="session-config-refresh-models"
-            label={tr("Refresh models", "刷新模型")}
+            label={t("refresh_models_e97e14")}
             icon={icons.refresh}
             tooltip
             spinning={footer()?.loading ?? false}
@@ -404,7 +404,7 @@ function Panel(props: PickerProps & { close: () => void }) {
           />
           <IconButton
             testID="session-config-manage-agents"
-            label={tr("Manage agents…", "管理智能体…")}
+            label={t("manage_agents_8f5502")}
             icon={icons.sliders}
             tooltip
             onPress={() => {

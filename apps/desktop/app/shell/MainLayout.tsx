@@ -1,3 +1,4 @@
+import { t } from "nsh/i18n";
 import { Text, View } from "nsh";
 import { titleBar } from "nsh/desktop";
 import {
@@ -6,7 +7,6 @@ import {
   WorkspaceDropZone,
   type ShellState,
 } from "peno/native";
-import { tr } from "../lib/i18n";
 import { live } from "../lib/live";
 import { Rail } from "./Rail";
 import { BotsWelcome } from "../features/bots/BotsWelcome";
@@ -34,7 +34,7 @@ function DaemonErrorBanner(props: { message: string }) {
         <Text class="w-full text-xs leading-[18px] text-foreground">{props.message}</Text>
       </View>
       <Button testID="daemon-error-restart" variant="outline" size="sm" onPress={() => MainShell.restart()}>
-        {tr("Restart", "重启")}
+        {t("restart_3cbd5b")}
       </Button>
     </View>
   );

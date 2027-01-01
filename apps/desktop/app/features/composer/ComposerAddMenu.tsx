@@ -1,10 +1,10 @@
+import { t } from "nsh/i18n";
 import { cleanup, effect, keymap, Scroll, signal, Text, View } from "nsh";
 import { Button as BaseButton, Input, Popover, Tooltip } from "nsh/base";
 import {
   Composer as ComposerBridge,
   type AddMenuState,
 } from "peno/native";
-import { tr } from "../../lib/i18n";
 import { live } from "../../lib/live";
 import { Icon, icons } from "../../ui";
 
@@ -62,15 +62,15 @@ function Picker() {
   const page = () => state()?.page ?? "root";
   const items = () => state()?.items ?? [];
   const title = () =>
-    page() === "skills" ? tr("Skills", "技能") : tr("Commands", "命令");
+    page() === "skills" ? t("skills_cf5696") : t("commands_5ebacd");
   const placeholder = () =>
-    page() === "skills" ? tr("Search skills…", "搜索技能…") : tr("Search commands…", "搜索命令…");
+    page() === "skills" ? t("search_skills_dd4a57") : t("search_commands_dc650d");
   return (
     <View class="w-full flex-col">
       <View class="w-full flex-row items-center gap-1.5 px-1.5 pt-1.5 pb-1">
         <BaseButton
           testID="add-menu-back"
-          accessibilityLabel={tr("Back", "返回")}
+          accessibilityLabel={t("back_e66c18")}
           onPress={() => ComposerBridge.setAddMenuPage("root")}
           class="size-7 flex-none items-center justify-center rounded-md hover:bg-foreground/6 active:opacity-70 focus-visible:outline-2 focus-visible:outline-ring"
         >
@@ -251,13 +251,13 @@ export function ComposerAddMenu() {
       trigger={
         <BaseButton
           testID="composer-add"
-          accessibilityLabel={tr("Add to message", "添加到消息")}
+          accessibilityLabel={t("add_to_message_79e6f6")}
           tooltip={
             <Tooltip
               class="rounded-[7px] border border-border bg-card px-[9px] py-1.5"
             >
               <Text class="text-[13px] text-foreground">
-                {tr("Add to message", "添加到消息")}
+                {t("add_to_message_79e6f6")}
               </Text>
             </Tooltip>
           }
@@ -282,7 +282,7 @@ export function ComposerAddMenu() {
             <RootRow
               testID="add-menu-files"
               icon={PAPERCLIP_ICON}
-              label={tr("Files or images…", "文件或图片…")}
+              label={t("files_or_images_4eb7f5")}
               detail=""
               chevron={false}
               selected={selected() === 0}
@@ -293,7 +293,7 @@ export function ComposerAddMenu() {
             <RootRow
               testID="add-menu-skills"
               icon={SKILL_ICON}
-              label={tr("Skills", "技能")}
+              label={t("skills_cf5696")}
               detail={(state()?.skillsCount ?? 0) > 0 ? String(state()?.skillsCount ?? 0) : ""}
               chevron
               selected={selected() === 1}
@@ -303,7 +303,7 @@ export function ComposerAddMenu() {
             <RootRow
               testID="add-menu-commands"
               icon={icons.terminal}
-              label={tr("Commands", "命令")}
+              label={t("commands_5ebacd")}
               detail=""
               chevron
               selected={selected() === 2}

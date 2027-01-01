@@ -1,3 +1,4 @@
+import { t } from "nsh/i18n";
 import { cleanup, effect, keymap, Scroll, signal, Text, View, type ScrollRef } from "nsh";
 import { Button as BaseButton, HoverCard, Input, Popover, Tooltip } from "nsh/base";
 import {
@@ -7,7 +8,6 @@ import {
   type ContextView,
   type SpeedView,
 } from "peno/native";
-import { tr } from "../../lib/i18n";
 import { live } from "../../lib/live";
 import { Icon, icons } from "../../ui";
 
@@ -66,62 +66,56 @@ function contextRingMarkup(percent: number | null): string {
 
 function contextTooltip(context: ContextView): string {
   if (context.tokens !== null && context.tokens !== undefined && context.window !== null && context.window !== undefined) {
-    return `${tr("Context", "上下文")} ${formatTokens(context.tokens)} / ${formatTokens(context.window)} tokens (${context.percent ?? 0}%)`;
+    return `${t("context_f41322")} ${formatTokens(context.tokens)} / ${formatTokens(context.window)} tokens (${context.percent ?? 0}%)`;
   }
   if (context.tokens !== null && context.tokens !== undefined) {
-    return `${tr("Context", "上下文")} ~${formatTokens(context.tokens)} tokens · ${tr("window size unknown", "窗口大小未知")}`;
+    return `${t("context_f41322")} ~${formatTokens(context.tokens)} tokens · ${t("window_size_unknown_dd10e0")}`;
   }
   if (context.ratio !== null && context.ratio !== undefined) {
-    return `${tr("Context", "上下文")} ${context.percent ?? 0}% · ${tr("window size unknown", "窗口大小未知")}`;
+    return `${t("context_f41322")} ${context.percent ?? 0}% · ${t("window_size_unknown_dd10e0")}`;
   }
-  return tr(
-    "No context data yet — send a message to see it",
-    "暂无上下文数据——发送消息后即可查看",
-  );
+  return t("no_context_data_yet_send_a_message_to_see_it_73f1b1");
 }
 
 function speedTooltip(speed: SpeedView): string {
   const lines: string[] = [];
   if (speed.live && speed.liveSpeedTps !== null && speed.liveSpeedTps !== undefined) {
     lines.push(
-      `${tr("Generating", "生成中")}: ~${formatSpeed(speed.liveSpeedTps)} · ~${formatTokens(speed.liveOutputTokens ?? 0)} ${tr("tokens (estimated)", "tokens（估算）")}`,
+      `${t("generating_1ffa1e")}: ~${formatSpeed(speed.liveSpeedTps)} · ~${formatTokens(speed.liveOutputTokens ?? 0)} ${t("tokens_estimated_f00735")}`,
     );
   } else if (speed.lastSpeedTps !== null && speed.lastSpeedTps !== undefined) {
     const parts = [formatSpeed(speed.lastSpeedTps)];
     if (speed.lastOutputTokens !== null && speed.lastOutputTokens !== undefined) {
-      parts.push(`${formatTokens(speed.lastOutputTokens)} ${tr("output tokens", "输出 tokens")}`);
+      parts.push(`${formatTokens(speed.lastOutputTokens)} ${t("output_tokens_d98a31")}`);
     }
     if (speed.lastGenerationMs !== null && speed.lastGenerationMs !== undefined) {
       parts.push(`${(speed.lastGenerationMs / 1000).toFixed(1)}s`);
     }
-    lines.push(`${tr("Last turn", "上一轮")}: ${parts.join(" · ")}`);
+    lines.push(`${t("last_turn_0d8ef6")}: ${parts.join(" · ")}`);
   }
   if (speed.averageSpeedTps !== null && speed.averageSpeedTps !== undefined) {
     lines.push(
-      `${tr("Average", "平均速度")}: ${formatSpeed(speed.averageSpeedTps)} · ${speed.turns} ${tr("turns", "轮")}`,
+      `${t("average_abb848")}: ${formatSpeed(speed.averageSpeedTps)} · ${speed.turns} ${t("turns_511bf9")}`,
     );
   }
   if (speed.totalTokens > 0) {
     const detail: string[] = [];
-    if (speed.inputTokens > 0) detail.push(`${formatTokens(speed.inputTokens)} ${tr("in", "输入")}`);
-    if (speed.outputTokens > 0) detail.push(`${formatTokens(speed.outputTokens)} ${tr("out", "输出")}`);
-    if (speed.cachedTokens > 0) detail.push(`${formatTokens(speed.cachedTokens)} ${tr("cached", "缓存")}`);
-    let session = `${formatTokens(speed.totalTokens)} ${tr("total tokens", "总 tokens")}`;
+    if (speed.inputTokens > 0) detail.push(`${formatTokens(speed.inputTokens)} ${t("in_a00540")}`);
+    if (speed.outputTokens > 0) detail.push(`${formatTokens(speed.outputTokens)} ${t("out_30991d")}`);
+    if (speed.cachedTokens > 0) detail.push(`${formatTokens(speed.cachedTokens)} ${t("cached_3cc841")}`);
+    let session = `${formatTokens(speed.totalTokens)} ${t("total_tokens_fd7950")}`;
     if (detail.length > 0) session += ` (${detail.join(" · ")})`;
-    lines.push(`${tr("Session", "本会话")}: ${session}`);
+    lines.push(`${t("session_1b7d14")}: ${session}`);
   }
   if (speed.peakSpeedTps !== null && speed.peakSpeedTps !== undefined) {
-    lines.push(`${tr("Peak", "峰值")}: ${formatSpeed(speed.peakSpeedTps)}`);
+    lines.push(`${t("peak_28c1f3")}: ${formatSpeed(speed.peakSpeedTps)}`);
   }
   if (speed.costUsd !== null && speed.costUsd !== undefined) {
-    lines.push(`${tr("Cost", "费用")}: $${speed.costUsd.toFixed(3)}`);
+    lines.push(`${t("cost_086d4e")}: $${speed.costUsd.toFixed(3)}`);
   }
   if (lines.length === 0) {
     lines.push(
-      tr(
-        "No token speed data yet — send a message to see it.",
-        "暂无 token 速度数据——发送消息后即可查看。",
-      ),
+      t("no_token_speed_data_yet_send_a_message_to_see_it_d096a4"),
     );
   }
   return lines.join("\n");
@@ -180,7 +174,7 @@ function ContextTooltip(props: { context: ContextView }) {
       style={{ borderCurve: "continuous" }}
     >
       <TooltipCardHeader
-        title={tr("Context usage", "上下文占用")}
+        title={t("context_usage_0cf72a")}
         icon={contextRingMarkup(context().percent ?? null)}
         tone={tone()}
       />
@@ -201,20 +195,17 @@ function ContextTooltip(props: { context: ContextView }) {
                     {`~${formatTokens(context().tokens ?? 0)} tokens`}
                   </Text>
                   <Text class="text-xs text-muted-foreground">
-                    {tr("Window size unknown", "窗口大小未知")}
+                    {t("window_size_unknown_26d1fe")}
                   </Text>
                 </View>
                 <Divider />
                 <TooltipRow
-                  label={tr("Window", "窗口")}
-                  value={tr("Not reported", "未上报")}
+                  label={t("window_7783f0")}
+                  value={t("not_reported_1f0d6b")}
                   muted
                 />
                 <Text class="text-xs text-muted-foreground">
-                  {tr(
-                    "The provider didn't report the model's context window.",
-                    "提供方未返回该模型的上下文窗口大小。",
-                  )}
+                  {t("the_provider_didn_t_report_the_model_s_context_w_cafdcd")}
                 </Text>
               </>
             }
@@ -223,10 +214,7 @@ function ContextTooltip(props: { context: ContextView }) {
               when={context().ratio !== null && context().ratio !== undefined}
               else={
                 <Text class="w-full text-[13px] text-muted-foreground">
-                  {tr(
-                    "No context data yet — send a message to see it",
-                    "暂无上下文数据——发送消息后即可查看",
-                  )}
+                  {t("no_context_data_yet_send_a_message_to_see_it_73f1b1")}
                 </Text>
               }
             >
@@ -235,7 +223,7 @@ function ContextTooltip(props: { context: ContextView }) {
                   {`${context().percent ?? 0}%`}
                 </Text>
                 <Text class="text-xs text-muted-foreground">
-                  {tr("of the context window", "占上下文窗口的比例")}
+                  {t("of_the_context_window_5f0ac7")}
                 </Text>
               </View>
               <View class="h-1.5 w-full flex-row overflow-hidden rounded-full bg-muted">
@@ -247,16 +235,13 @@ function ContextTooltip(props: { context: ContextView }) {
               <Divider />
               <View class="w-full flex-col gap-1.5">
                 <TooltipRow
-                  label={tr("Reported usage", "上报占用")}
+                  label={t("reported_usage_a92c14")}
                   value={`${((context().ratio ?? 0) * 100).toFixed(1)}%`}
                 />
-                <TooltipRow label={tr("Window", "窗口")} value={tr("Unknown", "未知")} muted />
+                <TooltipRow label={t("window_7783f0")} value={t("unknown_87f340")} muted />
               </View>
               <Text class="text-xs text-muted-foreground">
-                {tr(
-                  "The provider reported only a usage ratio, not token counts.",
-                  "提供方仅返回占用比例，未返回 token 数。",
-                )}
+                {t("the_provider_reported_only_a_usage_ratio_not_tok_9e8974")}
               </Text>
             </If>
           </If>
@@ -279,23 +264,20 @@ function ContextTooltip(props: { context: ContextView }) {
         <Divider />
         <View class="w-full flex-col gap-1.5">
           <TooltipRow
-            label={tr("Used", "已用")}
+            label={t("used_756891")}
             value={`${formatTokens(context().tokens ?? 0)} tokens`}
           />
           <TooltipRow
-            label={tr("Window", "窗口")}
+            label={t("window_7783f0")}
             value={`${formatTokens(context().window ?? 0)} tokens`}
           />
           <TooltipRow
-            label={tr("Remaining", "剩余")}
+            label={t("remaining_42acdc")}
             value={`${formatTokens(Math.max((context().window ?? 0) - (context().tokens ?? 0), 0))} tokens (${100 - (context().percent ?? 0)}%)`}
           />
         </View>
         <Text class="text-xs text-muted-foreground">
-          {tr(
-            "Estimated from the latest turn's prompt size.",
-            "根据最近一轮请求的上下文大小估算。",
-          )}
+          {t("estimated_from_the_latest_turn_s_prompt_size_03e5d0")}
         </Text>
       </If>
     </View>
@@ -313,18 +295,18 @@ function SpeedTooltip(props: { speed: SpeedView }) {
   };
   const subtitle = () => {
     if (speed().live && speed().liveSpeedTps !== null && speed().liveSpeedTps !== undefined) {
-      return `${tr("Generating", "生成中")} · ~${formatTokens(speed().liveOutputTokens ?? 0)} ${tr("tokens (estimated)", "tokens（估算）")}`;
+      return `${t("generating_1ffa1e")} · ~${formatTokens(speed().liveOutputTokens ?? 0)} ${t("tokens_estimated_f00735")}`;
     }
     const parts: string[] = [];
     if (speed().lastOutputTokens !== null && speed().lastOutputTokens !== undefined) {
-      parts.push(`${formatTokens(speed().lastOutputTokens ?? 0)} ${tr("output tokens", "输出 tokens")}`);
+      parts.push(`${formatTokens(speed().lastOutputTokens ?? 0)} ${t("output_tokens_d98a31")}`);
     }
     if (speed().lastGenerationMs !== null && speed().lastGenerationMs !== undefined) {
       parts.push(`${((speed().lastGenerationMs ?? 0) / 1000).toFixed(1)}s`);
     }
     return parts.length === 0
-      ? tr("Last turn", "上一轮")
-      : `${tr("Last turn", "上一轮")} · ${parts.join(" · ")}`;
+      ? t("last_turn_0d8ef6")
+      : `${t("last_turn_0d8ef6")} · ${parts.join(" · ")}`;
   };
   const hasRows = () =>
     (speed().averageSpeedTps !== null && speed().averageSpeedTps !== undefined) ||
@@ -347,10 +329,10 @@ function SpeedTooltip(props: { speed: SpeedView }) {
       style={{ borderCurve: "continuous" }}
     >
       <TooltipCardHeader
-        title={tr("Token speed", "Token 速度")}
+        title={t("token_speed_466b4f")}
         icon={GAUGE_ICON}
         tone={speed().live ? "accent-ink" : "foreground"}
-        badge={speed().live ? tr("Generating", "生成中") : undefined}
+        badge={speed().live ? t("generating_1ffa1e") : undefined}
       />
       <View class="w-full flex-col gap-0.75">
         <Text class={`text-[27px] font-semibold tabular-nums ${accent()}`}>{hero()}</Text>
@@ -361,19 +343,19 @@ function SpeedTooltip(props: { speed: SpeedView }) {
         <View class="w-full flex-col gap-1.5">
           <If when={speed().averageSpeedTps !== null && speed().averageSpeedTps !== undefined}>
             <TooltipRow
-              label={tr("Average", "平均速度")}
-              value={`${formatSpeed(speed().averageSpeedTps ?? 0)} · ${speed().turns} ${tr("turns", "轮")}`}
+              label={t("average_abb848")}
+              value={`${formatSpeed(speed().averageSpeedTps ?? 0)} · ${speed().turns} ${t("turns_511bf9")}`}
             />
           </If>
           <If when={speed().peakSpeedTps !== null && speed().peakSpeedTps !== undefined}>
             <TooltipRow
-              label={tr("Peak", "峰值")}
+              label={t("peak_28c1f3")}
               value={formatSpeed(speed().peakSpeedTps ?? 0)}
             />
           </If>
           <If when={speed().costUsd !== null && speed().costUsd !== undefined}>
             <TooltipRow
-              label={tr("Cost", "费用")}
+              label={t("cost_086d4e")}
               value={`$${(speed().costUsd ?? 0).toFixed(3)}`}
             />
           </If>
@@ -382,8 +364,8 @@ function SpeedTooltip(props: { speed: SpeedView }) {
       <If when={total() > 0}>
         <Divider />
         <TooltipRow
-          label={tr("Session", "本会话")}
-          value={`${formatTokens(total())} ${tr("total tokens", "总 tokens")}`}
+          label={t("session_1b7d14")}
+          value={`${formatTokens(total())} ${t("total_tokens_fd7950")}`}
         />
         <View class="h-1.5 w-full flex-row overflow-hidden rounded-full bg-muted">
           <If when={speed().inputTokens > 0}>
@@ -407,19 +389,19 @@ function SpeedTooltip(props: { speed: SpeedView }) {
         </View>
         <View class="w-full flex-row flex-wrap items-center gap-2 pt-px">
           <If when={speed().inputTokens > 0}>
-            {legendItem("bg-brand-accent/35", tr("In", "输入"), formatTokens(speed().inputTokens))}
+            {legendItem("bg-brand-accent/35", t("in_ef6226"), formatTokens(speed().inputTokens))}
           </If>
           <If when={speed().outputTokens > 0}>
             {legendItem(
               "bg-brand-accent",
-              tr("Out", "输出"),
+              t("out_fa76ba"),
               formatTokens(speed().outputTokens),
             )}
           </If>
           <If when={speed().cachedTokens > 0}>
             {legendItem(
               "bg-muted-foreground/45",
-              tr("Cached", "缓存"),
+              t("cached_06ae11"),
               formatTokens(speed().cachedTokens),
             )}
           </If>
@@ -463,7 +445,7 @@ function ContextChip() {
             {percent() !== null ? `${percent()}%` : "—"}
           </Text>
           <If when={percent() !== null}>
-            <Text class={`text-xs ${textColor()}`}>{tr("used", "已用")}</Text>
+            <Text class={`text-xs ${textColor()}`}>{t("used_d7874f")}</Text>
           </If>
         </BaseButton>
       }
@@ -585,15 +567,15 @@ function BranchPanel() {
     >
       <View class="min-h-[38px] w-full flex-row items-center px-2">
         <Text class="flex-1 text-sm font-semibold text-foreground">
-          {tr("Local branches", "本地分支")}
+          {t("local_branches_f8f6cb")}
         </Text>
         <If when={picker()?.current !== null && picker()?.current !== undefined}>
           <BaseButton
             testID="branch-copy"
             accessibilityLabel={
               picker()?.copied
-                ? tr("Branch copied", "分支已复制")
-                : tr("Copy branch name", "复制分支名")
+                ? t("branch_copied_9b3aa6")
+                : t("copy_branch_name_2387b0")
             }
             onPress={() => ComposerStatusBridge.copyBranch()}
             class="size-7 items-center justify-center rounded-md hover:bg-foreground/6 active:opacity-70 focus-visible:outline-2 focus-visible:outline-ring"
@@ -613,8 +595,8 @@ function BranchPanel() {
             testID="branch-search"
             autoFocus
             value={picker()?.query ?? ""}
-            accessibilityLabel={tr("Search branches", "搜索分支")}
-            placeholder={tr("Search or create a branch…", "搜索或创建分支…")}
+            accessibilityLabel={t("search_branches_01e090")}
+            placeholder={t("search_or_create_a_branch_695deb")}
             submitBehavior="submit"
             autoCapitalize="none"
             autoCorrect={false}
@@ -628,7 +610,7 @@ function BranchPanel() {
         <Banner testID="branch-blocker" message={picker()?.blocker ?? ""} />
       </If>
       <If when={picker()?.pending}>
-        <Banner testID="branch-pending" message={tr("Switching branch…", "正在切换分支…")} />
+        <Banner testID="branch-pending" message={t("switching_branch_962b6c")} />
       </If>
       <If when={picker()?.error !== null && picker()?.error !== undefined}>
         <Banner testID="branch-error" message={picker()?.error ?? ""} destructive />
@@ -644,7 +626,7 @@ function BranchPanel() {
       <If when={picker()?.loading}>
         <View testID="branch-loading" class="w-full px-2 py-2.5">
           <Text class="text-[13px] text-muted-foreground">
-            {tr("Loading branches…", "正在加载分支…")}
+            {t("loading_branches_defd0e")}
           </Text>
         </View>
       </If>
@@ -655,11 +637,11 @@ function BranchPanel() {
           </Text>
           <BaseButton
             testID="branch-retry"
-            accessibilityLabel={tr("Retry", "重试")}
+            accessibilityLabel={t("retry_56a418")}
             onPress={() => ComposerStatusBridge.retryBranches()}
             class="h-7 flex-none items-center justify-center self-start rounded-lg border border-transparent bg-foreground/6 px-2.5 text-xs font-medium text-foreground hover:bg-foreground/10 active:opacity-70 focus-visible:outline-2 focus-visible:outline-ring"
           >
-            <Text class="text-xs font-medium text-foreground">{tr("Retry", "重试")}</Text>
+            <Text class="text-xs font-medium text-foreground">{t("retry_56a418")}</Text>
           </BaseButton>
         </View>
       </If>
@@ -759,10 +741,7 @@ function BranchChip() {
         <BaseButton
           testID="composer-git-branch"
           accessibilityLabel={
-            tr(
-              `Git branch ${git()?.label ?? ""}, switch branch`,
-              `Git 分支 ${git()?.label ?? ""}，切换分支`,
-            )
+            t("git_branch_branch_switch_branch_39dc85", { branch: git()?.label ?? "" })
           }
           class={`min-h-7 min-w-0 flex-row items-center gap-1.25 rounded-lg px-1 py-0.5 transition-colors motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-ring ${
             open()
@@ -801,8 +780,8 @@ function DetachedChip() {
       testID="composer-git-branch"
       accessibilityLabel={
         copied()
-          ? tr("Branch copied", "分支已复制")
-          : `${git()?.description ?? ""} — ${tr("copy to clipboard", "复制到剪贴板")}`
+          ? t("branch_copied_9b3aa6")
+          : `${git()?.description ?? ""} — ${t("copy_to_clipboard_8e3c36")}`
       }
       tooltip={
         <Tooltip
@@ -810,8 +789,8 @@ function DetachedChip() {
         >
           <Text class="text-[11px] text-foreground">
             {copied()
-              ? tr("Copied", "已复制")
-              : `${git()?.description ?? ""} · ${tr("Click to copy", "点击复制")}`}
+              ? t("copied_2e84b8")
+              : `${git()?.description ?? ""} · ${t("click_to_copy_aba8c3")}`}
           </Text>
         </Tooltip>
       }
@@ -828,7 +807,7 @@ function DetachedChip() {
         tone={copied() ? "accent-ink" : "muted-foreground"}
       />
       <Text class={`min-w-0 truncate text-[11px] ${copied() ? "text-accent-ink" : "text-muted-foreground"}`}>
-        {copied() ? tr("Copied", "已复制") : (git()?.label ?? "")}
+        {copied() ? t("copied_2e84b8") : (git()?.label ?? "")}
       </Text>
     </BaseButton>
   );
@@ -847,7 +826,7 @@ export function ComposerStatus() {
         <If when={workspaceName() !== null}>
           <BaseButton
             testID="composer-workspace"
-            accessibilityLabel={`${tr("Workspace", "工作区")}: ${workspaceName() ?? ""} — ${state()?.revealLabel ?? ""}`}
+            accessibilityLabel={`${t("workspace_3e10cd")}: ${workspaceName() ?? ""} — ${state()?.revealLabel ?? ""}`}
             onPress={() => ComposerStatusBridge.revealWorkspace()}
             class="min-h-7 min-w-0 max-w-[200px] flex-row items-center gap-1.25 rounded-lg px-1 text-muted-foreground hover:text-foreground active:text-accent-ink focus-visible:outline-2 focus-visible:outline-ring"
           >

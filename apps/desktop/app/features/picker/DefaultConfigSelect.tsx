@@ -1,6 +1,6 @@
+import { t } from "nsh/i18n";
 import { effect } from "nsh";
 import { Models, type DefaultChoice } from "peno/native";
-import { tr } from "../../lib/i18n";
 import { live } from "../../lib/live";
 import { ModelPicker, PickerTrigger } from "./ModelPicker";
 import { catalogs } from "./store";
@@ -38,7 +38,7 @@ export function DefaultConfigSelect() {
       trigger={
         <PickerTrigger
           testID="default-config-select"
-          label={tr("Default configuration", "默认配置")}
+          label={t("default_configuration_2b670c")}
           text={choice()?.label ?? ""}
           icon={icon()}
         />

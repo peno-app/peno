@@ -1,3 +1,4 @@
+import { t } from "nsh/i18n";
 import {
   cleanup,
   computed,
@@ -21,7 +22,6 @@ import {
   type ComposerAttachment,
   type ComposerState,
 } from "peno/native";
-import { tr } from "../../lib/i18n";
 import { live } from "../../lib/live";
 import { Icon } from "../../ui";
 
@@ -64,7 +64,7 @@ function AttachmentChip(props: { attachment: ComposerAttachment }) {
       >
         <BaseButton
           testID={`attachment-preview-${attachment().id}`}
-          accessibilityLabel={`${tr("Preview image", "预览图片")} ${attachment().name}`}
+          accessibilityLabel={`${t("preview_image_e563dc")} ${attachment().name}`}
           onPress={() => ComposerBridge.previewAttachment(attachment().id)}
           class="size-11 flex-none overflow-hidden rounded-lg hover:opacity-92 active:opacity-75 focus-visible:outline-2 focus-visible:outline-ring"
         >
@@ -83,7 +83,7 @@ function AttachmentChip(props: { attachment: ComposerAttachment }) {
       </View>
       <BaseButton
         testID={`attachment-remove-${attachment().id}`}
-        accessibilityLabel={`${tr("Remove attachment", "移除附件")} ${attachment().name}`}
+        accessibilityLabel={`${t("remove_attachment_2de02c")} ${attachment().name}`}
         onPress={() => ComposerBridge.removeAttachment(attachment().id)}
         class="size-6 flex-none items-center justify-center rounded-md hover:bg-foreground/6 active:opacity-70 focus-visible:outline-2 focus-visible:outline-ring"
       >
@@ -285,7 +285,7 @@ export function ComposerInputArea(props: { children?: JSX.Element }) {
       return current.dropLabel;
     }
     return current?.dropActive
-      ? tr("Drop files here to attach them", "将文件拖到此处以添加附件")
+      ? t("drop_files_here_to_attach_them_e7cc12")
       : null;
   };
   const borderClass = () =>

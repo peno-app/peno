@@ -1,7 +1,7 @@
+import { t } from "nsh/i18n";
 import { effect, platform, signal, Text, View, Clipboard, openUrl } from "nsh";
 import { Button as BaseButton, Collapsible } from "nsh/base";
 import { Agents, type AgentRow as Agent } from "peno/native";
-import { tr } from "../../lib/i18n";
 import { Button, Icon, IconButton, icons, Select, Switch, TextField, HelpText } from "../../ui";
 
 const DEFAULT = "__default__";
@@ -9,23 +9,23 @@ const DEFAULT = "__default__";
 function errorMessage(code: string): string {
   switch (code) {
     case "nodeMissing":
-      return tr("Install Node.js and npm, then retry or use the install guide.", "未找到 Node.js 或 npm，请安装后重试，或查看安装指南。");
+      return t("install_node_js_and_npm_then_retry_or_use_the_in_88e158");
     case "nodeVersion":
-      return tr("This package requires a different Node.js version. Check the install guide.", "Node.js 版本不兼容，请按安装指南更新后重试。");
+      return t("this_package_requires_a_different_node_js_versio_3315cb");
     case "verification":
-      return tr("The download could not be verified. Nothing was installed. Retry or use the official guide.", "安装包校验失败，未安装。请重试或查看官方安装指南。");
+      return t("the_download_could_not_be_verified_nothing_was_i_192fb3");
     case "network":
-      return tr("Download failed. Check your connection or proxy and retry.", "下载失败，请检查网络或代理后重试。");
+      return t("download_failed_check_your_connection_or_proxy_a_7cb82c");
     case "permission":
-      return tr("Check write permissions for your user directory or install manually.", "请检查用户目录的写入权限，或按指南手动安装。");
+      return t("check_write_permissions_for_your_user_directory__0b6156");
     case "conflict":
-      return tr("A file already exists at the install location. Check the command path.", "安装位置已有同名文件，未覆盖。请检查启动命令路径。");
+      return t("a_file_already_exists_at_the_install_location_ch_36191a");
     case "notDetected":
-      return tr("Installed but not detected. Expand the row and enter the full command path.", "已安装但未检测到，请展开此行填写完整的启动命令路径。");
+      return t("installed_but_not_detected_expand_the_row_and_en_7f8f0d");
     case "rescan":
-      return tr("Could not verify installation. Check the Peno service and rescan.", "无法确认安装结果，请检查 Peno 后台服务并重新扫描。");
+      return t("could_not_verify_installation_check_the_peno_ser_33c206");
     default:
-      return tr("Could not install the command. Retry or follow the install guide.", "命令行工具安装失败，请重试或查看安装指南。");
+      return t("could_not_install_the_command_retry_or_follow_th_072ce8");
   }
 }
 
@@ -35,15 +35,15 @@ const busy = (agent: Agent) =>
 const unverified = (agent: Agent) => agent.error === "notDetected" || agent.error === "rescan";
 
 function statusLabel(agent: Agent): string {
-  if (agent.phase === "installing") return tr("Installing…", "安装中…");
-  if (agent.phase === "cancelling") return tr("Cancelling…", "取消中…");
-  if (agent.phase === "detecting") return tr("Detecting…", "检测中…");
+  if (agent.phase === "installing") return t("installing_e742b9");
+  if (agent.phase === "cancelling") return t("cancelling_aaa701");
+  if (agent.phase === "detecting") return t("detecting_d56da9");
   if (!agent.available) {
-    if (agent.phase !== "failed") return tr("Not detected", "未检测到");
-    return unverified(agent) ? tr("Not verified", "待检测") : tr("Install failed", "安装失败");
+    if (agent.phase !== "failed") return t("not_detected_2f54fa");
+    return unverified(agent) ? t("not_verified_96566c") : t("install_failed_b59afb");
   }
-  if (!agent.enabled) return tr("Disabled", "已停用");
-  return agent.custom ? tr("Custom", "自定义") : tr("Detected", "已检测");
+  if (!agent.enabled) return t("disabled_05f946");
+  return agent.custom ? t("custom_aeacd8") : t("detected_3cec89");
 }
 
 function statusClass(agent: Agent): string {
@@ -54,7 +54,7 @@ function statusClass(agent: Agent): string {
 /** Opens the official install guide, or offers to copy its URL when it cannot open. */
 function GuideButton(props: { agent: Agent }) {
   const failed = signal(false);
-  const label = () => (failed() ? tr("Copy URL", "复制网址") : tr("Install guide", "安装指南"));
+  const label = () => (failed() ? t("copy_url_5e3ef3") : t("install_guide_987b3e"));
   const press = async () => {
     const url = props.agent.installGuide;
     if (failed()) failed.set((await Clipboard.writeText(url)) === "failed");
@@ -76,9 +76,9 @@ function GuideButton(props: { agent: Agent }) {
 function InstallAction(props: { agent: Agent }) {
   const label = () => {
     const { phase } = props.agent;
-    if (phase === "installing" || phase === "cancelling") return tr("Cancel", "取消");
-    if (phase === "detecting" || (phase === "failed" && unverified(props.agent))) return tr("Rescan", "重新扫描");
-    return phase === "failed" ? tr("Retry", "重试") : tr("Install", "安装");
+    if (phase === "installing" || phase === "cancelling") return t("cancel_bd576c");
+    if (phase === "detecting" || (phase === "failed" && unverified(props.agent))) return t("rescan_f50771");
+    return phase === "failed" ? t("retry_56a418") : t("install_7c3521");
   };
   return (
     <If when={props.agent.canInstall} else={<GuideButton agent={props.agent} />}>
@@ -105,8 +105,8 @@ function SignInHint(props: { agent: Agent }) {
   const copied = signal(false);
   const instructions = () =>
     platform.os === "windows"
-      ? tr("To sign in, run in PowerShell:", "如需登录，请在 PowerShell 中运行：")
-      : tr("To sign in, run in Terminal:", "如需登录，请在终端运行：");
+      ? t("to_sign_in_run_in_powershell_640d93")
+      : t("to_sign_in_run_in_terminal_551945");
   const copy = async () => copied.set((await Clipboard.writeText(props.agent.signInCommand)) !== "failed");
   return (
     <View class="w-full flex-row items-center gap-2 pb-2 pl-10">
@@ -114,11 +114,11 @@ function SignInHint(props: { agent: Agent }) {
         {`${instructions()} ${props.agent.signInCommand}`}
       </Text>
       <Button variant="outline" size="sm" onPress={() => void copy()}>
-        {copied() ? tr("Copied", "已复制") : tr("Copy command", "复制命令")}
+        {copied() ? t("copied_2e84b8") : t("copy_command_1939fa")}
       </Button>
       <IconButton
         testID={`agent-login-dismiss-${props.agent.kind}`}
-        label={tr("Dismiss sign-in instructions", "关闭登录提示")}
+        label={t("dismiss_sign_in_instructions_fac05e")}
         icon={icons.close}
         onPress={() => Agents.dismissSignIn(props.agent.kind)}
       />
@@ -164,10 +164,10 @@ type Field = "command" | "args" | "env" | "effort";
 function LaunchField(props: { agent: Agent; field: Field }) {
   const label = () =>
     ({
-      command: tr("Command", "启动命令"),
-      args: tr("Arguments", "启动参数"),
-      env: tr("Environment", "环境变量"),
-      effort: tr("Thinking level", "思考程度"),
+      command: t("command_aa1c16"),
+      args: t("arguments_14eec4"),
+      env: t("environment_328f58"),
+      effort: t("thinking_level_6bbc6f"),
     })[props.field];
   const value = () =>
     ({ command: props.agent.command, args: props.agent.arguments, env: props.agent.env, effort: props.agent.effort })[
@@ -176,8 +176,8 @@ function LaunchField(props: { agent: Agent; field: Field }) {
   const placeholder = () =>
     ({
       command: props.agent.detectedCommand,
-      args: tr("No extra arguments", "无额外参数"),
-      env: tr("No environment override", "无环境变量覆盖"),
+      args: t("no_extra_arguments_cf3978"),
+      env: t("no_environment_override_ca4a75"),
       effort: "",
     })[props.field];
   const save = (next: string) => Agents.setLaunch(props.agent.kind, props.field, next);
@@ -203,11 +203,11 @@ function LaunchField(props: { agent: Agent; field: Field }) {
             label={`${label()} ${props.agent.name}: ${props.agent.effortLabel}`}
             value={props.agent.effort || DEFAULT}
             display={props.agent.effortLabel}
-            options={[{ value: DEFAULT, label: tr("Default", "默认") }, ...props.agent.effortOptions]}
+            options={[{ value: DEFAULT, label: t("default_c6bdc5") }, ...props.agent.effortOptions]}
             optionTestID={(option) =>
               `agent-launch-effort-option-${props.agent.kind}-${option === DEFAULT ? "default" : option}`
             }
-            emptyText={tr("No thinking levels available.", "暂无可选思考程度。")}
+            emptyText={t("no_thinking_levels_available_56ae1a")}
             onChange={(next) => save(next === DEFAULT ? "" : next)}
           />
         </If>
@@ -217,10 +217,10 @@ function LaunchField(props: { agent: Agent; field: Field }) {
           <Button
             testID={`agent-launch-${props.field}-reset-${props.agent.kind}`}
             variant="ghost"
-            accessibilityLabel={`${tr("Reset", "重置")} ${props.agent.name} ${label()}`}
+            accessibilityLabel={`${t("reset_efa102")} ${props.agent.name} ${label()}`}
             onPress={() => save("")}
           >
-            {tr("Reset", "重置")}
+            {t("reset_efa102")}
           </Button>
         </If>
       </View>
@@ -231,16 +231,16 @@ function LaunchField(props: { agent: Agent; field: Field }) {
 function ModelCatalog(props: { agent: Agent }) {
   const status = () => {
     const agent = props.agent;
-    if (agent.modelsLoading) return tr("Refreshing models…", "正在刷新模型…");
-    if (agent.modelError) return `${tr("Refresh failed", "刷新失败")} · ${agent.modelCount}: ${agent.modelError}`;
-    if (agent.modelsLoaded) return `${agent.modelCount} ${tr("models available", "个可用模型")}`;
-    return tr("Models not loaded", "模型尚未加载");
+    if (agent.modelsLoading) return t("refreshing_models_01e77f");
+    if (agent.modelError) return `${t("refresh_failed_47dd34")} · ${agent.modelCount}: ${agent.modelError}`;
+    if (agent.modelsLoaded) return `${agent.modelCount} ${t("models_available_329b90")}`;
+    return t("models_not_loaded_e10c45");
   };
   const action = () =>
-    props.agent.modelsLoading ? tr("Refreshing models…", "正在刷新模型…") : tr("Refresh models", "刷新模型");
+    props.agent.modelsLoading ? t("refreshing_models_01e77f") : t("refresh_models_e97e14");
   return (
     <View class="w-full flex-row items-center gap-3">
-      <FieldName>{tr("Model catalog", "模型列表")}</FieldName>
+      <FieldName>{t("model_catalog_31045f")}</FieldName>
       <Text
         testID={`agent-models-status-${props.agent.kind}`}
         class={`truncate min-w-0 flex-1 text-sm ${props.agent.modelError ? "text-destructive" : "text-muted-foreground"}`}
@@ -277,10 +277,7 @@ function LaunchPanel(props: { agent: Agent }) {
       <If when={!props.agent.available}>
         <View class="w-full gap-2">
           <HelpText>
-            {tr(
-              "Already installed? Enter the full path to the executable above.",
-              "如果已安装，请在上方填写完整的可执行文件路径。",
-            )}
+            {t("already_installed_enter_the_full_path_to_the_exe_ac5e64")}
           </HelpText>
           <If when={props.agent.installSource}>
             {(source) => (
@@ -307,7 +304,7 @@ export function AgentRow(props: { agent: Agent }) {
   });
   const toggle = () => open.set(!open());
   const label = () =>
-    `${open() ? tr("Hide", "收起") : tr("Show", "展开")} ${props.agent.name}, ${statusLabel(props.agent)}`;
+    `${open() ? t("hide_037247") : t("show_56493f")} ${props.agent.name}, ${statusLabel(props.agent)}`;
   return (
     <View testID={`agent-row-${props.agent.kind}`} class="w-full border-t border-border">
       <Collapsible open={open()} reveal content={<LaunchPanel agent={props.agent} />}>
@@ -362,7 +359,7 @@ export function AgentRow(props: { agent: Agent }) {
             <If when={props.agent.available && !busy(props.agent)} else={<InstallAction agent={props.agent} />}>
               <Switch
                 testID={`agent-toggle-${props.agent.kind}`}
-                label={`${props.agent.enabled ? tr("Disable", "停用") : tr("Enable", "启用")} ${props.agent.name}`}
+                label={`${props.agent.enabled ? t("disable_a64e4c") : t("enable_14b3b9")} ${props.agent.name}`}
                 checked={props.agent.enabled}
                 onChange={(next) => Agents.setEnabled(props.agent.kind, next)}
               />

@@ -1,7 +1,7 @@
+import { t } from "nsh/i18n";
 import { computed, effect, Image, Scroll, Text, View, type JSX } from "nsh";
 import { Dialog, Input, Radio, RadioGroup } from "nsh/base";
 import { live } from "../../lib/live";
-import { tr } from "../../lib/i18n";
 import { Button, Icon, IconButton, icons } from "../../ui";
 import { WorkspaceSettings, type WorkspaceSettingsState } from "peno/native";
 import { signal } from "nsh";
@@ -64,7 +64,7 @@ function DialogBody(props: { state: WorkspaceSettingsState }) {
     try {
       const found = await WorkspaceSettings.refreshIconFromGithub(props.state.workspaceId);
       if (!found) {
-        notice.set(tr("No GitHub remote found for this workspace.", "未找到此工作区的 GitHub 远程仓库。"));
+        notice.set(t("no_github_remote_found_for_this_workspace_d9f20d"));
       }
     } catch (error) {
       notice.set(error instanceof Error ? error.message : String(error));
@@ -82,11 +82,11 @@ function DialogBody(props: { state: WorkspaceSettingsState }) {
     <View class="h-full w-full min-w-0 flex-col overflow-hidden text-foreground">
       <View class="h-16 w-full shrink-0 flex-row items-center gap-3 border-b border-border px-6">
         <Text role="header" accessibilityLevel={1} class="min-w-0 flex-1 text-[20px] font-semibold text-foreground">
-          {tr("Workspace Settings", "工作区设置")}
+          {t("workspace_settings_011887")}
         </Text>
         <IconButton
           testID="workspace-settings-dismiss"
-          label={tr("Close", "关闭")}
+          label={t("close_59a26f")}
           icon={icons.close}
           onPress={() => WorkspaceSettings.close()}
         />
@@ -118,15 +118,12 @@ function DialogBody(props: { state: WorkspaceSettingsState }) {
           </View>
 
           <SectionCard
-            title={tr("Workspace name", "工作区名称")}
-            description={tr(
-              "Shown in the sidebar. Leave blank to use the folder name.",
-              "显示在侧边栏中。留空则使用文件夹名称。",
-            )}
+            title={t("workspace_name_075895")}
+            description={t("shown_in_the_sidebar_leave_blank_to_use_the_fold_658c89")}
           >
             <Input
               testID="workspace-settings-name"
-              accessibilityLabel={tr("Workspace name", "工作区名称")}
+              accessibilityLabel={t("workspace_name_075895")}
               value={draft()}
               placeholder={props.state.folderName}
               autoCapitalize="none"
@@ -139,15 +136,12 @@ function DialogBody(props: { state: WorkspaceSettingsState }) {
           </SectionCard>
 
           <SectionCard
-            title={tr("Remembered selection", "已记住的选择")}
-            description={tr(
-              "New sessions in this workspace reuse this agent and model. Turn off \"Reuse last selection\" in Settings → Agents to always use the defaults instead.",
-              "此工作区的新会话会沿用这里的智能体和模型。可在设置 → 智能体中关闭“沿用上次选择”，改用默认配置。",
-            )}
+            title={t("remembered_selection_2c40a9")}
+            description={t("new_sessions_in_this_workspace_reuse_this_agent__2e3c0d")}
           >
             <View class="w-full flex-row items-center gap-3">
               <Text class="min-w-0 flex-1 text-[13px] text-muted-foreground">
-                {props.state.lastSelection ?? tr("No selection remembered yet.", "尚未记住选择。")}
+                {props.state.lastSelection ?? t("no_selection_remembered_yet_ee5bed")}
               </Text>
               <If when={props.state.lastSelection}>
                 <Button
@@ -155,23 +149,20 @@ function DialogBody(props: { state: WorkspaceSettingsState }) {
                   variant="secondary"
                   onPress={() => WorkspaceSettings.clearSelection(props.state.workspaceId)}
                 >
-                  {tr("Forget", "忘记")}
+                  {t("forget_3183a4")}
                 </Button>
               </If>
             </View>
           </SectionCard>
 
           <SectionCard
-            title={tr("Workspace icon", "工作区图标")}
-            description={tr(
-              "Pick a built-in icon, upload an image, or fetch from GitHub.",
-              "选择内置图标、上传图片，或从 GitHub 获取。",
-            )}
+            title={t("workspace_icon_959ca6")}
+            description={t("pick_a_built_in_icon_upload_an_image_or_fetch_fr_9ab754")}
           >
             <View class="w-full gap-4">
               <RadioGroup
                 axis="horizontal"
-                accessibilityLabel={tr("Workspace icon", "工作区图标")}
+                accessibilityLabel={t("workspace_icon_959ca6")}
                 class="w-full flex-row flex-wrap items-center gap-3"
               >
                 <Each of={props.state.icons} key={(icon) => icon.id}>
@@ -181,7 +172,7 @@ function DialogBody(props: { state: WorkspaceSettingsState }) {
                       <Radio
                         testID={`workspace-icon-option-${icon().id}`}
                         checked={selected()}
-                        accessibilityLabel={`${tr("Use icon", "使用图标")} ${icon().label}`}
+                        accessibilityLabel={`${t("use_icon_6d37ff")} ${icon().label}`}
                         onChange={({ checked }) => {
                           if (checked) WorkspaceSettings.setBuiltinIcon(props.state.workspaceId, icon().id);
                         }}
@@ -197,7 +188,7 @@ function DialogBody(props: { state: WorkspaceSettingsState }) {
               </RadioGroup>
               <View class="w-full flex-row flex-wrap items-center gap-3">
                 <Button testID="workspace-icon-upload" variant="secondary" onPress={() => void upload()}>
-                  {tr("Upload…", "上传…")}
+                  {t("upload_ef78bc")}
                 </Button>
                 <Button
                   testID="workspace-icon-discover"
@@ -205,12 +196,12 @@ function DialogBody(props: { state: WorkspaceSettingsState }) {
                   disabled={busy()}
                   accessibilityLabel={
                     busy()
-                      ? tr("Fetching repository icon…", "正在获取仓库头像…")
-                      : tr("Use repository icon", "使用仓库头像")
+                      ? t("fetching_repository_icon_29bdb1")
+                      : t("use_repository_icon_f71418")
                   }
                   onPress={() => void discover()}
                 >
-                  {busy() ? tr("Fetching…", "获取中…") : tr("From Git", "从仓库获取")}
+                  {busy() ? t("fetching_9a521a") : t("from_git_38071b")}
                 </Button>
                 <If when={hasIcon()}>
                   <Button
@@ -221,7 +212,7 @@ function DialogBody(props: { state: WorkspaceSettingsState }) {
                       clearNotice();
                     }}
                   >
-                    {tr("Clear", "清除")}
+                    {t("clear_ba3bf7")}
                   </Button>
                 </If>
               </View>
@@ -248,12 +239,12 @@ function DialogBody(props: { state: WorkspaceSettingsState }) {
               clearNotice();
             }}
           >
-            {tr("Clear icon", "清除图标")}
+            {t("clear_icon_61cd62")}
           </Button>
         </If>
         <View class="min-w-0 flex-1" />
         <Button testID="workspace-settings-close" variant="primary" onPress={close}>
-          {tr("Done", "完成")}
+          {t("done_6f1359")}
         </Button>
       </View>
     </View>
@@ -268,7 +259,7 @@ export function WorkspaceSettingsDialog() {
       onOpenChange={(event) => {
         if (!event.open) WorkspaceSettings.close();
       }}
-      accessibilityLabel={tr("Workspace Settings", "工作区设置")}
+      accessibilityLabel={t("workspace_settings_011887")}
       animation="fade"
       backdropClass="bg-scrim/35"
       closeOnEscape

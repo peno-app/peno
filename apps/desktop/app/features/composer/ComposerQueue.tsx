@@ -1,7 +1,7 @@
+import { t } from "nsh/i18n";
 import { Scroll, signal, Text, View } from "nsh";
 import { Button as BaseButton, Tooltip } from "nsh/base";
 import { Composer as ComposerBridge, type ComposerState } from "peno/native";
-import { tr } from "../../lib/i18n";
 import { live } from "../../lib/live";
 import { Icon, icons } from "../../ui";
 
@@ -61,17 +61,14 @@ export function ComposerQueue() {
         >
           <Icon svg={CLOCK_ICON} size={17} tone="muted-foreground" />
           <Text class="flex-none text-xs font-semibold text-muted-foreground">
-            {tr(
-              `Queued (${state()?.total ?? 0})`,
-              `排队中 (${state()?.total ?? 0})`,
-            )}
+            {t("queued_count_df7364", { count: state()?.total ?? 0 })}
           </Text>
           <Text class="truncate text-[11px] text-muted-foreground/80">
             {state()?.paused
-              ? tr("Queue paused after stopping", "停止后已暂停")
+              ? t("queue_paused_after_stopping_a9779b")
               : state()?.idle
-                ? tr("Ready to send", "等待发送")
-                : tr("After this turn", "当前回合结束后依次发送")}
+                ? t("ready_to_send_2e0f50")
+                : t("after_this_turn_192b70")}
           </Text>
         </View>
         <If when={(state()?.total ?? 0) > 3}>
@@ -79,22 +76,16 @@ export function ComposerQueue() {
             testID="composer-queue-toggle"
             accessibilityLabel={
               showAll()
-                ? tr("Show fewer", "收起")
-                : tr(
-                    `Show all ${state()?.total ?? 0} queued`,
-                    `展开全部 ${state()?.total ?? 0} 条`,
-                  )
+                ? t("show_fewer_cd6b7b")
+                : t("show_all_count_queued_116501", { count: state()?.total ?? 0 })
             }
             onPress={() => showAll.set(!showAll())}
             class="h-6 flex-none items-center justify-center rounded-md px-1.5 transition-colors motion-reduce:transition-none hover:bg-foreground/6 active:opacity-70 focus-visible:outline-2 focus-visible:outline-ring"
           >
             <Text class="text-xs font-medium text-muted-foreground">
               {showAll()
-                ? tr("Show fewer", "收起")
-                : tr(
-                    `Show all ${state()?.total ?? 0} queued`,
-                    `展开全部 ${state()?.total ?? 0} 条`,
-                  )}
+                ? t("show_fewer_cd6b7b")
+                : t("show_all_count_queued_116501", { count: state()?.total ?? 0 })}
             </Text>
           </BaseButton>
         </If>
@@ -102,16 +93,16 @@ export function ComposerQueue() {
       <If when={state()?.paused}>
         <View class="w-full flex-row items-center justify-between gap-2">
           <Text class="text-[11.5px] text-muted-foreground">
-            {tr("Queue paused after stopping", "已停止，队列已暂停")}
+            {t("queue_paused_after_stopping_d9f4eb")}
           </Text>
           <BaseButton
             testID="composer-queue-resume"
-            accessibilityLabel={tr("Resume", "继续")}
+            accessibilityLabel={t("resume_4f32ec")}
             disabled={state()?.readOnly ?? false}
             onPress={() => ComposerBridge.resumeQueue()}
             class="h-6 flex-none items-center justify-center rounded-md border border-input/70 bg-card px-1.5 transition-colors motion-reduce:transition-none hover:bg-muted active:opacity-70 disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-ring"
           >
-            <Text class="text-xs font-medium text-foreground">{tr("Resume", "继续")}</Text>
+            <Text class="text-xs font-medium text-foreground">{t("resume_4f32ec")}</Text>
           </BaseButton>
         </View>
       </If>
@@ -141,16 +132,16 @@ export function ComposerQueue() {
                           testID={`composer-queue-expand-${index()}`}
                           accessibilityLabel={
                             expanded()
-                              ? tr("Show less", "收起")
-                              : tr("Show more", "显示全部")
+                              ? t("show_less_a5a63d")
+                              : t("show_more_8c4bd0")
                           }
                           onPress={() => toggleLong(id())}
                           class="h-6 flex-none items-center justify-center self-start rounded-md px-1.5 hover:bg-foreground/6 active:opacity-70 focus-visible:outline-2 focus-visible:outline-ring"
                         >
                           <Text class="text-xs font-medium text-muted-foreground">
                             {expanded()
-                              ? tr("Show less", "收起")
-                              : tr("Show more", "显示全部")}
+                              ? t("show_less_a5a63d")
+                              : t("show_more_8c4bd0")}
                           </Text>
                         </BaseButton>
                       </If>
@@ -172,17 +163,17 @@ export function ComposerQueue() {
                     <If when={state()?.idle}>
                       <Tip
                         label={() =>
-                          tr("Send this queued message now", "立即发送这条排队消息")
+                          t("send_this_queued_message_now_3151ad")
                         }
                       >
                         <BaseButton
                           testID={`composer-queue-steer-${index()}`}
-                          accessibilityLabel={tr("Send now", "立即发送")}
+                          accessibilityLabel={t("send_now_09ebbf")}
                           onPress={() => ComposerBridge.promoteQueued(item().id)}
                           class="h-6 items-center justify-center rounded-md px-1.5 hover:bg-foreground/6 active:opacity-70 focus-visible:outline-2 focus-visible:outline-ring"
                         >
                           <Text class="text-xs font-medium text-muted-foreground">
-                            {tr("Send now", "立即发送")}
+                            {t("send_now_09ebbf")}
                           </Text>
                         </BaseButton>
                       </Tip>
@@ -213,32 +204,32 @@ export function ComposerQueue() {
                       >
                         <BaseButton
                           testID={`composer-queue-steer-${index()}`}
-                          accessibilityLabel={tr("Steering…", "插入中…")}
+                          accessibilityLabel={t("steering_755585")}
                           disabled
                           class="h-6 items-center justify-center rounded-md px-1.5 disabled:opacity-50"
                         >
                           <Text class="text-xs font-medium text-muted-foreground">
-                            {tr("Steering…", "插入中…")}
+                            {t("steering_755585")}
                           </Text>
                         </BaseButton>
                       </If>
                     </If>
                     <If when={!item().steering}>
                       <View class="flex-none flex-row items-center gap-0.5 opacity-55 transition-opacity motion-reduce:transition-none group-hover:opacity-100 group-focus-within:opacity-100">
-                        <Tip label={() => tr("Edit in composer", "在输入框中编辑")}>
+                        <Tip label={() => t("edit_in_composer_07afa9")}>
                           <BaseButton
                             testID={`composer-queue-edit-${index()}`}
-                            accessibilityLabel={tr("Edit in composer", "在输入框中编辑")}
+                            accessibilityLabel={t("edit_in_composer_07afa9")}
                             onPress={() => ComposerBridge.withdrawQueued(item().id)}
                             class="size-6 items-center justify-center rounded-md hover:bg-foreground/6 active:opacity-70 focus-visible:outline-2 focus-visible:outline-ring"
                           >
                             <Icon svg={icons.pencil} size={13} tone="muted-foreground" />
                           </BaseButton>
                         </Tip>
-                        <Tip label={() => tr("Remove from queue", "从队列中移除")}>
+                        <Tip label={() => t("remove_from_queue_7006dd")}>
                           <BaseButton
                             testID={`composer-queue-remove-${index()}`}
-                            accessibilityLabel={tr("Remove from queue", "从队列中移除")}
+                            accessibilityLabel={t("remove_from_queue_7006dd")}
                             onPress={() => ComposerBridge.removeQueued(item().id)}
                             class="size-6 items-center justify-center rounded-md hover:bg-foreground/6 active:opacity-70 focus-visible:outline-2 focus-visible:outline-ring"
                           >

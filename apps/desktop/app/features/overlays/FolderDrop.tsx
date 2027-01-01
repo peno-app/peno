@@ -1,6 +1,6 @@
+import { t } from "nsh/i18n";
 import { Image, Text, View } from "nsh";
 import { Overlays } from "peno/native";
-import { tr } from "../../lib/i18n";
 import { IconButton, icons } from "../../ui";
 import { overlays } from "./store";
 
@@ -32,7 +32,7 @@ export function DropPreview(props: { zone: "pane" | "sidebar" }) {
               <Text class="truncate max-w-[90%] text-[27px] font-semibold text-foreground">{card().title}</Text>
               <If when={card().adds}>
                 <Text class="text-base text-muted-foreground">
-                  {tr("Drop this folder to add it as a workspace.", "松开鼠标，将此文件夹添加为工作区。")}
+                  {t("drop_this_folder_to_add_it_as_a_workspace_e48a3d")}
                 </Text>
               </If>
             </>
@@ -55,7 +55,7 @@ export function FolderNotice() {
             class="pointer-events-auto h-10 flex-row items-center gap-2.5 rounded-[10px] border border-border bg-card px-3 py-2"
           >
             <Text class="text-xs text-foreground">{notice()}</Text>
-            <IconButton testID="workspace-drop-notice-dismiss" label={tr("Dismiss", "关闭")} icon={icons.close} compact onPress={() => Overlays.dismissNotice()} />
+            <IconButton testID="workspace-drop-notice-dismiss" label={t("dismiss_9171d3")} icon={icons.close} compact onPress={() => Overlays.dismissNotice()} />
           </View>
         )}
       </If>

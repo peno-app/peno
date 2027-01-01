@@ -1,7 +1,7 @@
+import { t } from "nsh/i18n";
 import { Image, signal, Text, View } from "nsh";
 import { Input, Radio, RadioGroup } from "nsh/base";
 import { Editors, type BotDialog as State, type BotForm, type Launch } from "peno/native";
-import { tr } from "../../lib/i18n";
 import { live } from "../../lib/live";
 import { Button } from "../../ui";
 import { LaunchFields } from "./LaunchFields";
@@ -46,7 +46,7 @@ function Document(props: {
       </View>
       <If when={long()}>
         <Text testID={`${props.testID}-count`} role="alert" class="text-xs text-destructive">
-          {`${count()} / ${props.limit} — ${tr("Only the first 16,000 characters are sent.", "仅发送前 16,000 个字符。")}`}
+          {`${count()} / ${props.limit} — ${t("only_the_first_16_000_characters_are_sent_309297")}`}
         </Text>
       </If>
     </View>
@@ -69,7 +69,7 @@ function Editor(props: { initial: BotForm }) {
       dismissID="bot-settings-dismiss"
       prefix="bot"
       noticeID="bot-settings-notice"
-      title={create ? tr("New Bot", "新建 Bot") : tr("Bot Settings", "Bot 设置")}
+      title={create ? t("new_bot_55e047") : t("bot_settings_72d97e")}
       create={create}
       enabled={form().enabled}
       notice={notice()}
@@ -79,20 +79,20 @@ function Editor(props: { initial: BotForm }) {
       onSave={() => void save()}
       extra={
         <If when={!create}>
-          <Button testID="bot-delete" variant="danger" accessibilityLabel={tr("Delete bot", "删除 Bot")} onPress={() => Editors.deleteBot(props.initial.id ?? 0)}>
-            {tr("Delete…", "删除…")}
+          <Button testID="bot-delete" variant="danger" accessibilityLabel={t("delete_bot_8a1076")} onPress={() => Editors.deleteBot(props.initial.id ?? 0)}>
+            {t("delete_53d772")}
           </Button>
         </If>
       }
     >
       <View class="w-full flex-row flex-wrap items-start gap-5">
-        <Field label={tr("Avatar", "头像")}>
-          <RadioGroup axis="horizontal" accessibilityLabel={tr("Avatar", "头像")} class="flex-row items-center gap-3">
+        <Field label={t("avatar_7fa68e")}>
+          <RadioGroup axis="horizontal" accessibilityLabel={t("avatar_7fa68e")} class="flex-row items-center gap-3">
             <Each of={props.initial.avatars} key={(avatar) => avatar.id}>
               {(avatar) => (
                 <Radio
                   testID={`bot-avatar-${avatar().id}`}
-                  accessibilityLabel={`${tr("Avatar", "头像")}: ${avatar().name}`}
+                  accessibilityLabel={`${t("avatar_7fa68e")}: ${avatar().name}`}
                   checked={form().avatar === avatar().id}
                   onChange={({ checked }) => checked && set({ avatar: avatar().id })}
                   class={`size-[46px] items-center justify-center rounded-[14px] border-2 transition-colors motion-reduce:transition-none hover:bg-muted active:opacity-70 focus-visible:outline-2 focus-visible:outline-ring ${
@@ -106,10 +106,10 @@ function Editor(props: { initial: BotForm }) {
             </Each>
           </RadioGroup>
         </Field>
-        <Field label={tr("Name", "名称")} class="min-w-[224px] flex-1">
+        <Field label={t("name_4406f4")} class="min-w-[224px] flex-1">
           <Input
             testID="bot-name"
-            accessibilityLabel={tr("Name", "名称")}
+            accessibilityLabel={t("name_4406f4")}
             autoFocus={create}
             value={form().name}
             placeholder="Scout"
@@ -120,12 +120,12 @@ function Editor(props: { initial: BotForm }) {
           />
         </Field>
       </View>
-      <Field label={tr("Summary", "简介")}>
+      <Field label={t("summary_fe56d8")}>
         <Input
           testID="bot-summary"
-          accessibilityLabel={tr("Summary", "简介")}
+          accessibilityLabel={t("summary_fe56d8")}
           value={form().summary}
-          placeholder={tr("What this bot is for, in one sentence", "用一句话说明这个 Bot 的用途")}
+          placeholder={t("what_this_bot_is_for_in_one_sentence_91a6ad")}
           autoCorrect={false}
           autoCapitalize="none"
           onChange={({ value }) => set({ summary: value })}
@@ -133,13 +133,13 @@ function Editor(props: { initial: BotForm }) {
         />
       </Field>
       <LaunchFields prefix="bot" value={form().launch} workspaces={form().workspaces} onChange={(launch: Launch) => set({ launch })} />
-      <Section title={tr("Persona and memory", "人格与记忆")} note={tr("Sent with every message", "随每条消息发送")}>
+      <Section title={t("persona_and_memory_d57f6f")} note={t("sent_with_every_message_8a8601")}>
         <Document
           testID="bot-soul"
           filename="SOUL.md"
           value={form().soul}
           limit={form().docLimit}
-          hint={tr("What this bot is for and how it should work…", "这个 Bot 的用途与工作方式…")}
+          hint={t("what_this_bot_is_for_and_how_it_should_work_d0996b")}
           onChange={(soul) => set({ soul })}
         />
         <Document
@@ -147,7 +147,7 @@ function Editor(props: { initial: BotForm }) {
           filename="MEMORY.md"
           value={form().memory}
           limit={form().docLimit}
-          hint={tr("Durable facts and preferences for this bot…", "这个 Bot 需要长期记住的事实与偏好…")}
+          hint={t("durable_facts_and_preferences_for_this_bot_259745")}
           onChange={(memory) => set({ memory })}
         />
       </Section>

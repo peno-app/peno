@@ -1,3 +1,4 @@
+import { t } from "nsh/i18n";
 import { computed, effect, fontScale, Scroll, signal, Text, View, type ScrollRef } from "nsh";
 import { Button as BaseButton, Collapsible } from "nsh/base";
 import {
@@ -6,7 +7,6 @@ import {
   type RunRow,
   type TaskRow,
 } from "peno/native";
-import { tr } from "../../lib/i18n";
 import { live } from "../../lib/live";
 import { AutomationDialog } from "../editors/AutomationDialog";
 import { Button, EmptyState, Icon, IconButton, icons, PageHeader, Switch, ToolbarAction, type IconTone } from "../../ui";
@@ -22,7 +22,7 @@ function Notice(props: { message: string; onDismiss: () => void }) {
       <Text role="alert" accessibilityLiveRegion="assertive" class="min-w-0 flex-1 text-[13px] text-destructive">
         {props.message}
       </Text>
-      <IconButton testID="automations-notice-dismiss" label={tr("Dismiss", "关闭")} icon={icons.close} onPress={props.onDismiss} />
+      <IconButton testID="automations-notice-dismiss" label={t("dismiss_9171d3")} icon={icons.close} onPress={props.onDismiss} />
     </View>
   );
 }
@@ -61,11 +61,11 @@ function Run(props: { run: RunRow; first: boolean; stacked: boolean }) {
         <If when={props.run.hasSession}>
           <BaseButton
             testID={`automation-run-open-${props.run.id}`}
-            accessibilityLabel={tr("Open session", "打开会话")}
+            accessibilityLabel={t("open_session_cdd91f")}
             onPress={() => Automations.openSession(props.run.id)}
             class="flex-row items-center gap-1 rounded-lg px-2 py-1.5 hover:bg-foreground/6 active:opacity-70 focus-visible:outline-2 focus-visible:outline-ring"
           >
-            <Text class="text-[13px] font-medium text-foreground">{tr("Open session", "打开会话")}</Text>
+            <Text class="text-[13px] font-medium text-foreground">{t("open_session_cdd91f")}</Text>
             <Icon svg={icons.chevronRight} size={15} />
           </BaseButton>
         </If>
@@ -93,12 +93,12 @@ function History(props: { task: TaskRow; open: boolean; stacked: boolean; onTogg
       >
         <BaseButton
           testID={`automation-history-toggle-${props.task.id}`}
-          accessibilityLabel={tr("Run history", "运行记录")}
+          accessibilityLabel={t("run_history_f5272a")}
           expanded={props.open}
           onPress={props.onToggle}
           class="min-h-9 w-full flex-row items-center gap-2 rounded-lg px-2 hover:bg-foreground/6 active:opacity-70 focus-visible:outline-2 focus-visible:outline-ring"
         >
-          <Text class="flex-1 text-sm font-semibold text-foreground">{tr("Run history", "运行记录")}</Text>
+          <Text class="flex-1 text-sm font-semibold text-foreground">{t("run_history_f5272a")}</Text>
           <View class={`transition-transform motion-reduce:transition-none ${props.open ? "rotate-0" : "rotate-90"}`}>
             <Icon svg={icons.chevronRight} tone="muted-foreground" />
           </View>
@@ -144,22 +144,22 @@ function Task(props: { task: TaskRow; hidden: boolean; onEdit: () => void; onErr
               testID={`automation-run-${props.task.id}`}
               icon={props.task.running ? icons.signal : icons.play}
               spinning={props.task.running}
-              label={props.task.running ? tr("Running…", "运行中…") : tr("Run now", "立即运行")}
+              label={props.task.running ? t("running_9bb89e") : t("run_now_f2e95f")}
               disabled={props.task.running}
               onPress={() => void run()}
             />
             <Button testID={`automation-edit-${props.task.id}`} variant="outline" onPress={props.onEdit}>
-              {tr("Edit", "编辑")}
+              {t("edit_ef7c8b")}
             </Button>
             <IconButton
               testID={`automation-delete-${props.task.id}`}
-              label={`${tr("Delete automation", "删除定时任务")} ${props.task.name}`}
+              label={`${t("delete_automation_afdde8")} ${props.task.name}`}
               icon={icons.trash}
               onPress={() => Automations.confirmDelete(props.task.id)}
             />
             <Switch
               testID={`automation-enabled-${props.task.id}`}
-              label={`${props.task.name}: ${tr("Enabled", "启用")}`}
+              label={`${props.task.name}: ${t("enabled_dc984c")}`}
               checked={props.task.enabled}
               onChange={(next) => Automations.setEnabled(props.task.id, next)}
             />
@@ -190,12 +190,12 @@ function Page(props: { state: AutomationsState }) {
   const selected = () => props.state.selected ?? undefined;
   return (
     <View testID="automations-window" class="h-full w-full min-w-0 flex-1 bg-background" onLayout={(event) => width.set(event.bounds.size.width)}>
-      <PageHeader icon={icons.schedule} title={tr("Automations", "定时任务")}>
+      <PageHeader icon={icons.schedule} title={t("automations_6de151")}>
         <ToolbarAction
           testID="automation-new"
           icon={icons.plus}
-          label={tr("New automation…", "新建定时任务…")}
-          accessibilityLabel={tr("New Automation", "新建定时任务")}
+          label={t("new_automation_7b87d9")}
+          accessibilityLabel={t("new_automation_527061")}
           compact={width() < 380 * fontScale()}
           onPress={create}
         />
@@ -210,20 +210,17 @@ function Page(props: { state: AutomationsState }) {
                 testID="automations-empty"
                 iconTestID="automations-empty-icon"
                 icon={icons.schedule}
-                title={tr("No automations yet", "还没有定时任务")}
-                description={tr(
-                  "Schedule a prompt to run in a workspace, then open the session to review the result.",
-                  "在工作区中定时运行提示词，然后打开会话查看结果。",
-                )}
+                title={t("no_automations_yet_6a3a77")}
+                description={t("schedule_a_prompt_to_run_in_a_workspace_then_ope_e2f521")}
               >
-                <ToolbarAction testID="automation-empty-create" icon={icons.plus} label={tr("New automation…", "新建定时任务…")} primary onPress={create} />
+                <ToolbarAction testID="automation-empty-create" icon={icons.plus} label={t("new_automation_7b87d9")} primary onPress={create} />
               </EmptyState>
             }
           >
             <View class="w-full pt-10 pb-8">
               <View class="mb-6 w-full flex-row flex-wrap items-center justify-between gap-2">
                 <Text role="header" accessibilityLevel={2} class="text-[26px] font-semibold text-foreground">
-                  {tr("Scheduled tasks", "任务计划")}
+                  {t("scheduled_tasks_fb73f3")}
                 </Text>
                 <Text class="text-sm text-muted-foreground">{props.state.timezone}</Text>
               </View>

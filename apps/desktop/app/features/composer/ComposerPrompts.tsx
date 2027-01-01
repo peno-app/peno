@@ -1,3 +1,4 @@
+import { t } from "nsh/i18n";
 import { Scroll, signal, Text, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import {
@@ -5,7 +6,6 @@ import {
   type ComposerState,
   type PermissionPrompt,
 } from "peno/native";
-import { tr } from "../../lib/i18n";
 import { live } from "../../lib/live";
 import { Button, Icon, icons } from "../../ui";
 
@@ -29,16 +29,10 @@ export function ComposerReadOnlyCard() {
       <Icon svg={EYE_ICON} size={22} tone="muted-foreground" />
       <View class="min-w-0 flex-1 flex-col gap-1">
         <Text class="text-[15px] font-medium text-foreground">
-          {tr(
-            `${state()?.readOnlyName ?? ""} is unavailable`,
-            `${state()?.readOnlyName ?? ""} 不可用`,
-          )}
+          {t("name_is_unavailable_6083a0", { name: state()?.readOnlyName ?? "" })}
         </Text>
         <Text class="text-sm text-muted-foreground">
-          {tr(
-            "You can still read this session. Enable the agent to send a message.",
-            "你仍可阅读此会话。启用智能体后即可发送消息。",
-          )}
+          {t("you_can_still_read_this_session_enable_the_agent_c19454")}
         </Text>
       </View>
       <Button
@@ -46,7 +40,7 @@ export function ComposerReadOnlyCard() {
         variant="outline"
         onPress={() => ComposerBridge.openAgents()}
       >
-        {tr("Open agents…", "打开智能体设置…")}
+        {t("open_agents_467f7a")}
       </Button>
     </View>
   );
@@ -164,7 +158,7 @@ function QuestionPrompt(props: { prompt: PermissionPrompt }) {
                 variant="danger"
                 onPress={() => ComposerBridge.respondPermission("deny", [])}
               >
-                {tr("Deny", "拒绝")}
+                {t("deny_297ef0")}
               </Button>
             </View>
           </If>
@@ -177,7 +171,7 @@ function QuestionPrompt(props: { prompt: PermissionPrompt }) {
               variant="danger"
               onPress={() => ComposerBridge.respondPermission("deny", [])}
             >
-              {tr("Deny", "拒绝")}
+              {t("deny_297ef0")}
             </Button>
           </If>
           <View class="flex-1" />
@@ -193,8 +187,8 @@ function QuestionPrompt(props: { prompt: PermissionPrompt }) {
             }}
           >
             {submitCount() > 0
-              ? `${tr("Submit", "提交")} (${submitCount()})`
-              : tr("Submit", "提交")}
+              ? `${t("submit_55cf29")} (${submitCount()})`
+              : t("submit_55cf29")}
           </Button>
         </View>
       </If>
@@ -226,24 +220,24 @@ function ApprovalPrompt(props: { prompt: PermissionPrompt }) {
           variant="danger"
           onPress={() => ComposerBridge.respondPermission("deny", [])}
         >
-          {tr("Deny", "拒绝")}
+          {t("deny_297ef0")}
         </Button>
         <View class="flex-1" />
         <Button
           testID="permission-allow-session"
           variant="outline"
-          accessibilityLabel={tr("Always Allow for Session", "本次会话始终允许")}
+          accessibilityLabel={t("always_allow_for_session_5c0963")}
           onPress={() => ComposerBridge.respondPermission("allow-session", [])}
         >
-          {tr("Allow for session", "本次会话始终允许")}
+          {t("allow_for_session_b08283")}
         </Button>
         <Button
           testID="permission-allow-once"
           variant="primary"
-          accessibilityLabel={tr("Allow Once", "允许一次")}
+          accessibilityLabel={t("allow_once_080c04")}
           onPress={() => ComposerBridge.respondPermission("allow-once", [])}
         >
-          {tr("Allow once", "允许一次")}
+          {t("allow_once_02b9e9")}
         </Button>
       </View>
     </View>
@@ -260,8 +254,8 @@ export function ComposerPermissionBar() {
         role="alert"
         accessibilityLabel={
           prompt()?.kind === "question"
-            ? tr("Agent question", "智能体提问")
-            : tr("Approval required", "需要审批")
+            ? t("agent_question_d75d18")
+            : t("approval_required_3c1506")
         }
         accessibilityLiveRegion="assertive"
         class="w-full flex-col gap-5 rounded-[18px] border border-accent-line bg-card p-5"

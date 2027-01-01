@@ -1,8 +1,8 @@
+import { t } from "nsh/i18n";
 import { computed, effect, fontScale, Scroll, signal, Text, View, windowSize, type ScrollRef } from "nsh";
 import { Popover, Progress } from "nsh/base";
 import { titleBar } from "nsh/desktop";
 import { Usage, type UsageCard, type UsageState, type UsageWindow } from "peno/native";
-import { tr } from "../../lib/i18n";
 import { live } from "../../lib/live";
 import { Button, EmptyState, Icon, IconButton, icons, PageHeader, Switch, ToolbarAction } from "../../ui";
 
@@ -13,12 +13,12 @@ function ProvidersPanel(props: { state: UsageState; onClose: () => void }) {
   return (
     <View testID="usage-providers-panel" class="w-[326px] rounded-2xl border border-border bg-popover p-5 shadow-lg" style={{ maxWidth: Math.max(windowSize().width - 24, 0) }}>
       <View class="w-full flex-row items-center gap-2">
-        <Text role="header" class="flex-1 text-base font-semibold text-foreground">{tr("Usage providers", "用量智能体")}</Text>
+        <Text role="header" class="flex-1 text-base font-semibold text-foreground">{t("usage_providers_d1121a")}</Text>
         <Text testID="usage-providers-count" class="text-xs tabular-nums text-muted-foreground">{count()}</Text>
-        <IconButton testID="usage-providers-close" label={tr("Close", "关闭")} icon={icons.close} onPress={props.onClose} />
+        <IconButton testID="usage-providers-close" label={t("close_59a26f")} icon={icons.close} onPress={props.onClose} />
       </View>
       <Text class="mt-1 mb-3 text-sm text-muted-foreground">
-        {tr("Show limits for signed-in agents.", "显示已登录智能体的用量限额。")}
+        {t("show_limits_for_signed_in_agents_66dc46")}
       </Text>
       <Scroll class="w-full" style={{ maxHeight: Math.max(windowSize().height - 180, 64) }}>
         <Each of={props.state.providers} key={(item) => item.provider}>
@@ -29,7 +29,7 @@ function ProvidersPanel(props: { state: UsageState; onClose: () => void }) {
                 <Text class="min-w-0 flex-1 text-sm font-medium text-foreground">{item().name}</Text>
                 <Switch
                   testID={`usage-provider-toggle-${item().provider}`}
-                  label={`${item().name} ${item().enabled ? tr("On", "已开启") : tr("Off", "已关闭")}`}
+                  label={`${item().name} ${item().enabled ? t("on_e89148") : t("off_7046a1")}`}
                   checked={item().enabled}
                   onChange={(next) => Usage.setProviderEnabled(item().provider, next)}
                 />
@@ -67,7 +67,7 @@ function WindowUsage(props: { name: string; window: UsageWindow }) {
         <Text
           class={`tabular-nums font-medium ${props.window.percent === null || props.window.percent === undefined ? "text-sm text-foreground" : "text-xs text-muted-foreground"}`}
         >
-          {props.window.amount ?? tr("Usage unknown", "用量未知")}
+          {props.window.amount ?? t("usage_unknown_e933e7")}
         </Text>
       </If>
     </View>
@@ -105,7 +105,7 @@ function Refresh(props: { card: UsageCard }) {
   return (
     <IconButton
       testID={`usage-card-refresh-${props.card.provider}`}
-      label={`${tr("Refresh usage for", "刷新用量：")} ${props.card.name}`}
+      label={`${t("refresh_usage_for_fc38bc")} ${props.card.name}`}
       icon={icons.refresh}
       spinning={props.card.loading}
       disabled={props.card.loading}
@@ -176,12 +176,12 @@ function Card(props: { card: UsageCard; narrow: boolean }) {
           when={props.card.loading}
           else={
             <Text class="text-sm text-muted-foreground">
-              {tr("No usage limits are reported for this plan.", "此套餐未返回用量限额。")}
+              {t("no_usage_limits_are_reported_for_this_plan_898df8")}
             </Text>
           }
         >
           <Text testID="usage-loading" class="text-sm text-muted-foreground">
-            {tr("Loading usage…", "正在读取用量…")}
+            {t("loading_usage_54ba81")}
           </Text>
         </If>
       </If>
@@ -192,11 +192,11 @@ function Card(props: { card: UsageCard; narrow: boolean }) {
             <View class="min-w-0 flex-1">
               <Text role="alert" class="text-[13px] text-destructive">{error()}</Text>
               <If when={!empty()}>
-                <Text class="text-xs text-muted-foreground">{tr("Showing the last known values.", "显示上次获取的用量。")}</Text>
+                <Text class="text-xs text-muted-foreground">{t("showing_the_last_known_values_fe2c6f")}</Text>
               </If>
             </View>
             <Button testID="usage-retry" variant="ghost" onPress={() => Usage.refresh(provider())}>
-              {tr("Retry", "重试")}
+              {t("retry_56a418")}
             </Button>
           </View>
         )}
@@ -213,18 +213,18 @@ function Table(props: { state: UsageState }) {
     <View testID="usage-content" class="w-full pt-10 pb-8" onLayout={(event) => width.set(event.bounds.size.width)}>
       <View class="w-full flex-row flex-wrap items-center justify-between gap-2">
         <Text role="header" accessibilityLevel={2} class="text-[26px] font-semibold text-foreground">
-          {tr("Plan usage", "套餐用量")}
+          {t("plan_usage_efd8a6")}
         </Text>
         <Text class="text-sm text-muted-foreground">{props.state.updated}</Text>
       </View>
-      <View testID="usage-table" role="table" accessibilityLabel={tr("Plan usage", "套餐用量")} class="mt-6 w-full">
+      <View testID="usage-table" role="table" accessibilityLabel={t("plan_usage_efd8a6")} class="mt-6 w-full">
         <If when={!narrow()}>
           <View class="w-full min-h-[46px] flex-row items-center border-b border-border">
-            <View class={PROVIDER}>{head(tr("Provider", "智能体"))}</View>
-            <View class={LIMIT}>{head(tr("Limit", "限额"))}</View>
-            <View class="flex-1">{head(tr("Used", "已用"))}</View>
+            <View class={PROVIDER}>{head(t("provider_b75db6"))}</View>
+            <View class={LIMIT}>{head(t("limit_27b2b7"))}</View>
+            <View class="flex-1">{head(t("used_756891"))}</View>
             <View class={RESET}>
-              <Text class="text-right text-[13px] font-medium text-muted-foreground">{tr("Resets in", "距离重置")}</Text>
+              <Text class="text-right text-[13px] font-medium text-muted-foreground">{t("resets_in_14a6e7")}</Text>
             </View>
             <View class={ACTION} />
           </View>
@@ -243,20 +243,17 @@ function NoUsage(props: { state: UsageState; onChoose: () => void }) {
     <EmptyState
       iconTestID="usage-empty-icon"
       icon={icons.usage}
-      title={tr("No usage data", "暂无用量数据")}
+      title={t("no_usage_data_fc6a09")}
       description={
         none()
-          ? tr("No agents are selected for usage.", "未选择需要展示用量的智能体。")
-          : tr(
-              "Choose which signed-in agents to track. Your credentials stay on this computer.",
-              "选择需要查看用量的已登录智能体。登录凭据仅保存在本机。",
-            )
+          ? t("no_agents_are_selected_for_usage_07ddcc")
+          : t("choose_which_signed_in_agents_to_track_your_cred_d28ed3")
       }
     >
-      <ToolbarAction testID="usage-empty-choose" icon={icons.providers} label={tr("Choose agents…", "选择智能体…")} primary onPress={props.onChoose} />
+      <ToolbarAction testID="usage-empty-choose" icon={icons.providers} label={t("choose_agents_e10854")} primary onPress={props.onChoose} />
       <If when={!none()}>
         <Button testID="usage-empty-refresh" variant="outline" onPress={() => Usage.refreshAll()}>
-          {tr("Refresh", "刷新")}
+          {t("refresh_7e2ac5")}
         </Button>
       </If>
     </EmptyState>
@@ -280,7 +277,7 @@ function Page(props: { state: UsageState }) {
       class="h-full w-full min-w-0 flex-1 bg-background"
       onLayout={(event) => width.set(event.bounds.size.width)}
     >
-      <PageHeader icon={icons.usage} title={tr("Usage", "用量")}>
+      <PageHeader icon={icons.usage} title={t("usage_ecb668")}>
           <Popover
             testID="usage-providers-popover"
             open={providersOpen()}
@@ -293,8 +290,8 @@ function Page(props: { state: UsageState }) {
               <ToolbarAction
                 testID="usage-providers"
                 icon={icons.providers}
-                label={tr("Providers", "智能体")}
-                accessibilityLabel={`${tr("Usage providers", "用量智能体")} (${enabled()}/${props.state.providers.length})`}
+                label={t("providers_5fe36c")}
+                accessibilityLabel={`${t("usage_providers_d1121a")} (${enabled()}/${props.state.providers.length})`}
                 compact={compact()}
                 expanded={providersOpen()}
               />
@@ -305,8 +302,8 @@ function Page(props: { state: UsageState }) {
           <ToolbarAction
             testID="usage-refresh"
             icon={icons.refresh}
-            label={tr("Refresh all", "全部刷新")}
-            accessibilityLabel={tr("Refresh all usage", "刷新全部用量")}
+            label={t("refresh_all_09d71f")}
+            accessibilityLabel={t("refresh_all_usage_7cc7e5")}
             compact={compact()}
             busy={props.state.refreshing}
             disabled={props.state.refreshing}
@@ -324,7 +321,7 @@ function Page(props: { state: UsageState }) {
                 else={<NoUsage state={props.state} onChoose={() => providersOpen.set(true)} />}
               >
                 <Text testID="usage-discovering" role="status" class="pt-10 text-sm text-muted-foreground">
-                  {tr("Loading usage…", "正在读取用量…")}
+                  {t("loading_usage_54ba81")}
                 </Text>
               </If>
             }
