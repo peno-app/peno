@@ -8,6 +8,8 @@ export function Row(props: {
   testID: string;
   label: string;
   selected?: boolean;
+  /** Draws the eye to a row that is not selected. */
+  highlighted?: boolean;
   onPress: () => void;
   children: JSX.Element;
 }) {
@@ -18,7 +20,7 @@ export function Row(props: {
       accessibilityState={{ selected: props.selected ?? false }}
       onPress={() => props.onPress()}
       class={`h-9 w-full flex-row items-center gap-2 rounded-[10px] px-2.5 transition-colors motion-reduce:transition-none active:bg-foreground/12 focus-visible:outline-2 focus-visible:outline-ring ${
-        props.selected ? "bg-sidebar-accent" : "hover:bg-foreground/6"
+        props.selected ? "bg-sidebar-accent" : props.highlighted ? "bg-secondary" : "hover:bg-foreground/6"
       }`}
       style={{ borderCurve: "continuous" }}
     >

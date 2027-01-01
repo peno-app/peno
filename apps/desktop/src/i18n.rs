@@ -82,16 +82,6 @@ pub(crate) fn use_default_model() -> String {
     tr("Use default model", "使用默认模型")
 }
 
-pub(crate) fn search_result_count(count: usize) -> String {
-    if chinese() {
-        format!("{count} 条结果")
-    } else if count == 1 {
-        "1 result".to_owned()
-    } else {
-        format!("{count} results")
-    }
-}
-
 /// Platform-appropriate label for revealing a workspace folder in the
 /// system file manager: (English, Chinese).
 pub fn reveal_label_en_zh(os: Option<Os>) -> (&'static str, &'static str) {

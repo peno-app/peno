@@ -17,7 +17,7 @@ mod tokens;
 
 pub(crate) use button::{Button, ButtonTone, ControlSize, IconButton, IconButtonTone};
 pub(crate) use option_row::OptionRow;
-pub(crate) use row::{RowButton, RowTone};
+pub(crate) use row::RowButton;
 pub(crate) use segmented::{SegmentedOption, segmented_control};
 pub(crate) use select::{SelectSize, SelectTriggerTone, app_select, select_trigger};
 pub(crate) use switch::switch_control;

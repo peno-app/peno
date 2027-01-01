@@ -1,11 +1,12 @@
 import { effect, signal, Text, View, windowSize, type InputRef } from "nsh";
 import { Input } from "nsh/base";
 import { titleBar } from "nsh/desktop";
-import { SessionTree, Sidebar, type DirectoryState } from "peno/native";
+import { Sidebar, type DirectoryState } from "peno/native";
 import { tr } from "../../lib/i18n";
 import { live } from "../../lib/live";
 import { Icon, IconButton, icons } from "../../ui";
 import { AutomationList, BotList, UsageList } from "./lists";
+import { SessionTree } from "./SessionTree";
 
 const directory = live<DirectoryState>(() => Sidebar.state());
 
@@ -145,7 +146,7 @@ function Pane(props: { state: DirectoryState }) {
       <Search page={page()} value={query()} focus={props.state.focusSearch} onChange={(value) => queries[page()].set(value)} />
       {/* The session tree stays mounted so switching pages keeps its place. */}
       <View class={`min-h-0 w-full flex-1 ${page() === "sessions" ? "" : "hidden"}`}>
-        <SessionTree query={queries.sessions()} onClearQuery={() => queries.sessions.set("")} class="flex-1" />
+        <SessionTree query={queries.sessions()} onClear={() => queries.sessions.set("")} />
       </View>
       <If when={page() === "schedule"}>
         <AutomationList state={props.state} query={needle()} onClear={clear} />

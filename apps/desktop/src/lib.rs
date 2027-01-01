@@ -24,7 +24,7 @@ fn native(registry: &mut Registry) {
     registry
         .register::<ui::DefaultConfigPicker>()
         .register::<ui::WorkspaceDropZone>()
-        .register::<ui::SessionTree>()
+        .register::<ui::SidebarDropPreview>()
         .register::<ui::ChatPane>()
         .register::<ui::AutomationEditor>()
         .register::<ui::DropPreview>()

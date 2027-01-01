@@ -11,12 +11,6 @@ use super::tokens::{
     BUTTON_DISABLED_OPACITY, RADIUS_LG, RADIUS_SM, SURFACE_HOVER_ALPHA, feedback_ms,
 };
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum RowTone {
-    Default,
-    Sidebar,
-}
-
 type LabelFn = Rc<dyn Fn() -> String>;
 type BoolFn = Rc<dyn Fn() -> bool>;
 type ActionFn = Rc<dyn Fn()>;
@@ -25,10 +19,8 @@ type MouseMoveFn = Rc<dyn Fn(&MouseEvent)>;
 pub(crate) struct RowButton {
     test_id: Option<String>,
     label: LabelFn,
-    tone: RowTone,
     size: ControlSize,
     selected: Option<BoolFn>,
-    highlighted: Option<BoolFn>,
     expanded: Option<BoolFn>,
     dimmed: Option<BoolFn>,
     on_press: Option<ActionFn>,
@@ -42,10 +34,8 @@ impl RowButton {
         Self {
             test_id: None,
             label: Rc::new(label),
-            tone: RowTone::Default,
             size: ControlSize::Md,
             selected: None,
-            highlighted: None,
             expanded: None,
             dimmed: None,
             on_press: None,
@@ -53,11 +43,6 @@ impl RowButton {
             role: None,
             children: Vec::new(),
         }
-    }
-
-    pub(crate) fn tone(mut self, tone: RowTone) -> Self {
-        self.tone = tone;
-        self
     }
 
     pub(crate) fn size(mut self, size: ControlSize) -> Self {
@@ -72,11 +57,6 @@ impl RowButton {
 
     pub(crate) fn selected(mut self, selected: impl Fn() -> bool + 'static) -> Self {
         self.selected = Some(Rc::new(selected));
-        self
-    }
-
-    pub(crate) fn highlighted(mut self, highlighted: impl Fn() -> bool + 'static) -> Self {
-        self.highlighted = Some(Rc::new(highlighted));
         self
     }
 
@@ -123,10 +103,8 @@ impl RowButton {
             ControlSize::Md => RADIUS_SM,
             ControlSize::Lg => RADIUS_LG,
         };
-        let tone = self.tone;
         let label = self.label;
         let selected = self.selected.unwrap_or_else(|| Rc::new(|| false));
-        let highlighted = self.highlighted.unwrap_or_else(|| Rc::new(|| false));
         let dimmed = self.dimmed.unwrap_or_else(|| Rc::new(|| false));
         let on_press = self.on_press.unwrap_or_else(|| Rc::new(|| {}));
 
@@ -134,12 +112,7 @@ impl RowButton {
         let hover_dimmed = dimmed.clone();
         let background = move |hover: bool| {
             if selected() {
-                match tone {
-                    RowTone::Default => theme().accent,
-                    RowTone::Sidebar => theme().sidebar_accent,
-                }
-            } else if highlighted() {
-                theme().secondary
+                theme().accent
             } else if hover && !hover_dimmed() {
                 theme().foreground.opacity(SURFACE_HOVER_ALPHA)
             } else {
