@@ -5,6 +5,7 @@ import {
   type DesktopCardView,
   type DevicesState,
 } from "peno-mobile/native";
+import { t } from "nsh/i18n";
 import { live } from "../../lib/live";
 import { VoiceLanguageSheetScreen } from "./VoiceLanguageSheet";
 import {
@@ -287,12 +288,12 @@ export function DevicesScreen() {
       <View class="w-full flex-1 max-w-[620px]">
         <Scroll testID="devices-scroll" class="flex-1 w-full" keyboardDismissMode="on-drag">
           <View class="w-full gap-6 pt-6 pb-[calc(env(safe-area-inset-bottom)+24px)] pl-[calc(env(safe-area-inset-left)+18px)] pr-[calc(env(safe-area-inset-right)+18px)]">
-            <SettingsGroup title={current()?.thisPhone ?? "This phone"}>
+            <SettingsGroup title={current()?.thisPhone ?? t("this_phone_7b9e12")}>
               <If when={current()}>
                 {() => <DeviceNameRow current={current as Accessor<DevicesState>} />}
               </If>
             </SettingsGroup>
-            <SettingsGroup title={current()?.pairedComputers ?? "Paired computers"}>
+            <SettingsGroup title={current()?.pairedComputers ?? t("paired_computers_1e6b7d")}>
               <Each of={current()?.desktops ?? []} key={(desktop) => desktop.id}>
                 {(desktop) => <DesktopCard desktop={desktop} />}
               </Each>
@@ -313,7 +314,7 @@ export function DevicesScreen() {
             </SettingsGroup>
             <View class="w-full gap-3">
               <SettingsGroup
-                title={current()?.approvalNotifications ?? "Approval notifications"}
+                title={current()?.approvalNotifications ?? t("approval_notifications_c4e2a1")}
               >
                 <If when={current()}>
                   {() => <NotificationRows current={current as Accessor<DevicesState>} />}
@@ -329,7 +330,7 @@ export function DevicesScreen() {
             <If when={current()}>
               {() => <VoiceLanguageRow current={current as Accessor<DevicesState>} />}
             </If>
-            <SettingsGroup title={current()?.aboutTitle ?? "About"}>
+            <SettingsGroup title={current()?.aboutTitle ?? t("about_b9c1f4")}>
               <If when={current()}>
                 {() => <AboutRows current={current as Accessor<DevicesState>} />}
               </If>

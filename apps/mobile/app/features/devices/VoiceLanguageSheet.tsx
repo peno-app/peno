@@ -2,6 +2,7 @@ import { Image, Scroll, Text, View } from "nsh";
 import { Radio, RadioGroup, Sheet } from "nsh/base";
 import { Devices, type DevicesState } from "peno-mobile/native";
 import { INK_TONE, iconData } from "../../lib/icons";
+import { t } from "nsh/i18n";
 import { live } from "../../lib/live";
 
 const state = live<DevicesState>(() => Devices.state());
@@ -12,7 +13,7 @@ const SHEET =
 /** The speech-recognition language sheet over the Rust speech preferences. */
 export function VoiceLanguageSheetScreen() {
   const current = () => state();
-  const title = () => current()?.voiceLanguageTitle ?? "Speech language";
+  const title = () => current()?.voiceLanguageTitle ?? t("speech_language_4a7f30");
   return (
     <Sheet
       testID="voice-lang-menu"
@@ -33,7 +34,7 @@ export function VoiceLanguageSheetScreen() {
           <View
             testID="voice-lang-close"
             role="button"
-            accessibilityLabel={current()?.voiceLanguageCloseLabel ?? "Close"}
+            accessibilityLabel={current()?.voiceLanguageCloseLabel ?? t("close_59a26f")}
             onPress={() => void Devices.setVoiceLanguageSheetOpen(false)}
             class="size-[34px] items-center justify-center rounded-full bg-muted active:opacity-80"
           >

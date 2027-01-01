@@ -8,6 +8,7 @@ import {
   type PairingState,
 } from "peno-mobile/native";
 import logo from "../../../assets/logo.png";
+import { t } from "nsh/i18n";
 import { live } from "../../lib/live";
 import {
   ACCENT_TONE,
@@ -134,7 +135,7 @@ function InvitationForm(props: { current: Accessor<PairingState> }) {
                 <View
                   testID="chat-clear"
                   role="button"
-                  accessibilityLabel="Clear pairing code"
+                  accessibilityLabel={t("clear_pairing_code_8f1c20")}
                   class="size-10 items-center justify-center rounded-xl"
                   onPress={() => Pairing.clearInvitation()}
                 >

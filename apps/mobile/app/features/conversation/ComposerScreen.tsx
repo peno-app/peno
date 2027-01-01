@@ -8,6 +8,7 @@ import {
   ComposerRecordingStatus,
   type ComposerState,
 } from "peno-mobile/native";
+import { t } from "nsh/i18n";
 import { live } from "../../lib/live";
 import {
   BUTTON_TONE,
@@ -53,7 +54,7 @@ export function ComposerScreen() {
   const actionEnabled = () => current()?.actionEnabled === true;
   const actionLabel = () => {
     const s = current();
-    if (!s) return "Voice input";
+    if (!s) return t("voice_input_3c5d88");
     switch (s.action) {
       case "stop":
         return s.stopLabel;
@@ -91,7 +92,7 @@ export function ComposerScreen() {
             <Input
               ref={input}
               testID="chat-input"
-              accessibilityLabel={current()?.messageLabel ?? "Message"}
+              accessibilityLabel={current()?.messageLabel ?? t("message_2c81e4")}
               placeholder={current()?.placeholder ?? "Message…"}
               value={current()?.draft ?? ""}
               multiline
@@ -140,7 +141,7 @@ export function ComposerScreen() {
                     <View
                       testID="chat-attach"
                       role="button"
-                      accessibilityLabel={current()?.attachLabel ?? "Attach files and images"}
+                      accessibilityLabel={current()?.attachLabel ?? t("attach_files_and_images_5d3a91")}
                       class="size-12 flex-none items-center justify-center rounded-full"
                       classList={{
                         "bg-muted": current()?.attachOpen === true,
