@@ -17,6 +17,7 @@ mod notices;
 mod pairing;
 mod sheets;
 mod timeline;
+mod usage;
 
 /// The one client of this surface, shared by TSX modules and the Rust screens
 /// not yet ported. It lives in its own root so no screen owns it.
@@ -155,12 +156,6 @@ impl MobileShell {
     }
 }
 
-/// The home screen's content, rendered inside the TSX page.
-#[component]
-pub fn HomeContent() -> impl IntoElement {
-    chat().home_content()
-}
-
 /// The conversation header's title and status view.
 #[component]
 pub fn ConversationHeaderTitle() -> impl IntoElement {
@@ -179,6 +174,12 @@ pub fn ScanHost() -> impl IntoElement {
     chat().scan_overlay()
 }
 
+/// The home screen's content, rendered inside the TSX page.
+#[component]
+pub fn HomeContent() -> impl IntoElement {
+    chat().home_content()
+}
+
 /// Registers the TSX-facing modules and native hosts.
 pub(crate) fn register(registry: &mut Registry) {
     registry
@@ -187,9 +188,8 @@ pub(crate) fn register(registry: &mut Registry) {
         .module::<add_desktop::AddDesktop>()
         .module::<pairing::Pairing>()
         .module::<home::Home>()
+        .module::<usage::Usage>()
         .register::<HomeContent>()
-        .register::<home::HomeUsageCarousel>()
-        .register::<home::HomeUsageDetailSheet>()
         .register::<home::HomeWorkspaceSettingsSheet>()
         .register::<home::HomeEmptyIllustration>()
         .register::<pairing::PairingArt>()

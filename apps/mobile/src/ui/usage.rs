@@ -1,5 +1,6 @@
 //! Compact Home quota meters and flat, scrollable usage details.
 use super::*;
+use crate::chat::usage::Reading;
 use nsh_base::progress;
 use probe::app::QuotaStatus;
 
@@ -51,12 +52,6 @@ pub(crate) fn usage_bar(value: u8, compact: bool, label: String) -> impl IntoEle
                 .overflow_hidden()
         })
         .indicator_style(move |s| s.h_full().rounded_full().bg(tone))
-}
-
-#[derive(Clone, PartialEq)]
-pub(crate) enum Reading {
-    Percent(u8),
-    Balance(String),
 }
 
 pub(crate) fn usage_chip(

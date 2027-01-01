@@ -50,7 +50,7 @@ use preview::{AttachmentView, Previews};
 mod rows;
 mod skills;
 mod state;
-mod usage;
+pub(crate) mod usage;
 mod voice;
 mod workspace_icons;
 mod workspace_settings;
@@ -310,6 +310,7 @@ pub(super) struct Chat {
     pending_usage: Signal<Vec<String>>,
     visible_quotas: Memo<Vec<ProviderQuota>>,
     usage_sheet: Signal<Option<String>>,
+    usage_clock: Signal<u64>,
     usage_timeout_task: Stored<Option<Spawned<()>>>,
     parked_files: Stored<HashMap<String, HashMap<u64, Vec<DraftAttachment>>>>,
     push_token: Signal<String>,
@@ -431,6 +432,7 @@ impl Chat {
             pending_usage,
             visible_quotas: usage::visible_quotas(quotas, pending_usage),
             usage_sheet: signal(None),
+            usage_clock: signal(usage::now_ms()),
             usage_timeout_task: stored(None),
             parked_files: stored(HashMap::new()),
             previews,

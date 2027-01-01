@@ -549,18 +549,6 @@ fn find_session(chat: Chat, id: u64) -> Option<(u64, Session)> {
     })
 }
 
-/// The native usage carousel, mounted above the TSX Home screen.
-#[component]
-pub fn HomeUsageCarousel() -> impl IntoElement {
-    chat().usage_carousel()
-}
-
-/// The native usage-detail sheet, mounted above the TSX Home screen.
-#[component]
-pub fn HomeUsageDetailSheet() -> impl IntoElement {
-    chat().usage_detail_sheet()
-}
-
 /// The native workspace settings sheet, mounted above the TSX Home screen.
 #[component]
 pub fn HomeWorkspaceSettingsSheet() -> impl IntoElement {

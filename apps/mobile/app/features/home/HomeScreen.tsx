@@ -3,8 +3,6 @@ import { ContextMenu, Input, MenuItem, MenuSeparator } from "nsh/base";
 import {
   Home,
   HomeEmptyIllustration,
-  HomeUsageCarousel,
-  HomeUsageDetailSheet,
   HomeWorkspaceSettingsSheet,
   type EmptyStateView,
   type HomeState,
@@ -12,6 +10,7 @@ import {
   type WorkspaceGroupView,
 } from "peno-mobile/native";
 import { live } from "../../lib/live";
+import { UsageCarousel, UsageDetailSheet } from "./UsageScreen";
 import {
   ACCENT_TONE,
   DANGER_TONE,
@@ -576,7 +575,7 @@ function Directory(props: { current: Current }) {
           <If when={current()?.showUsageCarousel}>
             {() => (
               <View class="w-full px-[18px]">
-                <HomeUsageCarousel />
+                <UsageCarousel />
               </View>
             )}
           </If>
@@ -618,9 +617,7 @@ function Directory(props: { current: Current }) {
           </View>
         )}
       </If>
-      <If when={current()?.showUsageDetail}>
-        {() => <HomeUsageDetailSheet />}
-      </If>
+      <UsageDetailSheet />
       <If when={current()?.showWorkspaceSettings}>
         {() => <HomeWorkspaceSettingsSheet />}
       </If>

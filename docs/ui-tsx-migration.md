@@ -717,6 +717,13 @@ scan, connect, SAS confirmation, cancel and close). The offline invitation form 
 Rust `add_desktop_sheet()` / `add_desktop_page()` and the `AddDesktopSheet` slot are gated
 `#[cfg(test)]`.
 
+The **Home usage carousel and detail sheet** are now `apps/mobile/app/features/home/UsageScreen.tsx`
+over `src/chat/bridge/usage.rs` (`Usage.state()` + `refresh_all`, `refresh_provider`, `open_detail`,
+`close_detail`). Rust computes chip readings, quota windows, reset/relative labels and provider SVG
+marks, and caches a clock signal so relative labels stay fresh; TSX renders the horizontal chip
+strip, `Progress` meters and the detail `Sheet`. The `HomeUsageCarousel` / `HomeUsageDetailSheet`
+native slots are removed; a bridge unit test covers the chip/window/detail DTO projection.
+
 ---
 
 ## 8. Testing and verification strategy
