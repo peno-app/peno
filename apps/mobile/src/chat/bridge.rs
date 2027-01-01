@@ -8,6 +8,7 @@
 use super::*;
 use nsh_core::element::{Registry, computed, create_root, global};
 
+mod add_desktop;
 mod composer;
 mod conversation;
 mod devices;
@@ -183,6 +184,7 @@ pub(crate) fn register(registry: &mut Registry) {
     registry
         .module::<MobileShell>()
         .module::<devices::Devices>()
+        .module::<add_desktop::AddDesktop>()
         .module::<pairing::Pairing>()
         .module::<home::Home>()
         .register::<HomeContent>()
@@ -195,7 +197,6 @@ pub(crate) fn register(registry: &mut Registry) {
         .register::<pairing::PairingProgress>()
         .register::<ConversationHeaderTitle>()
         .register::<ConversationHeaderRight>()
-        .register::<devices::AddDesktopSheet>()
         .register::<ScanHost>();
     conversation::register(registry);
     composer::register(registry);

@@ -394,9 +394,3 @@ impl Devices {
         ));
     }
 }
-
-/// The Rust Add desktop sheet, mounted beside the TSX devices screen.
-#[component]
-pub fn AddDesktopSheet() -> impl IntoElement {
-    chat().add_desktop_sheet()
-}

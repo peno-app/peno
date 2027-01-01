@@ -799,6 +799,7 @@ impl Chat {
         dismiss_keyboard();
         self.add_invitation.set(String::new());
         self.add_error.set(String::new());
+        self.add_code.set(String::new());
         self.add_phase.set(Phase::Offline);
         self.add_open.set(true);
     }
@@ -813,11 +814,12 @@ impl Chat {
         self.add_invitation.set(String::new());
     }
 
-    fn stop_add_attempt(self) {
+    pub(super) fn stop_add_attempt(self) {
         if let Some(tx) = self.add_cancel.replace(None) {
             let _ = tx.send(());
         }
         self.add_approval.replace(None);
+        self.add_code.set(String::new());
         self.add_phase.set(Phase::Offline);
     }
 
@@ -847,6 +849,7 @@ impl Chat {
         let token = self.devices.with_untracked(|d| d.relay_token(&relay));
         self.add_invitation.set(String::new());
         self.add_error.set(String::new());
+        self.add_code.set(String::new());
         self.add_phase.set(Phase::Connecting);
         let (cancel, mut stop) = oneshot::channel();
         self.add_cancel.replace(Some(cancel));
@@ -891,6 +894,7 @@ impl Chat {
         self.drive(Some(link), credentials, &mut stop).await;
     }
 
+    #[cfg(test)]
     pub(super) fn add_desktop_sheet(self) -> impl IntoElement {
         let presentation = if nsh_core::element::os() == Os::Ios {
             ModalPresentation::PageSheet
@@ -917,6 +921,7 @@ impl Chat {
         })
     }
 
+    #[cfg(test)]
     fn add_desktop_page(self) -> NavPage {
         header_style(
             nav_page()

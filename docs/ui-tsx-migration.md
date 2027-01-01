@@ -709,6 +709,14 @@ obeys `reduceMotion()`. Superseded Rust `recording_status()` / `recording_action
 `ComposerRecordingStatus` / `ComposerRecordingActions` slots are deleted (`#[cfg(test)]` on the
 Rust layout helpers).
 
+The **Add desktop sheet** is now `apps/mobile/app/features/devices/AddDesktopSheet.tsx` over
+`src/chat/bridge/add_desktop.rs` (`AddDesktop.state()` + commands for invitation editing, paste,
+scan, connect, SAS confirmation, cancel and close). The offline invitation form is shared with
+`PairingScreen.tsx` through `app/features/pairing/InvitationForm.tsx`; TSX renders the modal
+`Dialog`, header and SAS progress view, with `PairingArt` kept as a thin native slot. Superseded
+Rust `add_desktop_sheet()` / `add_desktop_page()` and the `AddDesktopSheet` slot are gated
+`#[cfg(test)]`.
+
 ---
 
 ## 8. Testing and verification strategy

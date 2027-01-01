@@ -24,6 +24,8 @@ pub struct PairingState {
     pub failed: bool,
     /// The "How to pair" guide is expanded.
     pub guide_open: bool,
+    /// Whether the pairing artwork is visible.
+    pub art_visible: bool,
     /// Compact layout for short screens, large type or an open keyboard.
     pub compact: bool,
     /// Horizontal padding of the pairing form.
@@ -81,6 +83,7 @@ pub(in super::super) fn state() -> PairingState {
         invitation,
         error,
         guide_open: chat.pairing_guide_open.get(),
+        art_visible: !chat.pairing_guide_open.get() && keyboard_height() == px(0.),
         compact,
         form_padding: if compact {
             16

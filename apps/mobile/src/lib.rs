@@ -11,7 +11,9 @@ use peno_link as probe;
 use std::time::Duration;
 
 use i18n::tr;
-use nsh_base::{button, nav_page, nav_stack};
+use nsh_base::button;
+#[cfg(test)]
+use nsh_base::{nav_page, nav_stack};
 use nsh_core::element::{AutoFill, ImageSrc, Tokens, input, svg};
 use nsh_core::prelude::*;
 use probe::Failure;
@@ -97,6 +99,7 @@ pub(crate) fn route_key(route: &Route) -> u8 {
     }
 }
 
+#[cfg(test)]
 fn header_style(page: NavPage) -> NavPage {
     page.header_style_with(|s| s.bg(PAPER).text_color(INK).tint_color(INK))
 }

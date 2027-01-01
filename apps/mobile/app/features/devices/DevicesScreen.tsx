@@ -1,12 +1,8 @@
 import { Image, Scroll, Text, View, type Accessor, type JSX } from "nsh";
-import {
-  AddDesktopSheet,
-  Devices,
-  type DesktopCardView,
-  type DevicesState,
-} from "peno-mobile/native";
+import { Devices, type DesktopCardView, type DevicesState } from "peno-mobile/native";
 import { t } from "nsh/i18n";
 import { live } from "../../lib/live";
+import { AddDesktopSheet } from "./AddDesktopSheet";
 import { VoiceLanguageSheetScreen } from "./VoiceLanguageSheet";
 import {
   ACCENT_TONE,

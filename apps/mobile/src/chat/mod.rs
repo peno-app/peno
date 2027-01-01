@@ -12,12 +12,14 @@ use crate::ui::icon;
 #[cfg(test)]
 use crate::ui::sessions::ICON_PLUS;
 #[cfg(test)]
+use nsh_base::dialog;
+#[cfg(test)]
 use nsh_base::text_view::{MarkdownOptions, TextViewCodeAction};
-use nsh_base::{
-    AlertDialogInput, MenuPresentation, SheetEvent, alert_dialog, collapsible, dialog, menu,
-};
+use nsh_base::{AlertDialogInput, MenuPresentation, SheetEvent, alert_dialog, collapsible, menu};
+#[cfg(test)]
 use nsh_core::HeaderSystemItem;
 use nsh_core::notifications::{Notification, NotificationPermission};
+#[cfg(test)]
 use nsh_core::platform::Os;
 use nsh_core::storage::Storage;
 use probe::{
@@ -293,6 +295,7 @@ pub(super) struct Chat {
     add_error: Signal<String>,
     add_phase: Signal<Phase>,
     add_invitation: Signal<String>,
+    add_code: Signal<String>,
     scan: crate::scan::ScanSheet,
     add_approval: Stored<Option<oneshot::Sender<()>>>,
     add_cancel: Stored<Option<oneshot::Sender<()>>>,
@@ -406,6 +409,7 @@ impl Chat {
             add_error: signal(String::new()),
             add_phase: signal(Phase::Offline),
             add_invitation: signal(String::new()),
+            add_code: signal(String::new()),
             scan: crate::scan::ScanSheet::new(move |invitation, target| {
                 if let Some(chat) = self_slot.with(|slot| *slot) {
                     match target {
