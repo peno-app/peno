@@ -1,5 +1,7 @@
 //! Reading-surface disclosures for process summaries and individual steps.
+#[cfg(test)]
 use super::*;
+#[cfg(test)]
 use nsh_base::ButtonElement;
 #[cfg(test)]
 use nsh_base::collapsible;
@@ -82,6 +84,7 @@ pub(crate) fn preview_step(label: impl Fn() -> String + 'static) -> impl IntoEle
 }
 
 /// Compact chat actions share the app's focus, motion and disabled treatments.
+#[cfg(test)]
 pub(crate) fn chat_button(id: &str) -> ButtonElement {
     row_control(id).min_w_12().rounded_xl()
 }

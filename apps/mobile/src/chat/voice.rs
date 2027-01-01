@@ -1,6 +1,6 @@
 //! Voice input (dictation) into the message composer, built on `nsh-extra`'s
-//! `speech` module. The native input remains mounted between a recording
-//! status and the two actions throughout dictation.
+//! `speech` module. The TSX composer renders the recording status and actions
+//! from `Composer.state()`; this module owns dictation state and transcript insertion.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -70,6 +70,7 @@ impl Chat {
         )
     }
 
+    #[cfg(test)]
     pub(super) fn recording_status(self) -> impl IntoElement {
         when(self.voice.active, move || {
             view()
@@ -126,6 +127,7 @@ impl Chat {
         })
     }
 
+    #[cfg(test)]
     pub(super) fn recording_actions(self) -> impl IntoElement {
         when(self.voice.active, move || {
             view()

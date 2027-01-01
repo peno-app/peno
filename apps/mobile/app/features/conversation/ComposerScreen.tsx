@@ -1,11 +1,19 @@
-import { Image, View, effect, signal, type InputRef } from "nsh";
+import {
+  Image,
+  Text,
+  View,
+  createMotion,
+  effect,
+  reduceMotion,
+  signal,
+  type Accessor,
+  type InputRef,
+} from "nsh";
 import { Input } from "nsh/base";
 import {
   Composer,
   ComposerPills,
   ComposerPickerPanel,
-  ComposerRecordingActions,
-  ComposerRecordingStatus,
   type ComposerState,
 } from "peno-mobile/native";
 import { t } from "nsh/i18n";
@@ -18,6 +26,76 @@ import {
 } from "../../lib/icons";
 
 const state = live<ComposerState>(() => Composer.state());
+
+const WAVE_HEIGHTS = [6, 14, 21, 10, 17, 8];
+
+function WaveBar(props: { height: number; index: number }) {
+  const wave = createMotion();
+  if (!reduceMotion()) {
+    void wave.play({
+      duration: 920,
+      easing: "easeInOut",
+      delay: props.index * 120,
+      iterations: "infinite",
+      keyframes: { scaleY: [0.38, 1, 0.62, 0.38] },
+    });
+  }
+  return (
+    <View
+      accessible={false}
+      class="w-[3px] origin-center rounded-full bg-brand"
+      style={{ ...wave.style, height: props.height }}
+    />
+  );
+}
+
+function RecordingStatus(props: { current: Accessor<ComposerState> }) {
+  return (
+    <View
+      testID="chat-voice-status"
+      accessibilityLiveRegion="polite"
+      class="min-h-8 w-full flex-row items-center gap-3"
+    >
+      <View accessible={false} class="flex-row items-center gap-[2px]">
+        {WAVE_HEIGHTS.map((height, index) => (
+          <WaveBar height={height} index={index} />
+        ))}
+      </View>
+      <Text class="min-w-0 flex-1 text-[15px] font-medium text-accent-ink">
+        {props.current().voiceStatus}
+      </Text>
+    </View>
+  );
+}
+
+function RecordingActions(props: { current: Accessor<ComposerState> }) {
+  return (
+    <View class="w-full flex-row items-center justify-between pt-2">
+      <View
+        testID="chat-voice-cancel"
+        role="button"
+        accessibilityLabel={props.current().voiceCancelAccessibility}
+        class="min-h-11 justify-center px-1 active:opacity-60"
+        onPress={() => Composer.cancelVoice()}
+      >
+        <Text class="text-base font-medium text-muted-foreground">
+          {props.current().voiceCancelLabel}
+        </Text>
+      </View>
+      <View
+        testID="chat-voice-finish"
+        role="button"
+        accessibilityLabel={props.current().voiceDoneAccessibility}
+        class="min-h-11 min-w-24 items-center justify-center rounded-xl bg-primary px-4 py-2 active:opacity-80"
+        onPress={() => Composer.finishVoice()}
+      >
+        <Text class="text-base font-medium text-primary-foreground">
+          {props.current().voiceDoneLabel}
+        </Text>
+      </View>
+    </View>
+  );
+}
 
 /** The TSX draft input and composer toolbar over the Rust command bridge. */
 export function ComposerScreen() {
@@ -86,7 +164,9 @@ export function ComposerScreen() {
         class="w-full rounded-[24px] border border-border bg-surface-subtle"
         classList={{ "border-ring": voiceActive() || current()?.focused === true }}
       >
-        <ComposerRecordingStatus />
+        <If when={voiceActive()}>
+          {() => <RecordingStatus current={current as Accessor<ComposerState>} />}
+        </If>
         <View class="w-full gap-1">
           <View class="w-full flex-row items-center">
             <Input
@@ -204,7 +284,9 @@ export function ComposerScreen() {
             )}
           </If>
         </View>
-        <ComposerRecordingActions />
+        <If when={voiceActive()}>
+          {() => <RecordingActions current={current as Accessor<ComposerState>} />}
+        </If>
       </View>
     </View>
   );

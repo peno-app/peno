@@ -702,6 +702,13 @@ cached attachment data, sent-image replay and clipboard command; TSX renders the
 image `Dialog` (zoom, metadata, close) and the file-details `Sheet`. Superseded Rust
 `Previews::overlay()` is gated `#[cfg(test)]`.
 
+The composer's **voice recording status and actions** are now TSX in `ComposerScreen.tsx` over
+`Composer.state()` (`voiceActive`, `voiceListening`, `voiceStatus`, cancel/done labels) and
+`Composer.cancelVoice()` / `Composer.finishVoice()`; the waveform uses native `createMotion` and
+obeys `reduceMotion()`. Superseded Rust `recording_status()` / `recording_actions()` and the
+`ComposerRecordingStatus` / `ComposerRecordingActions` slots are deleted (`#[cfg(test)]` on the
+Rust layout helpers).
+
 ---
 
 ## 8. Testing and verification strategy

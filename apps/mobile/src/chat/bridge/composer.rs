@@ -13,6 +13,18 @@ pub struct ComposerState {
     pub focused: bool,
     /// Voice recording is active.
     pub voice_active: bool,
+    /// Voice recognition is listening (else starting).
+    pub voice_listening: bool,
+    /// Live voice status text.
+    pub voice_status: String,
+    /// Cancel voice input button label.
+    pub voice_cancel_label: String,
+    /// Cancel voice input accessibility label.
+    pub voice_cancel_accessibility: String,
+    /// Finish voice input button label.
+    pub voice_done_label: String,
+    /// Finish voice input accessibility label.
+    pub voice_done_accessibility: String,
     /// Incremented when the input should blur.
     pub blur_generation: u64,
     /// Incremented when the input should focus at `focus_caret`.
@@ -102,6 +114,16 @@ impl Composer {
                 placeholder: placeholder.to_owned(),
                 focused: chat.picker().focused.get(),
                 voice_active: chat.voice.active.get(),
+                voice_listening: chat.voice.listening.get(),
+                voice_status: if chat.voice.listening.get() {
+                    tr("Listening…", "正在聆听…").to_owned()
+                } else {
+                    tr("Starting voice input…", "正在启动语音输入…").to_owned()
+                },
+                voice_cancel_label: tr("Cancel", "取消").to_owned(),
+                voice_cancel_accessibility: tr("Cancel voice input", "取消语音输入").to_owned(),
+                voice_done_label: tr("Done", "完成").to_owned(),
+                voice_done_accessibility: tr("Finish voice input", "完成语音输入").to_owned(),
                 blur_generation: chat.voice.blur_generation.get(),
                 focus_generation: chat.voice.focus_generation.get(),
                 focus_caret: chat.voice.focus_caret.get(),
@@ -183,6 +205,11 @@ impl Composer {
         chat().cancel_voice();
     }
 
+    /// Finish voice input and insert the transcript.
+    pub fn finish_voice(_cx: &mut ModuleCx) {
+        chat().voice.finish();
+    }
+
     /// Open the add-attachment sheet.
     pub fn open_attach(_cx: &mut ModuleCx) {
         dismiss_keyboard();
@@ -207,23 +234,9 @@ pub fn ComposerPills() -> impl IntoElement {
     chat().composer_pills()
 }
 
-/// The voice recording status strip.
-#[component]
-pub fn ComposerRecordingStatus() -> impl IntoElement {
-    chat().recording_status()
-}
-
-/// The voice recording cancel and done actions.
-#[component]
-pub fn ComposerRecordingActions() -> impl IntoElement {
-    chat().recording_actions()
-}
-
 pub(crate) fn register(registry: &mut Registry) {
     registry
         .module::<Composer>()
         .register::<ComposerPickerPanel>()
-        .register::<ComposerPills>()
-        .register::<ComposerRecordingStatus>()
-        .register::<ComposerRecordingActions>();
+        .register::<ComposerPills>();
 }
