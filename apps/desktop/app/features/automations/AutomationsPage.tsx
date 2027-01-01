@@ -1,7 +1,6 @@
 import { computed, effect, fontScale, Scroll, signal, Text, View, type ScrollRef } from "nsh";
 import { Button as BaseButton, Collapsible } from "nsh/base";
 import {
-  AutomationEditor,
   Automations,
   type AutomationsState,
   type RunRow,
@@ -9,6 +8,7 @@ import {
 } from "peno/native";
 import { tr } from "../../lib/i18n";
 import { live } from "../../lib/live";
+import { AutomationDialog } from "../editors/AutomationDialog";
 import { Button, EmptyState, Icon, IconButton, icons, PageHeader, Switch, ToolbarAction, type IconTone } from "../../ui";
 
 const automations = live<AutomationsState>(() => Automations.state());
@@ -246,7 +246,7 @@ function Page(props: { state: AutomationsState }) {
         </View>
       </Scroll>
       <If when={editing()}>
-        {(target) => <AutomationEditor automation={target().id} onClose={() => editing.set(null)} />}
+        {(target) => <AutomationDialog automation={target().id} onClose={() => editing.set(null)} />}
       </If>
     </View>
   );

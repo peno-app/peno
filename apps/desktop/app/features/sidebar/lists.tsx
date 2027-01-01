@@ -6,6 +6,18 @@ import { resultCount, Row, SearchEmpty, SectionHeader } from "./parts";
 
 const matches = (name: string, query: string) => query === "" || name.toLowerCase().includes(query);
 
+// A component, not a helper called with strings: a renamed row must update.
+function FilterRow(props: { testID: string; label: string; icon: string; selected: boolean; onPress: () => void }) {
+  return (
+    <View class="w-full px-4 py-1">
+      <Row testID={props.testID} label={props.label} selected={props.selected} onPress={props.onPress}>
+        <Icon svg={props.icon} tone="muted-foreground" />
+        <Text class="truncate min-w-0 flex-1 text-sm text-sidebar-foreground">{props.label}</Text>
+      </Row>
+    </View>
+  );
+}
+
 /** An "All" row over a searchable list that filters the page beside it. */
 function FilterList(props: {
   query: string;
@@ -19,23 +31,31 @@ function FilterList(props: {
 }) {
   const shown = () => props.items.filter((item) => matches(item.name, props.query));
   const searching = () => props.query !== "";
-  const row = (testID: string, label: string, icon: string, id: string) => (
-    <View class="w-full px-4 py-1">
-      <Row testID={testID} label={label} selected={props.selected === id} onPress={() => props.onSelect(id)}>
-        <Icon svg={icon} tone="muted-foreground" />
-        <Text class="truncate min-w-0 flex-1 text-sm text-sidebar-foreground">{label}</Text>
-      </Row>
-    </View>
-  );
   return (
     <View class="min-h-0 w-full flex-1">
-      <If when={props.items.length > 0}>{row(props.all.testID, props.all.label, props.all.icon, "")}</If>
+      <If when={props.items.length > 0}>
+        <FilterRow
+          testID={props.all.testID}
+          label={props.all.label}
+          icon={props.all.icon}
+          selected={props.selected === ""}
+          onPress={() => props.onSelect("")}
+        />
+      </If>
       <If when={searching() && shown().length > 0}>
         <SectionHeader title={resultCount(shown().length)} />
       </If>
       <Scroll class="min-h-0 w-full flex-1">
         <Each of={shown()} key={(item) => item.id}>
-          {(item) => row(item().testID, item().name, item().icon, item().id)}
+          {(item) => (
+            <FilterRow
+              testID={item().testID}
+              label={item().name}
+              icon={item().icon}
+              selected={props.selected === item().id}
+              onPress={() => props.onSelect(item().id)}
+            />
+          )}
         </Each>
         <If when={shown().length === 0}>
           <If when={searching()} else={<Text class="px-5 pt-3 text-sm text-muted-foreground">{props.emptyText}</Text>}>

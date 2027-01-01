@@ -8,6 +8,7 @@ pub mod i18n;
 #[cfg(target_os = "macos")]
 mod macos_window_drag;
 mod remote;
+mod schedule_text;
 pub mod state;
 #[cfg(test)]
 pub(crate) mod test_support;
@@ -24,8 +25,6 @@ fn native(registry: &mut Registry) {
     registry
         .register::<ui::WorkspaceDropZone>()
         .register::<ui::ChatPane>()
-        .register::<ui::AutomationEditor>()
-        .register::<ui::BotSettingsHost>()
         .register::<ui::SnapshotAnchor>();
     bridge::register(registry);
     registry.assets(assets!());

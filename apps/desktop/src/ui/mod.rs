@@ -1,8 +1,6 @@
 //! UI: custom title bar + sidebar + main pane (message list / composer / approval bar).
 
-mod automations;
 mod bot_avatars;
-mod bots;
 mod chat;
 pub(crate) mod composer;
 mod controls;
@@ -12,8 +10,6 @@ mod menu;
 mod pickers;
 pub(crate) mod sidebar;
 pub(crate) mod theme;
-pub use automations::AutomationEditor;
-pub(crate) use automations::{confirm_delete_automation, describe_cron, format_local_ms};
 pub use theme::brand_tokens;
 
 use nsh_base::theme;
@@ -183,18 +179,6 @@ pub struct WorkspaceDropZoneProps {
 #[component]
 pub fn ChatPane() -> impl IntoElement {
     chat_content(crate::bridge::store())
-}
-
-/// The bot settings dialog (not yet ported to TSX).
-#[component]
-pub fn BotSettingsHost() -> impl IntoElement {
-    let store = crate::bridge::store();
-    dynamic(move || {
-        let Some(target) = store.bot_settings_signal().get() else {
-            return view().into_element();
-        };
-        untracked(|| bots::bot_settings(store, target)).into_element()
-    })
 }
 
 /// A zero-height reactive anchor, so daemon snapshot arrivals produce a commit

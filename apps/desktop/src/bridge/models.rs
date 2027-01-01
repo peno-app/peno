@@ -43,6 +43,23 @@ pub struct ModelRow {
     pub multiplier: Option<String>,
     /// Thinking levels for this model as the new-session default.
     pub thinking: Thinking,
+    /// Levels a dialog offers for this model.
+    pub levels: Vec<LevelChoice>,
+    /// `levels` is the full list, not one still being probed.
+    pub levels_known: bool,
+}
+
+/// One permission mode.
+#[derive(Debug, Clone, PartialEq, JsObject)]
+pub struct PermissionChoice {
+    /// Stored name.
+    pub value: String,
+    /// Label in the interface language.
+    pub label: String,
+    /// What the mode allows.
+    pub description: String,
+    /// The mode skips approvals.
+    pub danger: bool,
 }
 
 /// One agent and its models.
@@ -66,8 +83,10 @@ pub struct AgentCatalog {
     pub loading: bool,
     /// The last refresh failed.
     pub failed: bool,
-    /// Permission mode names this agent supports.
-    pub permission_modes: Vec<String>,
+    /// Permission modes this agent supports.
+    pub permission_modes: Vec<PermissionChoice>,
+    /// The mode new sessions start with.
+    pub default_permission: String,
 }
 
 /// What the picker shows.
@@ -211,6 +230,34 @@ fn model_name(model: &ModelInfo) -> String {
     }
 }
 
+fn form_levels(
+    store: Store,
+    kind: ProviderKind,
+    model: Option<&ModelInfo>,
+) -> (Vec<LevelChoice>, bool) {
+    let levels = store
+        .agent_model_effort_options(kind, model)
+        .into_iter()
+        .map(|option| LevelChoice {
+            label: level_label(&option.id, &option.label),
+            value: option.id,
+        })
+        .collect();
+    (levels, store.agent_model_effort_options_known(kind, model))
+}
+
+fn model_row(store: Store, kind: ProviderKind, model: Option<&ModelInfo>) -> ModelRow {
+    let (levels, levels_known) = form_levels(store, kind, model);
+    ModelRow {
+        key: model.map_or_else(String::new, ModelInfo::key),
+        name: model.map_or_else(|| tr("Default", "默认"), model_name),
+        multiplier: model.and_then(|model| model.credit_multiplier.clone()),
+        thinking: thinking(store, kind, model),
+        levels,
+        levels_known,
+    }
+}
+
 fn agent_catalog(store: Store, kind: ProviderKind) -> AgentCatalog {
     let catalog = store.agent_model_catalog(kind);
     AgentCatalog {
@@ -226,27 +273,26 @@ fn agent_catalog(store: Store, kind: ProviderKind) -> AgentCatalog {
         models: catalog
             .models
             .iter()
-            .map(|model| ModelRow {
-                key: model.key(),
-                name: model_name(model),
-                multiplier: model.credit_multiplier.clone(),
-                thinking: thinking(store, kind, Some(model)),
-            })
+            .map(|model| model_row(store, kind, Some(model)))
             .collect(),
-        fallback: ModelRow {
-            key: String::new(),
-            name: tr("Default", "默认"),
-            multiplier: None,
-            thinking: thinking(store, kind, None),
-        },
+        fallback: model_row(store, kind, None),
         loaded: catalog.loaded,
         loading: catalog.loading,
         failed: catalog.last_error.is_some(),
         permission_modes: provider::provider(kind)
             .permission_modes()
             .iter()
-            .map(|mode| mode.as_str().to_owned())
+            .map(|mode| PermissionChoice {
+                value: mode.as_str().to_owned(),
+                label: peno_chat_presentation::permission_mode_label(mode.as_str(), chinese()),
+                description: peno_chat_presentation::permission_mode_description(
+                    mode.as_str(),
+                    chinese(),
+                ),
+                danger: mode.as_str() == "full-access",
+            })
             .collect(),
+        default_permission: store.default_permission_mode_for(kind).as_str().to_owned(),
     }
 }
 

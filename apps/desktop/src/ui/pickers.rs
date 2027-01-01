@@ -143,83 +143,6 @@ fn effort_choices(options: Vec<EffortOption>, allow_default: bool) -> Vec<Effort
     choices
 }
 
-#[derive(Clone, Copy)]
-pub(crate) enum PickerRail {
-    /// Composer: browsing changes the preview without committing the agent.
-    Preview,
-    /// Form fields: choosing an agent commits it and closes the picker.
-    CommitClose,
-}
-
-#[derive(Clone)]
-pub(crate) struct PickerFieldIds {
-    pub agent_option_prefix: String,
-    pub model_option_prefix: String,
-    pub default_model_option: String,
-    pub multiplier_prefix: Option<String>,
-}
-
-impl PickerFieldIds {
-    pub(crate) fn new(
-        agent_option_prefix: impl Into<String>,
-        model_option_prefix: impl Into<String>,
-        default_model_option: impl Into<String>,
-        multiplier_prefix: Option<&str>,
-    ) -> Self {
-        Self {
-            agent_option_prefix: agent_option_prefix.into(),
-            model_option_prefix: model_option_prefix.into(),
-            default_model_option: default_model_option.into(),
-            multiplier_prefix: multiplier_prefix.map(str::to_owned),
-        }
-    }
-}
-
-/// Presentation flags for the shared picker: the composer shows search,
-/// previewing agent rail, effort flyouts and footer actions; form fields open
-/// the same panel with direct agent selection and a Default model row.
-#[derive(Clone)]
-pub(crate) struct PickerPresentation {
-    pub agent_option_prefix: String,
-    pub model_option_prefix: String,
-    /// When set, a selectable Default model row is shown with this test id.
-    pub default_model_option: Option<String>,
-    pub multiplier_prefix: Option<String>,
-    /// How choosing a rail agent behaves.
-    pub rail: PickerRail,
-    pub popover_below: bool,
-    pub show_use_default: bool,
-    pub show_footer: bool,
-}
-
-impl PickerPresentation {
-    pub(crate) fn session() -> Self {
-        Self {
-            agent_option_prefix: "agent-option-".to_owned(),
-            model_option_prefix: "model-option-".to_owned(),
-            default_model_option: None,
-            multiplier_prefix: Some("model-multiplier-".to_owned()),
-            rail: PickerRail::Preview,
-            popover_below: false,
-            show_use_default: true,
-            show_footer: true,
-        }
-    }
-
-    pub(crate) fn form(ids: PickerFieldIds) -> Self {
-        Self {
-            agent_option_prefix: ids.agent_option_prefix,
-            model_option_prefix: ids.model_option_prefix,
-            default_model_option: Some(ids.default_model_option),
-            multiplier_prefix: ids.multiplier_prefix,
-            rail: PickerRail::CommitClose,
-            popover_below: true,
-            show_use_default: false,
-            show_footer: false,
-        }
-    }
-}
-
 pub(crate) fn model_title(model: &ModelInfo) -> String {
     if model.name.is_empty() {
         model.id.clone()
@@ -246,17 +169,13 @@ fn model_option_row(
     row
 }
 
-/// The shared Agent/Model picker used by Settings defaults, bot/automation
-/// editors and the composer. Form fields and the composer pass the same
-/// source abstraction and the same panel/option rows; only the presentation
-/// flags and trigger differ.
+/// The composer's agent and model picker. Settings and the editor dialogs use
+/// the TSX picker in `app/features/picker/`.
 pub(crate) fn agent_model_picker<S: AgentModelSource>(
     source: S,
     open: Signal<bool>,
     trigger: impl IntoElement,
-    presentation: PickerPresentation,
 ) -> impl IntoElement {
-    let popover_below = presentation.popover_below;
     popover()
         .min_w(px(0.0))
         .flex_shrink(1.0)
@@ -272,27 +191,15 @@ pub(crate) fn agent_model_picker<S: AgentModelSource>(
                 }
             }
         })
-        .placement(if popover_below {
-            Placement::Bottom
-        } else {
-            Placement::Top
-        })
-        .align(if popover_below {
-            Align::Start
-        } else {
-            Align::End
-        })
-        .offset(if popover_below {
-            Points(4.0)
-        } else {
-            Points(8.0)
-        })
+        .placement(Placement::Top)
+        .align(Align::End)
+        .offset(Points(8.0))
         .margin(Points(8.0))
         .test_id("session-config-popover")
         .trigger(trigger)
         .child(dynamic(move || {
             if open.get() {
-                combined_panel(source, open, presentation.clone()).into_element()
+                combined_panel(source, open).into_element()
             } else {
                 view().into_element()
             }
@@ -319,18 +226,7 @@ fn draft_pane_height() -> Points {
     px((window().height.0 * 0.36).clamp(156.0, 270.0))
 }
 
-fn combined_panel<S: AgentModelSource>(
-    source: S,
-    open: Signal<bool>,
-    presentation: PickerPresentation,
-) -> impl IntoElement {
-    let rail = presentation.rail;
-    let show_use_default = presentation.show_use_default;
-    let show_footer = presentation.show_footer;
-    let agent_prefix = presentation.agent_option_prefix;
-    let model_prefix = presentation.model_option_prefix;
-    let default_model_option = presentation.default_model_option;
-    let multiplier_prefix = presentation.multiplier_prefix;
+fn combined_panel<S: AgentModelSource>(source: S, open: Signal<bool>) -> impl IntoElement {
     let query = linked_signal(move || open.with(|_| String::new()));
     let preview = linked_signal(move || open.with(|_| None::<ProviderKind>));
     let filter = computed(move || query.with(|q| q.trim().to_lowercase()));
@@ -450,30 +346,14 @@ fn combined_panel<S: AgentModelSource>(
                 .child(when(
                     move || !started.get(),
                     move || {
-                        agent_rail(
-                            source,
-                            agents,
-                            matches,
-                            visible,
-                            agent_prefix.clone(),
-                            move |kind| {
-                                hovered_model.set(None);
-                                match rail {
-                                    PickerRail::Preview => {
-                                        preview.set(Some(kind));
-                                        results.scroll_to_offset(px(0.0), false);
-                                        if kind != provider.get_untracked() {
-                                            source.ensure_models(kind);
-                                        }
-                                    }
-                                    PickerRail::CommitClose => {
-                                        if source.select_agent(kind) {
-                                            open.set(false);
-                                        }
-                                    }
-                                }
-                            },
-                        )
+                        agent_rail(source, agents, matches, visible, move |kind| {
+                            hovered_model.set(None);
+                            preview.set(Some(kind));
+                            results.scroll_to_offset(px(0.0), false);
+                            if kind != provider.get_untracked() {
+                                source.ensure_models(kind);
+                            }
+                        })
                     },
                 ))
                 .child(view().flex_1().min_w(px(0.0)).child(dynamic(move || {
@@ -486,23 +366,11 @@ fn combined_panel<S: AgentModelSource>(
                         .text_color(move || theme().muted_foreground)
                         .into_element();
                     };
-                    model_pane(
-                        source,
-                        kind,
-                        filter,
-                        open,
-                        hovered_model,
-                        results,
-                        model_prefix.clone(),
-                        multiplier_prefix.clone(),
-                        default_model_option.clone(),
-                        show_use_default,
-                    )
-                    .into_element()
+                    model_pane(source, kind, filter, open, hovered_model, results).into_element()
                 }))),
         )
         .child(when(
-            move || show_footer,
+            move || true,
             move || {
                 view().w_full().child(picker_divider()).child({
                     let loading = computed(move || {
@@ -614,7 +482,6 @@ fn agent_rail<S: AgentModelSource>(
     agents: ElementRef,
     matches: Memo<Vec<ProviderKind>>,
     visible: Memo<Option<ProviderKind>>,
-    agent_prefix: String,
     browse: impl Fn(ProviderKind) + Copy + 'static,
 ) -> impl IntoElement {
     scroll()
@@ -647,7 +514,7 @@ fn agent_rail<S: AgentModelSource>(
                             )
                             .child(
                                 IconButton::new(
-                                    format!("{agent_prefix}{}", kind.as_str()),
+                                    format!("agent-option-{}", kind.as_str()),
                                     name,
                                     provider_icon_view(kind, 20.0),
                                 )
@@ -670,10 +537,6 @@ fn model_pane<S: AgentModelSource>(
     open: Signal<bool>,
     hovered_model: LinkedSignal<Option<String>>,
     results: ElementRef,
-    model_prefix: String,
-    multiplier_prefix: Option<String>,
-    default_model_option: Option<String>,
-    show_use_default: bool,
 ) -> impl IntoElement {
     let active = computed(move || source.agent() == kind);
     let started = source.started();
@@ -687,8 +550,6 @@ fn model_pane<S: AgentModelSource>(
             .collect::<Vec<_>>()
     });
     let loading = computed(move || source.models_loading(kind) || !source.models_loaded(kind));
-    let has_default_model = default_model_option.is_some();
-    let default_model_id = default_model_option.clone();
     view()
         .w_full()
         .when(!started, |pane| pane.h(draft_pane_height()))
@@ -714,9 +575,7 @@ fn model_pane<S: AgentModelSource>(
                         .text_color(move || theme().foreground),
                 )
                 .child(when(
-                    move || {
-                        show_use_default && !active.get() && filter.with(|q| agent_matches(kind, q))
-                    },
+                    move || !active.get() && filter.with(|q| agent_matches(kind, q)),
                     move || {
                         Button::new(crate::i18n::use_default_model)
                             .test_id("session-config-use-default")
@@ -744,28 +603,13 @@ fn model_pane<S: AgentModelSource>(
                     view()
                         .w_full()
                         .pr(px(MODEL_SCROLLBAR_GUTTER))
-                        .child(when(move || has_default_model, {
-                            let default_model_id = default_model_id.clone();
-                            move || {
-                                let id = default_model_id.clone().unwrap_or_default();
-                                combined_default_model_option(source, kind, open, hovered_model, id)
-                            }
-                        }))
-                        .child(each(models, |model: &ModelInfo| model.key(), {
-                            let model_prefix = model_prefix.clone();
-                            let multiplier_prefix = multiplier_prefix.clone();
+                        .child(each(
+                            models,
+                            |model: &ModelInfo| model.key(),
                             move |model, _| {
-                                combined_model_option(
-                                    source,
-                                    kind,
-                                    model,
-                                    open,
-                                    hovered_model,
-                                    model_prefix.clone(),
-                                    multiplier_prefix.clone(),
-                                )
-                            }
-                        }))
+                                combined_model_option(source, kind, model, open, hovered_model)
+                            },
+                        ))
                         .child(when(
                             move || models.with(Vec::is_empty),
                             move || {
@@ -1133,8 +977,6 @@ fn combined_model_option<S: AgentModelSource>(
     model: ReadSignal<ModelInfo>,
     open: Signal<bool>,
     hovered_model: LinkedSignal<Option<String>>,
-    model_prefix: String,
-    multiplier_prefix: Option<String>,
 ) -> AnyElement {
     let initial = model.get_untracked();
     let active = kind == source.agent();
@@ -1143,12 +985,11 @@ fn combined_model_option<S: AgentModelSource>(
     } else {
         format!("{}:{}", kind.as_str(), initial.key())
     };
-    let test_id = format!("{model_prefix}{key}");
-    let badge_id = initial.credit_multiplier.as_ref().and_then(|_| {
-        multiplier_prefix
-            .as_ref()
-            .map(|prefix| format!("{prefix}{key}"))
-    });
+    let test_id = format!("model-option-{key}");
+    let badge_id = initial
+        .credit_multiplier
+        .as_ref()
+        .map(|_| format!("model-multiplier-{key}"));
     let getter = move || model.get();
     let selected_getter = getter;
     let selected = move || {
@@ -1173,49 +1014,6 @@ fn combined_model_option<S: AgentModelSource>(
         &key,
         test_id,
         badge_id,
-        open,
-        hovered_model,
-        selected,
-        press,
-    )
-}
-
-fn combined_default_model_option<S: AgentModelSource>(
-    source: S,
-    kind: ProviderKind,
-    open: Signal<bool>,
-    hovered_model: LinkedSignal<Option<String>>,
-    test_id: String,
-) -> AnyElement {
-    let initial = ModelInfo {
-        id: String::new(),
-        provider: None,
-        name: tr("Default", "默认").to_owned(),
-        resolved: None,
-        context_window: None,
-        credit_multiplier: None,
-        reasoning_efforts: Vec::new(),
-        default_effort: None,
-        is_default: false,
-    };
-    let default_signal = signal(initial.clone());
-    let getter = move || default_signal.get();
-    let selected = move || source.model().is_none();
-    let press = move || {
-        let kind = source.agent();
-        if source.select_model(kind, None) {
-            hovered_model.set(None);
-            open.set(false);
-        }
-    };
-    combined_option_row(
-        source,
-        kind,
-        getter,
-        &initial,
-        "__default__",
-        test_id,
-        None,
         open,
         hovered_model,
         selected,

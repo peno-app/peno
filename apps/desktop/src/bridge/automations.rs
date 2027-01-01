@@ -2,14 +2,16 @@
 
 use nsh_core::element::computed;
 use nsh_core::prelude::*;
+use nsh_core::{DialogButton, DialogButtonStyle};
 
 use super::store;
 use crate::agent::provider::ProviderKind;
 use crate::i18n::tr;
+use crate::schedule_text::{describe_cron, format_local_ms};
 use crate::state::{
     Automation, AutomationRun, AutomationRunStatus, AutomationRunTrigger, Store, local_timezone,
 };
-use crate::ui::{automation_filter, describe_cron, format_local_ms};
+use crate::ui::automation_filter;
 
 /// One past or running execution.
 #[derive(Debug, Clone, PartialEq, JsObject)]
@@ -169,6 +171,23 @@ fn workspace_display_name(store: Store, path: &str) -> String {
         })
 }
 
+fn confirm_delete_automation(store: Store, task: Automation) {
+    let name = task.name.clone();
+    spawn(async move {
+        let answer = nsh_core::element::dialog(AlertDialogRequest {
+            id: 0,
+            title: Some(if crate::i18n::chinese() { format!("删除“{name}”？") } else { format!("Delete {name}?") }),
+            message: Some(tr("The schedule will stop immediately. No new sessions will be started by this automation.", "计划将立即停止，此定时任务不再创建新会话。")),
+            buttons: vec![DialogButton { text: tr("Cancel", "取消"), style: DialogButtonStyle::Cancel },
+                DialogButton { text: tr("Delete", "删除"), style: DialogButtonStyle::Destructive }],
+            cancelable: true, sheet: false, input: None,
+        }).await;
+        if answer.index == 1 {
+            store.delete_automation(task.id);
+        }
+    });
+}
+
 /// Automations page state and commands.
 #[module]
 pub struct Automations;
@@ -198,7 +217,7 @@ impl Automations {
             .automations_signal()
             .with_untracked(|list| list.iter().find(|task| task.id == u64::from(id)).cloned());
         if let Some(task) = task {
-            crate::ui::confirm_delete_automation(store, task);
+            confirm_delete_automation(store, task);
         }
     }
 

@@ -5,11 +5,11 @@ use crate::agent::events::PermissionMode;
 use crate::agent::provider::{self, ProviderKind};
 use crate::ui::controls::{
     CHEVRON_DOWN_ICON, OptionRow, QUIET_TRIGGER_FONT_SIZE, QUIET_TRIGGER_HEIGHT,
-    QUIET_TRIGGER_PADDING_X, QUIET_TRIGGER_RADIUS, SelectTriggerTone, app_select, control_icon,
-    quiet_trigger, select_trigger,
+    QUIET_TRIGGER_PADDING_X, QUIET_TRIGGER_RADIUS, app_select, control_icon, quiet_trigger,
+    select_trigger,
 };
 use crate::ui::labels::{permission_mode_description, permission_mode_label};
-use crate::ui::pickers::{AgentModelSource, EffortMenuState, PickerPresentation};
+use crate::ui::pickers::{AgentModelSource, EffortMenuState};
 use peno_daemon::state::effort_map_key;
 
 #[derive(Clone, Copy)]
@@ -142,12 +142,7 @@ pub(super) fn session_config_picker(
     open: Signal<bool>,
 ) -> impl IntoElement {
     let source = SessionModelSource { store, session };
-    crate::ui::pickers::agent_model_picker(
-        source,
-        open,
-        session_config_trigger(session, open),
-        PickerPresentation::session(),
-    )
+    crate::ui::pickers::agent_model_picker(source, open, session_config_trigger(session, open))
 }
 
 fn session_config_trigger(session: SessionModel, open: Signal<bool>) -> impl IntoElement {
@@ -253,7 +248,6 @@ pub(super) fn permission_select(
         },
         select_trigger(
             "permission-select",
-            SelectTriggerTone::Quiet,
             false,
             move || open.get(),
             move || short_permission_label(session.meta.with(|meta| meta.permission_mode)),

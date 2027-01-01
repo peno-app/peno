@@ -2,15 +2,6 @@
 
 use crate::agent::events::PermissionMode;
 
-/// Human-readable label for a permission mode string; unknown values fall
-/// back to the raw name.
-pub(super) fn permission_label(mode: &str) -> String {
-    match PermissionMode::from_name(mode) {
-        Some(mode) => permission_mode_label(mode),
-        None => mode.to_owned(),
-    }
-}
-
 pub(super) fn permission_mode_label(mode: PermissionMode) -> String {
     peno_chat_presentation::permission_mode_label(mode.as_str(), crate::i18n::chinese())
 }

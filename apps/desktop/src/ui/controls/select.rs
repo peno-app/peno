@@ -6,65 +6,14 @@ use nsh_core::prelude::*;
 
 use super::quiet_trigger;
 use super::tokens::{
-    FIELD_HEIGHT, FIELD_RADIUS, QUIET_TRIGGER_FONT_SIZE, QUIET_TRIGGER_HEIGHT,
-    QUIET_TRIGGER_PADDING_X, QUIET_TRIGGER_RADIUS,
+    QUIET_TRIGGER_FONT_SIZE, QUIET_TRIGGER_HEIGHT, QUIET_TRIGGER_PADDING_X, QUIET_TRIGGER_RADIUS,
 };
 use super::{CHEVRON_DOWN_ICON, control_icon};
 
 const CHEVRON_UP_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m18 15-6-6-6 6"/></svg>"#;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SelectSize {
-    Regular,
-    Compact,
-}
-
-impl SelectSize {
-    fn height(self) -> f32 {
-        match self {
-            SelectSize::Regular => FIELD_HEIGHT,
-            SelectSize::Compact => QUIET_TRIGGER_HEIGHT,
-        }
-    }
-
-    fn radius(self) -> f32 {
-        match self {
-            SelectSize::Regular => FIELD_RADIUS,
-            SelectSize::Compact => QUIET_TRIGGER_RADIUS,
-        }
-    }
-
-    fn padding(self) -> f32 {
-        match self {
-            SelectSize::Regular => 12.0,
-            SelectSize::Compact => QUIET_TRIGGER_PADDING_X,
-        }
-    }
-
-    fn font_size(self) -> f32 {
-        match self {
-            SelectSize::Regular => 13.5,
-            SelectSize::Compact => QUIET_TRIGGER_FONT_SIZE,
-        }
-    }
-
-    fn hover(self) -> AdaptiveColor {
-        match self {
-            SelectSize::Regular => theme().muted.opacity(0.55),
-            SelectSize::Compact => theme().foreground.opacity(0.10),
-        }
-    }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SelectTriggerTone {
-    Outlined(SelectSize),
-    Quiet,
-}
-
 pub(crate) fn select_trigger<T, U, V>(
     test_id: &str,
-    tone: SelectTriggerTone,
     full_width: bool,
     open: T,
     label: U,
@@ -76,35 +25,16 @@ where
     U: Fn() -> String + 'static,
     V: Fn() -> AdaptiveColor + 'static,
 {
-    let (size, quiet) = match tone {
-        SelectTriggerTone::Outlined(size) => (size, false),
-        SelectTriggerTone::Quiet => (SelectSize::Compact, true),
-    };
     let mut trigger = view()
         .test_id(test_id)
-        .h(px(size.height()))
+        .h(px(QUIET_TRIGGER_HEIGHT))
         .min_w(px(0.0))
         .flex_row()
         .items_center()
         .gap(px(8.0))
-        .px(px(size.padding()))
-        .rounded(px(size.radius()));
-    trigger = if quiet {
-        quiet_trigger!(trigger, open.clone())
-    } else {
-        trigger
-            .border_curve(BorderCurve::Continuous)
-            .border_1()
-            .border_color(move || theme().input)
-            .bg(move || match size {
-                SelectSize::Regular => theme().card,
-                SelectSize::Compact => theme().foreground.opacity(0.05),
-            })
-            .hover(move |s| s.bg(move || size.hover()))
-            .transition_colors()
-            .duration(super::feedback_ms)
-            .active(|s| s.opacity(0.75))
-    };
+        .px(px(QUIET_TRIGGER_PADDING_X))
+        .rounded(px(QUIET_TRIGGER_RADIUS));
+    trigger = quiet_trigger!(trigger, open.clone());
     if full_width {
         trigger = trigger.w_full();
     }
@@ -113,7 +43,7 @@ where
     }
     let label_text = text(label)
         .min_w(px(0.0))
-        .text_size(px(size.font_size()))
+        .text_size(px(QUIET_TRIGGER_FONT_SIZE))
         .font_weight(FontWeight::MEDIUM)
         .text_color(label_color)
         .truncate();

@@ -123,6 +123,25 @@ fn create_automation_and_run_now() {
     app.press("id:sidebar-search-clear").unwrap();
     app.press("id:sidebar-automation-all").unwrap();
     app.wait_for("id:automation-card-2").unwrap();
+    // A rename reaches the sidebar row that already exists.
+    app.press("id:automation-edit-1").unwrap();
+    app.wait_for("id:automation-name").unwrap();
+    app.clear("id:automation-name").unwrap();
+    app.type_text("id:automation-name", "Nightly Audit")
+        .unwrap();
+    app.press("id:automation-save").unwrap();
+    app.wait_for_gone("id:automation-editor-overlay", Duration::from_secs(2))
+        .unwrap();
+    app.wait_for("id:sidebar-automation-1 >> text:Nightly Audit")
+        .unwrap();
+    app.press("id:automation-edit-1").unwrap();
+    app.wait_for("id:automation-name").unwrap();
+    app.clear("id:automation-name").unwrap();
+    app.type_text("id:automation-name", "Nightly Check")
+        .unwrap();
+    app.press("id:automation-save").unwrap();
+    app.wait_for_gone("id:automation-editor-overlay", Duration::from_secs(2))
+        .unwrap();
     app.press("id:sidebar-automation-1").unwrap();
 
     let saved =

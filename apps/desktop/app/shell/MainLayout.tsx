@@ -1,7 +1,6 @@
 import { Text, View } from "nsh";
 import { titleBar } from "nsh/desktop";
 import {
-  BotSettingsHost,
   ChatPane,
   MainShell,
   SnapshotAnchor,
@@ -17,6 +16,7 @@ import { RemotePage } from "../features/remote/RemotePage";
 import { DirectoryPane } from "../features/sidebar/DirectoryPane";
 import { DropPreview, FolderNotice } from "../features/overlays/FolderDrop";
 import { ImageViewer } from "../features/overlays/ImageViewer";
+import { BotDialog } from "../features/editors/BotDialog";
 import { UsagePage } from "../features/usage/UsagePage";
 import { Button } from "../ui";
 
@@ -68,7 +68,7 @@ export function MainLayout() {
         </View>
       </View>
       <SnapshotAnchor />
-      <BotSettingsHost />
+      <BotDialog />
       <ImageViewer />
       <FolderNotice />
     </WorkspaceDropZone>
