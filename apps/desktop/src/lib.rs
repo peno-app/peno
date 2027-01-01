@@ -22,7 +22,6 @@ use nsh_core::prelude::*;
 fn native(registry: &mut Registry) {
     registry.tokens_from(ui::theme::tokens_source);
     registry
-        .register::<ui::DefaultConfigPicker>()
         .register::<ui::WorkspaceDropZone>()
         .register::<ui::ChatPane>()
         .register::<ui::AutomationEditor>()

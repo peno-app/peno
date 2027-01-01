@@ -149,9 +149,6 @@ pub(crate) enum PickerRail {
     Preview,
     /// Form fields: choosing an agent commits it and closes the picker.
     CommitClose,
-    /// Settings defaults: choosing an agent updates the default and keeps
-    /// the picker open to choose its model and thinking level.
-    CommitKeepOpen,
 }
 
 #[derive(Clone)]
@@ -219,21 +216,6 @@ impl PickerPresentation {
             popover_below: true,
             show_use_default: false,
             show_footer: false,
-        }
-    }
-
-    /// Settings new-session defaults: one composite select for agent, model
-    /// and thinking level, matching the composer picker's panel.
-    pub(crate) fn settings_defaults(ids: PickerFieldIds) -> Self {
-        Self {
-            agent_option_prefix: ids.agent_option_prefix,
-            model_option_prefix: ids.model_option_prefix,
-            default_model_option: Some(ids.default_model_option),
-            multiplier_prefix: ids.multiplier_prefix,
-            rail: PickerRail::CommitKeepOpen,
-            popover_below: true,
-            show_use_default: true,
-            show_footer: true,
         }
     }
 }
@@ -487,12 +469,6 @@ fn combined_panel<S: AgentModelSource>(
                                     PickerRail::CommitClose => {
                                         if source.select_agent(kind) {
                                             open.set(false);
-                                        }
-                                    }
-                                    PickerRail::CommitKeepOpen => {
-                                        if source.select_agent(kind) {
-                                            preview.set(Some(kind));
-                                            results.scroll_to_offset(px(0.0), false);
                                         }
                                     }
                                 }

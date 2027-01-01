@@ -1245,6 +1245,14 @@ fn default_config_selects_model_and_thinking_together() {
     app.press("id:model-effort-trigger-sonnet").unwrap();
     app.wait_for("id:model-effort-menu-sonnet").unwrap();
     app.wait_for("id:effort-option-high").unwrap();
+    // The flyout clears the panel it belongs to.
+    let bounds = |id: &str| app.screen().layout(id).unwrap().unwrap().bounds;
+    let panel = bounds("id:session-config-panel");
+    let menu = bounds("id:model-effort-menu-sonnet");
+    assert!(
+        menu.origin.x >= panel.right() || menu.right() <= panel.origin.x,
+        "{menu:?} overlaps {panel:?}"
+    );
     app.press("id:effort-option-high").unwrap();
     app.wait_for("Claude Code · Sonnet · High").unwrap();
     app.press("id:settings-close").unwrap();

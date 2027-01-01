@@ -10,12 +10,10 @@ mod format;
 mod labels;
 mod menu;
 mod pickers;
-mod settings;
 pub(crate) mod sidebar;
 pub(crate) mod theme;
 pub use automations::AutomationEditor;
 pub(crate) use automations::{confirm_delete_automation, describe_cron, format_local_ms};
-pub use settings::DefaultConfigPicker;
 pub use theme::brand_tokens;
 
 use nsh_base::theme;

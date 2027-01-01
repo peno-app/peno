@@ -1,8 +1,9 @@
 import { Text, View } from "nsh";
-import { Agents, DefaultConfigPicker, type AgentsState } from "peno/native";
+import { Agents, type AgentsState } from "peno/native";
 import { tr } from "../../lib/i18n";
 import { live } from "../../lib/live";
 import { Button, icons, Select, Switch, FieldLabel, SectionTitle } from "../../ui";
+import { DefaultConfigSelect } from "../picker/DefaultConfigSelect";
 import { AgentRow } from "./AgentRow";
 
 const agents = live<AgentsState>(() => Agents.state());
@@ -28,7 +29,7 @@ function Defaults(props: { state: AgentsState }) {
       <View class="w-full flex-row items-center gap-2">
         <FieldName>{tr("Default configuration", "默认配置")}</FieldName>
         <View class="min-w-0 flex-1">
-          <DefaultConfigPicker />
+          <DefaultConfigSelect />
         </View>
       </View>
       <View class="w-full flex-row items-center gap-2">
