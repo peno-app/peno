@@ -75,6 +75,7 @@ const GREEN: AdaptiveColor = AdaptiveColor::rgb(0x276949, 0x95dab5);
 const RED: AdaptiveColor = AdaptiveColor::rgb(0xad3733, 0xffada5);
 #[cfg(test)]
 const AMBER: AdaptiveColor = AdaptiveColor::rgb(0x905000, 0xf2c14e);
+#[cfg(test)]
 const WHITE: AdaptiveColor = AdaptiveColor::rgb(0xffffff, 0xffffff);
 pub(crate) const VIEWER: AdaptiveColor = AdaptiveColor::rgb(0x201f1d, 0x201f1d);
 

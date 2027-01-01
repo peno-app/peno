@@ -634,7 +634,7 @@ colors in sync; the WCAG contrast audit covers both light and dark appearances.
 The **conversation page** is now `apps/mobile/app/features/conversation/ConversationScreen.tsx` over
 `src/chat/bridge/conversation.rs` (`Conversation.state()` for the truncation/offline banners and
 composer availability). TSX owns the page layout, safe-area/keyboard padding and banners, while Rust
-keeps the preview overlay as a thin native slot (`ConversationPreviews`). The pre-TSX Rust
+The pre-TSX Rust
 `conversation()` view is retained under `#[cfg(test)]` for Rust layout tests. Desktop Link v2 e2e
 settings tests and the cached-offline conversation flow exercise the TSX page.
 
@@ -672,6 +672,13 @@ The **chat options sheet** is now `apps/mobile/app/features/conversation/Options
 including workspace search and provider SVG marks, and dispatches every control command through
 `select`; TSX renders the sheet surface, header, summary rows and `Radio` groups. Superseded Rust
 options UI is gated `#[cfg(test)]` for retained Rust layout tests.
+
+The **attachment preview overlay** is now
+`apps/mobile/app/features/conversation/PreviewScreen.tsx` over `Preview.state()`,
+`Preview.close()` and `Preview.copy_name()` in `src/chat/bridge/sheets.rs`. Rust keeps the
+cached attachment data, sent-image replay and clipboard command; TSX renders the fullscreen
+image `Dialog` (zoom, metadata, close) and the file-details `Sheet`. Superseded Rust
+`Previews::overlay()` is gated `#[cfg(test)]`.
 
 ---
 

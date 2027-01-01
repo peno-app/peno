@@ -441,6 +441,7 @@ impl Previews {
         })
     }
 
+    #[cfg(test)]
     pub(super) fn overlay(self) -> impl IntoElement {
         dynamic(move || {
             let file = self.selected.get()?;

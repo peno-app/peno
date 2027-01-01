@@ -576,8 +576,102 @@ impl OptionsSheet {
     }
 }
 
+/// The attachment preview overlay's live state.
+#[derive(Clone, PartialEq, JsObject)]
+pub struct PreviewState {
+    pub open: bool,
+    pub kind: String,
+    pub name: String,
+    pub mime: String,
+    pub size: String,
+    pub metadata: String,
+    pub image: String,
+    pub label: String,
+    pub close_label: String,
+    pub done_label: String,
+    pub copy_label: String,
+    pub unavailable_label: String,
+    pub failed_label: String,
+}
+
+/// The attachment preview overlay's state and commands.
+#[module]
+pub struct Preview;
+
+#[module]
+impl Preview {
+    /// The selected attachment, if any.
+    pub fn state(_cx: &mut ModuleCx) -> Memo<PreviewState> {
+        let chat = chat();
+        computed(move || {
+            let Some(file) = chat.previews.selected.get() else {
+                return PreviewState {
+                    open: false,
+                    kind: String::new(),
+                    name: String::new(),
+                    mime: String::new(),
+                    size: String::new(),
+                    metadata: String::new(),
+                    image: String::new(),
+                    label: String::new(),
+                    close_label: String::new(),
+                    done_label: String::new(),
+                    copy_label: String::new(),
+                    unavailable_label: String::new(),
+                    failed_label: String::new(),
+                };
+            };
+            let is_image = file.image.is_some();
+            let format = file.mime.trim_start_matches("image/").to_ascii_uppercase();
+            let metadata = if file.size.is_empty() {
+                format.clone()
+            } else {
+                format!("{}  ·  {format}", file.size)
+            };
+            PreviewState {
+                open: true,
+                kind: if is_image { "image" } else { "file" }.to_owned(),
+                name: file.name.clone(),
+                mime: file.mime.clone(),
+                size: file.size.clone(),
+                metadata,
+                image: file.image.map(|src| src.to_string()).unwrap_or_default(),
+                label: if is_image {
+                    tr("Image preview", "图片预览").to_owned()
+                } else {
+                    tr("File details", "文件详情").to_owned()
+                },
+                close_label: tr("Close", "关闭").to_owned(),
+                done_label: tr("Done", "完成").to_owned(),
+                copy_label: tr("Copy filename", "复制文件名").to_owned(),
+                unavailable_label: tr(
+                    "Preview unavailable on this device.",
+                    "此设备暂不支持预览该文件。",
+                )
+                .to_owned(),
+                failed_label: tr("Unable to display this image.", "无法显示这张图片。").to_owned(),
+            }
+        })
+    }
+
+    /// Dismiss the preview overlay.
+    pub fn close(_cx: &mut ModuleCx) {
+        chat().previews.close();
+    }
+
+    /// Copy the filename and dismiss the file details sheet.
+    pub fn copy_name(_cx: &mut ModuleCx) {
+        let chat = chat();
+        if let Some(file) = chat.previews.selected.get_untracked() {
+            drop(set_clipboard_text(file.name));
+        }
+        chat.previews.close();
+    }
+}
+
 pub(crate) fn register(registry: &mut Registry) {
     registry
         .module::<AttachmentSheet>()
-        .module::<OptionsSheet>();
+        .module::<OptionsSheet>()
+        .module::<Preview>();
 }

@@ -1,14 +1,11 @@
 import { Text, View } from "nsh";
-import {
-  Conversation,
-  ConversationPreviews,
-  type ConversationState,
-} from "peno-mobile/native";
+import { Conversation, type ConversationState } from "peno-mobile/native";
 import { live } from "../../lib/live";
 import { AttachmentSheetScreen } from "./AttachmentSheet";
 import { ComposerScreen } from "./ComposerScreen";
 import { NoticesScreen } from "./NoticesScreen";
 import { OptionsSheetScreen } from "./OptionsSheet";
+import { PreviewScreen } from "./PreviewScreen";
 import { TimelineScreen } from "./TimelineScreen";
 
 const state = live<ConversationState>(() => Conversation.state());
@@ -34,7 +31,7 @@ export function ConversationScreen() {
           )}
         </If>
         <TimelineScreen />
-        <ConversationPreviews />
+        <PreviewScreen />
         <View class="w-full gap-3 px-[14px]">
           <NoticesScreen />
           <If when={current()?.writable === true}>

@@ -7,8 +7,10 @@ use crate::i18n::{
 #[cfg(test)]
 use crate::ui::ICON_CHEVRON_RIGHT;
 #[cfg(test)]
+use crate::ui::ICON_CLOSE;
+use crate::ui::icon;
+#[cfg(test)]
 use crate::ui::sessions::ICON_PLUS;
-use crate::ui::{ICON_CLOSE, icon};
 #[cfg(test)]
 use nsh_base::text_view::{MarkdownOptions, TextViewCodeAction};
 use nsh_base::{
@@ -831,6 +833,7 @@ fn composer_bottom_padding() -> Points {
         }
 }
 
+#[cfg(test)]
 fn action<S: Into<SharedString> + 'static>(
     id: &'static str,
     name: impl Fn() -> S + 'static,
@@ -855,6 +858,7 @@ fn action<S: Into<SharedString> + 'static>(
                 .font_weight(FontWeight::SEMIBOLD),
         )
 }
+#[cfg(test)]
 fn link(
     id: &'static str,
     name: impl Fn() -> &'static str + 'static,
@@ -863,6 +867,7 @@ fn link(
     link_styled(id, name, false, press)
 }
 
+#[cfg(test)]
 fn link_styled(
     id: &'static str,
     name: impl Fn() -> &'static str + 'static,
@@ -905,6 +910,7 @@ const ICON_STOP: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 
 const ICON_MORE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="19" cy="12" r="1.9"/></svg>"#;
 #[cfg(test)]
 const ICON_IMAGE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>"#;
+#[cfg(test)]
 const ICON_FILE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h8"/></svg>"#;
 
 #[cfg(test)]

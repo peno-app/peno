@@ -1,5 +1,5 @@
 //! The conversation screen's bridge: TSX owns the page layout, banners and
-//! timeline, while Rust keeps the preview overlay as a thin native slot.
+//! timeline; Rust computes the state and commands for every page section.
 
 use super::*;
 
@@ -41,14 +41,6 @@ impl Conversation {
     }
 }
 
-/// The attachment preview overlay.
-#[component]
-pub fn ConversationPreviews() -> impl IntoElement {
-    chat().previews.overlay()
-}
-
 pub(crate) fn register(registry: &mut Registry) {
-    registry
-        .module::<Conversation>()
-        .register::<ConversationPreviews>();
+    registry.module::<Conversation>();
 }
