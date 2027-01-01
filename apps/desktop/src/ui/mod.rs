@@ -5,9 +5,7 @@ pub(crate) mod chat;
 pub(crate) mod composer;
 mod controls;
 mod format;
-mod labels;
 mod menu;
-mod pickers;
 pub(crate) mod sidebar;
 pub(crate) mod theme;
 pub use theme::brand_tokens;
@@ -22,7 +20,7 @@ use crate::state::workspace_drop::{
     classify_folder_drop, folder_drop_preview_for, handle_main_pane_drop, right_side_drop_enabled,
     right_side_preview_style,
 };
-use crate::state::{MainPane, SessionStatus, Store};
+use crate::state::{MainPane, Store};
 pub(crate) use bot_avatars::avatar_markup;
 pub(crate) use chat::welcome::folder_artwork;
 use sidebar::Navigation;
@@ -173,30 +171,75 @@ pub struct WorkspaceDropZoneProps {
     pub children: Prop<Children>,
 }
 
-/// The composer, still mounted here until its TSX port replaces it.
-#[component]
-pub fn Composer() -> impl IntoElement {
+fn with_active_session(
+    render: impl Fn(crate::state::Store, crate::state::SessionModel) -> AnyElement + 'static,
+) -> impl IntoElement {
     let store = crate::bridge::store();
-    let read_only = computed(move || {
-        let Some(session) = store.active_session() else {
-            return false;
-        };
-        let meta = session.meta.get();
-        meta.started
-            && meta.status == SessionStatus::Idle
-            && store.agents_signal().with(|agents| {
-                agents
-                    .iter()
-                    .find(|agent| agent.kind == meta.provider)
-                    .is_some_and(|agent| !store.is_status_selectable(agent))
-            })
-    });
-    view().w_full().child(dynamic(move || {
+    view().child(dynamic(move || {
         let Some(session) = store.active_session() else {
             return view().into_element();
         };
-        untracked(|| composer::composer(store, session, read_only).into_element())
+        untracked(|| render(store, session))
     }))
+}
+
+/// Permission approval bar mounted by the TSX composer.
+#[component]
+pub fn ComposerPermissionBar() -> impl IntoElement {
+    with_active_session(|_store, _session| composer::composer_permission_bar().into_element())
+}
+
+/// Queue panel and voice notice mounted by the TSX composer.
+#[component]
+pub fn ComposerQueueAndVoice() -> impl IntoElement {
+    with_active_session(|_store, _session| composer::composer_queue_and_voice().into_element())
+}
+
+/// Read-only card mounted by the TSX composer.
+#[component]
+pub fn ComposerReadOnlyCard() -> impl IntoElement {
+    with_active_session(|_store, _session| composer::composer_read_only_card().into_element())
+}
+
+/// Controlled composer input area mounted by the TSX composer.
+#[component]
+pub fn ComposerInputArea(props: ComposerInputAreaProps) -> impl IntoElement {
+    let store = crate::bridge::store();
+    view().child(dynamic(move || {
+        let Some(session) = store.active_session() else {
+            return view().into_element();
+        };
+        untracked(|| {
+            composer::composer_input_area(store, session, props.children.into()).into_element()
+        })
+    }))
+}
+
+/// The props of [`ComposerInputArea`].
+#[derive(Debug, Clone, PartialEq, Props)]
+pub struct ComposerInputAreaProps {
+    /// The composer controls row inside the card, below the input.
+    pub children: Prop<Children>,
+}
+
+/// Add-menu mounted by the TSX composer.
+#[component]
+pub fn ComposerAddMenu() -> impl IntoElement {
+    with_active_session(|store, session| composer::composer_add_menu(store, session).into_element())
+}
+
+/// Voice controls mounted by the TSX composer.
+#[component]
+pub fn ComposerVoiceControls() -> impl IntoElement {
+    with_active_session(|store, session| {
+        composer::composer_voice_controls(store, session).into_element()
+    })
+}
+
+/// Workspace/branch/context status strip mounted by the TSX composer.
+#[component]
+pub fn ComposerStatusStrip() -> impl IntoElement {
+    with_active_session(|_store, _session| composer::composer_status_strip().into_element())
 }
 
 /// A zero-height reactive anchor, so daemon snapshot arrivals produce a commit
@@ -215,4 +258,3 @@ pub fn SnapshotAnchor() -> impl IntoElement {
 
 /// Icons shared with the composer.
 pub(crate) const EYE_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M2 12Q12-4 22 12 12 28 2 12ZM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0"/></svg>"#;
-pub(crate) const PEN_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 16-1 5 5-1L21 7l-4-4ZM14 6l4 4"/></svg>"#;

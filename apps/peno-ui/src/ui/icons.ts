@@ -45,4 +45,5 @@ export const icons = {
   minus: stroke('<path d="M5 12h14"/>', 2),
   queue: stroke('<path d="M3 6h12"/><path d="M3 12h9"/><path d="M3 18h12"/><path d="M18 9v6"/><path d="M15 12h6"/>', 2),
   steer: stroke('<polyline points="15 14 20 9 15 4"/><path d="M4 20v-7a4 4 0 0 1 4-4h12"/>', 2),
+  bolt: stroke('<path d="M14 2 4 14h7l-1 8 10-12h-7Z"/>'),
 };

@@ -1,10 +1,11 @@
 import { Image, Text, View } from "nsh";
 import { titleBar } from "nsh/desktop";
-import { Chat, Composer, type ChatHeader } from "peno/native";
+import { Chat, type ChatHeader } from "peno/native";
 import { tr } from "../../lib/i18n";
 import { live } from "../../lib/live";
 import { Button as BaseButton, Menu, MenuItem, Tooltip } from "nsh/base";
 import { Button, Icon, icons } from "../../ui";
+import { Composer } from "../composer/Composer";
 import { Timeline } from "./Timeline";
 
 const header = live<ChatHeader>(() => Chat.state());

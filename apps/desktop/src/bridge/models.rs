@@ -109,7 +109,7 @@ pub struct DefaultChoice {
     pub label: String,
 }
 
-fn level_label(value: &str, label: &str) -> String {
+pub(super) fn level_label(value: &str, label: &str) -> String {
     peno_chat_presentation::effort_label(value, Some(label).filter(|l| !l.is_empty()), chinese())
 }
 

@@ -78,10 +78,6 @@ pub(crate) fn tr_ago(en_unit: &'static str, zh_unit: &'static str, count: u64) -
     }
 }
 
-pub(crate) fn use_default_model() -> String {
-    tr("Use default model", "使用默认模型")
-}
-
 /// Platform-appropriate label for revealing a workspace folder in the
 /// system file manager: (English, Chinese).
 pub fn reveal_label_en_zh(os: Option<Os>) -> (&'static str, &'static str) {

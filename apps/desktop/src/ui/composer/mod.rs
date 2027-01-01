@@ -6,7 +6,6 @@ mod add_menu;
 mod attachments;
 mod prompts;
 mod queue;
-mod selectors;
 mod status;
 mod suggestions;
 pub(crate) mod voice;
@@ -14,10 +13,9 @@ pub(crate) mod voice;
 use add_menu::add_menu;
 use attachments::{attachment_strip, trigger_menu};
 use queue::{outcome_notice, queue_panel};
-use selectors::{permission_select, session_config_picker};
 use status::status_strip;
 
-use super::labels::effort_label;
+use crate::bridge::store;
 
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -25,7 +23,7 @@ use std::time::Duration;
 
 use nsh_base::theme;
 use nsh_base::tooltip;
-use nsh_base::{PopoverEvent, SelectEntry, SelectItem, button, popover};
+use nsh_base::{PopoverEvent, button, popover};
 use nsh_core::AccessibilityValue;
 use nsh_core::Checked;
 use nsh_core::LiveRegion;
@@ -34,7 +32,7 @@ use nsh_core::keymap::{OverFocused, When};
 use nsh_core::picker::PickedStatus;
 use nsh_core::prelude::*;
 
-use crate::agent::events::{AttachmentKind, EffortState, ModelInfo, PermissionOption};
+use crate::agent::events::{AttachmentKind, PermissionOption};
 use crate::agent::provider::ProviderKind;
 use crate::i18n::{chinese, tr};
 use crate::state::composer::{
@@ -52,8 +50,7 @@ use crate::state::{
     branch_choices,
 };
 use crate::ui::controls::{
-    Button, ButtonTone, ControlSize, IconButton, IconButtonTone, QUEUE_ICON, RowButton, STEER_ICON,
-    control_icon,
+    Button, ButtonTone, ControlSize, IconButton, IconButtonTone, RowButton, control_icon,
 };
 use crate::ui::format::{format_speed, format_tokens};
 use crate::ui::sidebar::workspace_display_name;
@@ -73,11 +70,9 @@ pub(super) const PLUS_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" wi
 const ARROW_LEFT_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>"#;
 const CHEVRON_RIGHT_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>"#;
 pub(super) const FILE_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/></svg>"#;
-const SEND_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>"#;
 
 const BOLT_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M14 2 4 14h7l-1 8 10-12h-7Z"/></svg>"#;
 const CLOCK_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>"#;
-const STOP_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="5" width="14" height="14" rx="2"/></svg>"#;
 const SEARCH_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5"/></svg>"#;
 const INPUT_PAD_X: f32 = 21.0;
 const INPUT_PAD_TOP: f32 = 18.0;
@@ -105,44 +100,139 @@ fn tooltip_bubble(label: impl Fn() -> String + 'static) -> impl IntoElement {
         )
 }
 
-pub fn composer(store: Store, session: SessionModel, read_only: Memo<bool>) -> impl IntoElement {
-    cleanup(move || store.flush_draft_sync(session.id));
-    effect(move || {
-        let _ = session.draft.get();
-        store.sync_draft_title(session.id);
-    });
-    let permission = session.permission;
-    let workspace = store.active_workspace();
-    let git = workspace.map(|workspace| workspace.git);
-    let notice = signal(Option::<String>::None);
+fn read_only_state(store: Store, session: SessionModel) -> Memo<bool> {
+    computed(move || {
+        let meta = session.meta.get();
+        meta.started
+            && meta.status == SessionStatus::Idle
+            && store.agents_signal().with(|agents| {
+                agents
+                    .iter()
+                    .find(|agent| agent.kind == meta.provider)
+                    .is_some_and(|agent| !store.is_status_selectable(agent))
+            })
+    })
+}
+
+/// Permission approval bar, mounted by the TSX composer shell.
+pub fn composer_permission_bar() -> impl IntoElement {
+    let store = store();
+    view().child(dynamic(move || {
+        let Some(session) = store.active_session() else {
+            return view().into_element();
+        };
+        if session.permission.with(Option::is_none) {
+            return view().into_element();
+        }
+        permission_bar(store, session).into_element()
+    }))
+}
+
+/// Queue panel and voice notice banner, mounted by the TSX composer shell.
+pub fn composer_queue_and_voice() -> impl IntoElement {
+    let store = store();
+    let notice = crate::bridge::composer::notice_signal();
     view()
-        .flex_none()
-        .w_full()
-        .test_id("conversation-composer")
-        .pb_4()
-        .pt_2()
+        .flex_col()
         .gap_3()
-        .child(when(
-            move || permission.with(Option::is_some),
-            move || permission_bar(store, session),
-        ))
-        .child(when(
-            move || !session.queue.with(Vec::is_empty) || session.queue_paused.get(),
-            move || queue_panel(store, session, notice, read_only),
-        ))
+        .child(dynamic(move || {
+            let Some(session) = store.active_session() else {
+                return view().into_element();
+            };
+            let read_only = read_only_state(store, session);
+            if !session.queue.with(Vec::is_empty) || session.queue_paused.get() {
+                return queue_panel(store, session, notice, read_only).into_element();
+            }
+            view().into_element()
+        }))
         .child(when(
             move || store.voice_control().notice.with(Option::is_some),
             move || voice::voice_notice_banner(store.voice_control(), store),
         ))
-        .child(
-            when(read_only, move || read_only_card(store, session)).otherwise(move || {
-                view()
-                    .w_full()
-                    .gap_2()
-                    .child(input_card(store, session, notice))
-                    .child(status_strip(store, session, workspace, git))
-            }),
-        )
+}
+
+/// Read-only card shown when the active agent is unavailable.
+pub fn composer_read_only_card() -> impl IntoElement {
+    let store = store();
+    view().child(dynamic(move || {
+        let Some(session) = store.active_session() else {
+            return view().into_element();
+        };
+        if read_only_state(store, session).get() {
+            read_only_card(store, session).into_element()
+        } else {
+            view().into_element()
+        }
+    }))
+}
+
+/// Add-attachment / skill / command menu, mounted by the TSX composer shell.
+pub fn composer_add_menu(store: Store, session: SessionModel) -> impl IntoElement {
+    add_menu(
+        store,
+        session,
+        crate::bridge::composer::notice_signal(),
+        crate::bridge::composer::input_ref(),
+    )
+}
+
+/// Voice input controls, mounted by the TSX composer shell.
+pub fn composer_voice_controls(store: Store, session: SessionModel) -> impl IntoElement {
+    voice::voice_controls(
+        store,
+        session,
+        store.voice_control(),
+        crate::bridge::composer::input_ref(),
+    )
+}
+
+/// Workspace/branch/context status strip, mounted by the TSX composer shell.
+pub fn composer_status_strip() -> impl IntoElement {
+    let store = store();
+    view().child(dynamic(move || {
+        let Some(session) = store.active_session() else {
+            return view().into_element();
+        };
+        let workspace = store.active_workspace();
+        let git = workspace.map(|workspace| workspace.git);
+        status_strip(store, session, workspace, git).into_element()
+    }))
+}
+
+/// Submits the draft from TSX with the shared suggestion signals.
+pub fn submit_from_tsx() {
+    let store = store();
+    let Some(session) = store.active_session() else {
+        return;
+    };
+    submit_with_signals(
+        store,
+        session,
+        None,
+        crate::bridge::composer::picker_open_signal(),
+        crate::bridge::composer::highlight_signal(),
+        crate::bridge::composer::dismissed_signal(),
+        crate::bridge::composer::input_ref(),
+        crate::bridge::composer::notice_signal(),
+    );
+}
+
+/// Submits the draft from TSX with an explicit follow-up mode.
+pub fn submit_mode_from_tsx(mode: Option<SendMode>) {
+    let store = store();
+    let Some(session) = store.active_session() else {
+        return;
+    };
+    submit_with_signals(
+        store,
+        session,
+        mode,
+        crate::bridge::composer::picker_open_signal(),
+        crate::bridge::composer::highlight_signal(),
+        crate::bridge::composer::dismissed_signal(),
+        crate::bridge::composer::input_ref(),
+        crate::bridge::composer::notice_signal(),
+    );
 }
 
 use prompts::{permission_bar, read_only_card};
@@ -159,16 +249,17 @@ fn active_workspace_path(store: Store) -> PathBuf {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn handle_submit(
+fn submit_with_signals(
     store: Store,
     session: SessionModel,
-    draft_sig: Signal<ComposerDraft>,
+    mode: Option<SendMode>,
     config_open: Signal<bool>,
     highlight: Signal<usize>,
     dismissed: Signal<bool>,
     input_ref: ElementRef,
     notice: Signal<Option<String>>,
 ) {
+    let draft_sig = session.draft;
     let draft = draft_sig.get();
     if draft.is_empty() {
         return;
@@ -207,10 +298,10 @@ fn handle_submit(
                     input_ref.focus();
                     return;
                 }
-                submit_draft(store, session, notice);
+                submit_draft_with_mode(store, session, notice, mode);
                 return;
             }
-            apply_selected_suggestion(draft_sig, provider, selected, &trigger, input_ref);
+            apply_selected_suggestion(session.draft, provider, selected, &trigger, input_ref);
             return;
         }
     }
@@ -233,11 +324,7 @@ fn handle_submit(
         input_ref.focus();
         return;
     }
-    submit_draft(store, session, notice);
-}
-
-fn submit_draft(store: Store, session: SessionModel, notice: Signal<Option<String>>) {
-    submit_draft_with_mode(store, session, notice, None);
+    submit_draft_with_mode(store, session, notice, mode);
 }
 
 fn submit_draft_with_mode(
@@ -273,27 +360,25 @@ fn message_box_folder_kind(store: Store) -> Option<FolderDropKind> {
         })
 }
 
-fn input_card(
+/// Input area with attachments, the controlled input, suggestion menu and
+/// file drop handling, mounted inside the TSX composer card.
+pub fn composer_input_area(
     store: Store,
     session: SessionModel,
-    notice: Signal<Option<String>>,
+    children: Children,
 ) -> impl IntoElement {
+    cleanup(move || store.flush_draft_sync(session.id));
+    effect(move || {
+        let _ = session.draft.get();
+        store.sync_draft_title(session.id);
+    });
+    let notice = crate::bridge::composer::notice_signal();
     let draft_sig = session.draft;
     let height = signal(px(0.0));
-    let config_open = signal(false);
-    let permission_open = signal(false);
-    // Opening the standalone Settings window closes any composer menu left open
-    // in the main window.
-    effect(move || {
-        if store.settings_open_signal().get() {
-            config_open.set(false);
-            permission_open.set(false);
-        }
-    });
-    let highlight = signal(0usize);
-    let dismissed = signal(false);
+    let highlight = crate::bridge::composer::highlight_signal();
+    let dismissed = crate::bridge::composer::dismissed_signal();
     let drag_active = signal(false);
-    let input_ref = element_ref();
+    let input_ref = crate::bridge::composer::input_ref();
     let last_focus_request = std::rc::Rc::new(std::cell::Cell::new(0_u64));
     effect(move || {
         if let Some((generation, caret)) = store.composer_focus_request_signal().get()
@@ -307,7 +392,6 @@ fn input_card(
     let card_ref = element_ref();
     let voice = store.voice_control();
     cleanup(move || voice.stop_internal());
-    let status = computed(move || session.meta.with(|meta| meta.status));
     on_key_with(
         "mod+enter",
         KeyOptions {
@@ -583,7 +667,7 @@ fn input_card(
                                         notice.set(Some(errors.join(" ")));
                                     }
                                 })
-                                .placeholder(move || composer_placeholder(store, session))
+                                .placeholder(move || crate::bridge::composer::placeholder(store))
                                 .hint(move || {
                                     tr(
                                         "Enter to send, Shift+Enter for a new line",
@@ -618,11 +702,11 @@ fn input_card(
                                     height.set(size.height);
                                 })
                                 .on_submit(move |_: &str| {
-                                    handle_submit(
+                                    submit_with_signals(
                                         store,
                                         session,
-                                        draft_sig,
-                                        config_open,
+                                        None,
+                                        crate::bridge::composer::picker_open_signal(),
                                         highlight,
                                         dismissed,
                                         input_ref,
@@ -632,232 +716,8 @@ fn input_card(
                         ),
                 ),
         )
-        // Controls row: attach and permissions on the left; the combined
-        // agent/model/thinking picker and send/stop right-aligned together.
-        .child(
-            view()
-                .w_full()
-                .px(px(15.0))
-                .pt(px(11.0))
-                .pb(px(11.0))
-                .flex_row()
-                .items_center()
-                .gap(px(6.0))
-                .child(add_menu(store, session, notice, input_ref))
-                .child(when(
-                    move || session.permission_modes.with(|modes| modes.len() > 1),
-                    move || permission_select(store, session, permission_open),
-                ))
-                .child(
-                    view()
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .flex_row()
-                        .items_center()
-                        .justify_end()
-                        .gap(px(6.0))
-                        .child(session_config_picker(store, session, config_open))
-                        .child(voice::voice_controls(store, session, voice, input_ref))
-                        // One trailing slot: typing a follow-up replaces Stop with Queue or Steer.
-                        .child(
-                            when(
-                                move || {
-                                    status.get() != SessionStatus::Idle
-                                        && draft_sig.with(ComposerDraft::is_empty)
-                                },
-                                move || transport_button(store, session, notice, true),
-                            )
-                            .otherwise(move || transport_button(store, session, notice, false)),
-                        ),
-                ),
-        )
+        .child(children)
         .child(trigger_menu(
             store, session, draft_sig, highlight, dismissed, input_ref, card_ref,
         ))
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum SendAction {
-    Send,
-    Queue,
-    Steer,
-}
-
-fn send_action(store: Store, session: SessionModel) -> SendAction {
-    if session.meta.with(|meta| meta.status) == SessionStatus::Idle {
-        return SendAction::Send;
-    }
-    let behavior = store.follow_up_behavior_signal().get();
-    if behavior == FollowUpBehavior::Steer && session.can_steer.get() {
-        SendAction::Steer
-    } else {
-        SendAction::Queue
-    }
-}
-
-fn send_button_label(store: Store, session: SessionModel) -> String {
-    match send_action(store, session) {
-        SendAction::Send => tr("Send", "发送").to_owned(),
-        SendAction::Queue => tr("Queue", "排队").to_owned(),
-        SendAction::Steer => tr("Steer", "插入").to_owned(),
-    }
-}
-
-fn send_button_tooltip(store: Store, session: SessionModel) -> String {
-    match send_action(store, session) {
-        SendAction::Send => tr("Send message", "发送消息").to_owned(),
-        SendAction::Queue => tr(
-            "Queue for after the current turn",
-            "排队，当前回合结束后发送",
-        )
-        .to_owned(),
-        SendAction::Steer => {
-            if session.meta.with(|meta| meta.provider) == ProviderKind::Claude {
-                tr(
-                    "Interrupt the current reply and steer",
-                    "中断当前回复并插入这条消息",
-                )
-                .to_owned()
-            } else {
-                tr("Steer the running turn", "插入当前回合").to_owned()
-            }
-        }
-    }
-}
-
-fn composer_placeholder(store: Store, session: SessionModel) -> String {
-    let meta = session.meta.get();
-    let name = meta.provider.display_name();
-    match meta.status {
-        SessionStatus::WaitingPermission => {
-            tr("Reply after reviewing this request…", "审核请求后再回复…")
-        }
-        SessionStatus::Running if !session.queue.with(Vec::is_empty) => {
-            tr("Add another follow-up…", "继续添加后续消息…")
-        }
-        SessionStatus::Running => {
-            if chinese() {
-                format!("在 {name} 工作时添加后续消息…")
-            } else {
-                format!("Add a follow-up while {name} works…")
-            }
-        }
-        SessionStatus::Idle => {
-            if let Some(id) = meta.bot_id
-                && let Some(bot) = store
-                    .bots_signal()
-                    .with(|bots| bots.iter().find(|b| b.id == id).map(|b| b.name.clone()))
-            {
-                if chinese() {
-                    format!("向 {bot} 提问…")
-                } else {
-                    format!("Ask {bot} about this workspace…")
-                }
-            } else if meta.draft {
-                if chinese() {
-                    format!("向 {name} 描述任务…")
-                } else {
-                    format!("Describe a task for {name}…")
-                }
-            } else if chinese() {
-                format!("向 {name} 发送消息…")
-            } else {
-                format!("Message {name}…")
-            }
-        }
-    }
-}
-
-fn transport_button(
-    store: Store,
-    session: SessionModel,
-    notice: Signal<Option<String>>,
-    stop: bool,
-) -> impl IntoElement {
-    let disabled = computed(move || !stop && session.draft.with(ComposerDraft::is_empty));
-    let tooltip_id = if stop {
-        "composer-stop-tooltip"
-    } else {
-        "composer-send-tooltip"
-    };
-    view()
-        .flex_none()
-        .tooltip(
-            tooltip()
-                .placement(Placement::Top)
-                .offset(Points(6.0))
-                .child(view().test_id(tooltip_id).child(tooltip_bubble(move || {
-                    if stop {
-                        tr("Stop the current turn", "停止当前回合")
-                    } else {
-                        send_button_tooltip(store, session)
-                    }
-                }))),
-        )
-        .child(
-            button()
-                .test_id(if stop {
-                    "composer-stop"
-                } else {
-                    "composer-send"
-                })
-                .accessibility_label(move || {
-                    let label = if stop {
-                        tr("Stop", "停止")
-                    } else {
-                        send_button_label(store, session)
-                    };
-                    Some(SharedString::from(label))
-                })
-                .disabled(disabled)
-                .flex_none()
-                .size(px(40.0))
-                .rounded_full()
-                .items_center()
-                .justify_center()
-                .bg(move || {
-                    if disabled.get() {
-                        theme().muted
-                    } else {
-                        theme().primary
-                    }
-                })
-                .text_color(move || {
-                    if disabled.get() {
-                        theme().muted_foreground
-                    } else {
-                        theme().primary_foreground
-                    }
-                })
-                .transition_colors()
-                .transition_transform()
-                .duration(move || if reduce_motion() { 0.0_f32 } else { 150.0_f32 })
-                .hover(|s| s.opacity(0.9))
-                .active(|s| {
-                    s.opacity(0.8)
-                        .scale(if reduce_motion() { 1.0 } else { 0.95 })
-                })
-                .disabled_style(|s| s.opacity(1.0).scale(1.0))
-                .focus_visible(|s| s.outline(px(2.0)).outline_color(move || theme().ring))
-                .on_press(move || {
-                    if stop {
-                        store.voice_control().stop_internal();
-                        store.stop_active();
-                    } else {
-                        submit_draft(store, session, notice);
-                    }
-                })
-                .child(dynamic(move || {
-                    let icon = if stop {
-                        STOP_ICON
-                    } else {
-                        match send_action(store, session) {
-                            SendAction::Send => SEND_ICON,
-                            SendAction::Queue => QUEUE_ICON,
-                            SendAction::Steer => STEER_ICON,
-                        }
-                    };
-                    control_icon(icon, 21.0).into_element()
-                })),
-        )
 }

@@ -1,9 +1,18 @@
 import { computed, effect, Scroll, signal, Text, View, windowSize, type JSX } from "nsh";
 import { Button as BaseButton, HoverCard, Input, Popover, Toolbar } from "nsh/base";
-import { Models, type AgentCatalog, type ModelRow } from "peno/native";
+import {
+  Models,
+  SessionPicker,
+  type AgentCatalog,
+  type ModelRow,
+  type SessionPickerState,
+} from "peno/native";
 import { tr } from "../../lib/i18n";
+import { live } from "../../lib/live";
 import { Button, Icon, IconButton, icons } from "../../ui";
 import { catalogs } from "./store";
+
+const sessionState = live<SessionPickerState>(() => SessionPicker.state());
 
 export type PickerIds = {
   agentPrefix: string;
@@ -16,7 +25,7 @@ export type PickerIds = {
  * `form`: choosing an agent commits it and closes. `defaults`: the picker stays
  * open so the model and thinking level follow, and offers catalog actions.
  */
-export type PickerMode = "form" | "defaults";
+export type PickerMode = "form" | "defaults" | "session";
 
 type PickerProps = {
   mode: PickerMode;
@@ -27,12 +36,16 @@ type PickerProps = {
   onModel: (kind: string, model: string) => void;
   onThinking?: (kind: string, model: string, level: string) => void;
   trigger: JSX.Element;
+  started?: boolean;
+  controlledOpen?: boolean;
+  onOpenChange?: (open: boolean) => void;
 };
 
 const ROW = "min-h-9 min-w-0 flex-1 flex-row items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-foreground/6 active:opacity-70 focus-visible:outline-2 focus-visible:outline-ring";
 
 // Past the panel's edge by 6: the scroll gutter on the right, the agent rail on the left.
-const FLYOUT_OFFSET = { right: 27, left: 77 };
+const flyoutOffset = (side: "left" | "right", started: boolean) =>
+  side === "left" ? (started ? 15 : 77) : 27;
 
 const matches = (agent: AgentCatalog, query: string) =>
   agent.name.toLowerCase().includes(query) || agent.kind.includes(query);
@@ -73,6 +86,7 @@ function ModelOption(props: {
   onHover: (key: string | undefined) => void;
   onSelect: () => void;
   onThinking: (level: string) => void;
+  started?: boolean;
 }) {
   const levels = () => props.thinking && props.row.thinking.state !== "unavailable";
   const prepare = () => {
@@ -137,13 +151,18 @@ function ModelOption(props: {
         closeDelay={280}
         placement={side()}
         align="start"
-        offset={FLYOUT_OFFSET[side()]}
+        offset={flyoutOffset(side(), props.started ?? false)}
         margin={8}
         onOpenChange={(event) => {
           if (event.open) {
             props.onHover(props.rowKey);
             prepare();
           } else if (props.hovered === props.rowKey) props.onHover(undefined);
+        }}
+        onPosition={(event) => {
+          if (event.placement === "left" || event.placement === "right") {
+            side.set(event.placement);
+          }
         }}
         trigger={row()}
       >
@@ -178,7 +197,8 @@ function Panel(props: PickerProps & { close: () => void }) {
   const preview = signal<string | undefined>(undefined);
   const hovered = signal<string | undefined>(undefined);
   const needle = () => query().trim().toLowerCase();
-  const agents = () => catalogs()?.agents ?? [];
+  const agents = () =>
+    props.mode === "session" ? sessionState()?.agents ?? [] : catalogs()?.agents ?? [];
   const height = () => Math.min(Math.max(windowSize().height * 0.36, 156), 270);
   // The current agent leads the rail.
   const rail = () => {
@@ -199,10 +219,17 @@ function Panel(props: PickerProps & { close: () => void }) {
   });
   const agent = computed(() => props.agent);
   effect(() => {
-    Models.ensure(agent());
+    if (props.mode === "session") SessionPicker.ensure(agent());
+    else Models.ensure(agent());
   });
   const browse = (kind: string) => {
     hovered.set(undefined);
+    if (props.mode === "session") {
+      // The composer's agent rail previews models without switching the session.
+      preview.set(kind);
+      SessionPicker.ensure(kind);
+      return;
+    }
     props.onAgent(kind);
     if (props.mode === "form") props.close();
     else {
@@ -212,7 +239,10 @@ function Panel(props: PickerProps & { close: () => void }) {
   };
   const footer = () => agents().find((agent) => agent.kind === props.agent);
   return (
-    <View testID="session-config-panel" class="w-[384px] rounded-2xl border border-border bg-popover p-2 shadow-md">
+    <View
+      testID="session-config-panel"
+      class={`${props.mode === "session" && props.started ? "w-[322px]" : "w-[384px]"} rounded-2xl border border-border bg-popover p-2 shadow-md`}
+    >
       <View class="m-1 min-h-[38px] flex-row items-center gap-2 rounded-lg border border-input bg-background px-3 focus-within:border-ring">
         <Icon svg={icons.search} tone="muted-foreground" />
         <Input
@@ -228,6 +258,7 @@ function Panel(props: PickerProps & { close: () => void }) {
         />
       </View>
       <View class="mt-1 w-full flex-row gap-2">
+        <If when={!props.started}>
         <Scroll testID="agent-section" class="w-[54px] shrink-0 border-r border-border" style={{ height: height() }}>
           <Toolbar axis="vertical" accessibilityLabel={tr("Agents", "智能体")} class="gap-1 py-1 pl-2">
             <Each of={rail()} key={(agent) => agent.kind}>
@@ -247,6 +278,7 @@ function Panel(props: PickerProps & { close: () => void }) {
             </Each>
           </Toolbar>
         </Scroll>
+        </If>
         <View class="min-w-0 flex-1">
           <If
             when={visible()}
@@ -273,7 +305,7 @@ function Panel(props: PickerProps & { close: () => void }) {
                     <Text testID="session-config-agent-title" role="header" class="truncate min-w-0 flex-1 text-sm font-semibold text-foreground">
                       {current().name}
                     </Text>
-                    <If when={props.mode === "defaults" && !active() && matches(current(), needle())}>
+                    <If when={!active() && matches(current(), needle())}>
                       <Button
                         testID="session-config-use-default"
                         variant="ghost"
@@ -289,19 +321,22 @@ function Panel(props: PickerProps & { close: () => void }) {
                   </View>
                   <Scroll testID="model-section" class="min-h-0 w-full flex-1">
                     <View class="w-full pr-3">
-                      <ModelOption
-                        row={current().fallback}
-                        kind={kind()}
-                        rowKey="__default__"
-                        testID={props.ids.defaultModel}
-                        badgeID=""
-                        selected={active() && props.model === ""}
-                        thinking={props.mode === "defaults"}
-                        hovered={hovered()}
-                        onHover={(key) => hovered.set(key)}
-                        onSelect={() => choose("")}
-                        onThinking={think("")}
-                      />
+                      <If when={props.mode !== "session"}>
+                        <ModelOption
+                          row={current().fallback}
+                          kind={kind()}
+                          rowKey="__default__"
+                          testID={props.ids.defaultModel}
+                          badgeID=""
+                          selected={active() && props.model === ""}
+                          thinking={props.mode === "defaults"}
+                          hovered={hovered()}
+                          onHover={(key) => hovered.set(key)}
+                          onSelect={() => choose("")}
+                          onThinking={think("")}
+                          started={props.started}
+                        />
+                      </If>
                       <Each of={models()} key={(model) => model.key}>
                         {(model) => (
                           <ModelOption
@@ -311,11 +346,12 @@ function Panel(props: PickerProps & { close: () => void }) {
                             testID={`${props.ids.modelPrefix}${keyOf(model())}`}
                             badgeID={`${props.ids.multiplierPrefix}${keyOf(model())}`}
                             selected={active() && props.model === model().key}
-                            thinking={props.mode === "defaults"}
+                            thinking={props.mode !== "form"}
                             hovered={hovered()}
                             onHover={(key) => hovered.set(key)}
                             onSelect={() => choose(model().key)}
                             onThinking={think(model().key)}
+                            started={props.started}
                           />
                         )}
                       </Each>
@@ -339,8 +375,7 @@ function Panel(props: PickerProps & { close: () => void }) {
           </If>
         </View>
       </View>
-      <If when={props.mode === "defaults"}>
-        <View class="my-1.5 h-px w-full bg-border/45" />
+      <View class="my-1.5 h-px w-full bg-border/45" />
         <View class="w-full flex-row items-center gap-2 px-2">
           <Text
             testID="session-config-models-status"
@@ -361,7 +396,11 @@ function Panel(props: PickerProps & { close: () => void }) {
             tooltip
             spinning={footer()?.loading ?? false}
             disabled={footer()?.loading ?? false}
-            onPress={() => Models.refresh(props.agent)}
+            onPress={() =>
+              props.mode === "session"
+                ? SessionPicker.refresh(props.agent)
+                : Models.refresh(props.agent)
+            }
           />
           <IconButton
             testID="session-config-manage-agents"
@@ -370,32 +409,38 @@ function Panel(props: PickerProps & { close: () => void }) {
             tooltip
             onPress={() => {
               props.close();
-              Models.manageAgents();
+              if (props.mode === "session") SessionPicker.manageAgents();
+              else Models.manageAgents();
             }}
           />
         </View>
-      </If>
     </View>
   );
 }
 
 /** The agent and model selection shared by Settings defaults and the dialogs. */
 export function ModelPicker(props: PickerProps) {
-  const open = signal(false);
+  const localOpen = signal(false);
+  const open = () => props.controlledOpen ?? localOpen();
+  const setOpen = (next: boolean) => {
+    if (props.controlledOpen === undefined) localOpen.set(next);
+    props.onOpenChange?.(next);
+  };
   return (
     <Popover
       testID="session-config-popover"
       open={open()}
-      onOpenChange={(event) => open.set(event.open)}
-      placement="bottom"
-      align="start"
-      offset={4}
+      onOpenChange={(event) => setOpen(event.open)}
+      placement={props.mode === "session" ? "top" : "bottom"}
+      align={props.mode === "session" ? "end" : "start"}
+      offset={props.mode === "session" ? 8 : 4}
       margin={8}
       class="min-w-0 w-full"
       trigger={props.trigger}
     >
       <If when={open()}>
         <Panel
+          started={props.started}
           mode={props.mode}
           ids={props.ids}
           agent={props.agent}
@@ -404,7 +449,7 @@ export function ModelPicker(props: PickerProps) {
           onModel={props.onModel}
           onThinking={props.onThinking}
           trigger={undefined}
-          close={() => open.set(false)}
+          close={() => setOpen(false)}
         />
       </If>
     </Popover>

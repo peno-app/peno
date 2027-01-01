@@ -8,8 +8,8 @@ use nsh_core::prelude::*;
 
 use super::tokens::{
     BUTTON_ACTIVE_OPACITY, BUTTON_DISABLED_OPACITY, BUTTON_HOVER_OPACITY, ICON_ACTIVE_OPACITY,
-    ICON_DISABLED_OPACITY, ICON_HOVER_ALPHA, RADIUS_LG, RADIUS_SM, SIDEBAR_HOVER_ALPHA,
-    SURFACE_HOVER_ALPHA, SURFACE_HOVER_ALPHA_STRONG, feedback_ms,
+    ICON_DISABLED_OPACITY, ICON_HOVER_ALPHA, RADIUS_LG, RADIUS_SM, SURFACE_HOVER_ALPHA,
+    SURFACE_HOVER_ALPHA_STRONG, feedback_ms,
 };
 use crate::i18n::tr;
 
@@ -133,6 +133,7 @@ impl Button {
         self
     }
 
+    #[allow(dead_code)]
     pub(crate) fn disabled(mut self, disabled: impl Fn() -> bool + 'static) -> Self {
         self.disabled = Some(Rc::new(disabled));
         self
@@ -250,7 +251,6 @@ impl Button {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum IconButtonTone {
     Default,
-    Sidebar,
 }
 
 pub(crate) struct IconButton {
@@ -292,11 +292,13 @@ impl IconButton {
         self
     }
 
+    #[allow(dead_code)]
     pub(crate) fn selected(mut self, selected: impl Fn() -> bool + 'static) -> Self {
         self.selected = Some(Rc::new(selected));
         self
     }
 
+    #[allow(dead_code)]
     pub(crate) fn disabled(mut self, disabled: impl Fn() -> bool + 'static) -> Self {
         self.disabled = Some(Rc::new(disabled));
         self
@@ -343,7 +345,6 @@ impl IconButton {
             .bg(move || {
                 if base_bg_selected() {
                     match tone {
-                        IconButtonTone::Sidebar => theme().sidebar_accent,
                         IconButtonTone::Default => {
                             theme().foreground.opacity(SURFACE_HOVER_ALPHA_STRONG)
                         }
@@ -364,15 +365,6 @@ impl IconButton {
                         theme().foreground.opacity(ICON_HOVER_ALPHA)
                     }
                 }),
-                IconButtonTone::Sidebar => s.bg(move || {
-                    if hover_selected() {
-                        theme().sidebar_accent
-                    } else if hover_disabled() {
-                        AdaptiveColor::TRANSPARENT
-                    } else {
-                        theme().sidebar_foreground.opacity(SIDEBAR_HOVER_ALPHA)
-                    }
-                }),
             })
             .opacity(opacity)
             .transition_colors()
@@ -381,7 +373,6 @@ impl IconButton {
             .focus_visible(|s| s.outline(px(2.0)).outline_color(move || theme().ring))
             .text_color(move || match tone {
                 IconButtonTone::Default => theme().muted_foreground,
-                IconButtonTone::Sidebar => theme().muted_foreground,
             })
             .child(self.icon);
         if !test_id.is_empty() {

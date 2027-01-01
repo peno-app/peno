@@ -7,11 +7,13 @@ mod about;
 mod agents;
 mod automations;
 mod chat;
+pub(crate) mod composer;
 mod editors;
 mod models;
 mod overlays;
 mod remote;
 mod rename;
+mod session_picker;
 mod settings;
 mod shell;
 mod sidebar;
@@ -28,12 +30,14 @@ pub(crate) fn register(registry: &mut Registry) {
         .module::<about::About>()
         .module::<agents::Agents>()
         .module::<chat::Chat>()
+        .module::<composer::Composer>()
         .module::<automations::Automations>()
         .module::<editors::Editors>()
         .module::<models::Models>()
         .module::<overlays::Overlays>()
         .module::<remote::Remote>()
         .module::<rename::Rename>()
+        .module::<session_picker::SessionPicker>()
         .module::<settings::Settings>()
         .module::<shell::MainShell>()
         .module::<sidebar::Sidebar>()
