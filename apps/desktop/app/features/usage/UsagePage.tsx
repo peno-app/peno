@@ -1,53 +1,12 @@
-import { effect, fontScale, Image, Scroll, signal, Text, token, View, windowSize, type ScrollRef } from "nsh";
-import { Button as BaseButton, Popover, Progress } from "nsh/base";
+import { effect, fontScale, Scroll, signal, Text, View, windowSize, type ScrollRef } from "nsh";
+import { Popover, Progress } from "nsh/base";
 import { titleBar } from "nsh/desktop";
 import { Usage, type UsageCard, type UsageState, type UsageWindow } from "peno/native";
 import { tr } from "../../lib/i18n";
 import { live } from "../../lib/live";
-import { Button, Icon, IconButton, icons, Switch } from "../../ui";
+import { Button, EmptyState, Icon, IconButton, icons, PageHeader, Switch, ToolbarAction } from "../../ui";
 
 const usage = live<UsageState>(() => Usage.state());
-
-/** Toolbar actions keep their accessible label when a narrow header hides the text. */
-function ToolbarAction(props: {
-  testID: string;
-  icon: string;
-  label: string;
-  accessibilityLabel?: string;
-  compact?: boolean;
-  primary?: boolean;
-  disabled?: boolean;
-  busy?: boolean;
-  expanded?: boolean;
-  spinning?: boolean;
-  onPress?: () => void;
-}) {
-  const tone = () => {
-    if (props.primary) return "border-transparent bg-primary hover:opacity-90";
-    if (props.expanded) return "border-transparent bg-accent";
-    return "border-input bg-card hover:bg-muted";
-  };
-  return (
-    <BaseButton
-      testID={props.testID}
-      accessibilityLabel={props.accessibilityLabel ?? props.label}
-      disabled={props.disabled ?? false}
-      busy={props.busy ?? false}
-      expanded={props.expanded ?? null}
-      onPress={() => props.onPress?.()}
-      class={`min-h-[34px] flex-row items-center justify-center gap-2 rounded-[9px] border px-3 transition-colors motion-reduce:transition-none active:opacity-75 disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-ring ${tone()}`}
-    >
-      <View class={props.spinning ? "animate-spin motion-reduce:animate-none" : ""}>
-        <Icon svg={props.icon} tone={props.primary ? "primary-foreground" : props.expanded ? "accent-ink" : "foreground"} />
-      </View>
-      <Text
-        class={`text-[13px] font-medium ${props.compact ? "hidden" : ""} ${props.primary ? "text-primary-foreground" : props.expanded ? "text-accent-ink" : "text-foreground"}`}
-      >
-        {props.label}
-      </Text>
-    </BaseButton>
-  );
-}
 
 function ProvidersPanel(props: { state: UsageState; onClose: () => void }) {
   const count = () => `${props.state.providers.filter((p) => p.enabled).length}/${props.state.providers.length}`;
@@ -278,53 +237,29 @@ function Table(props: { state: UsageState }) {
   );
 }
 
-/** The dotted illustration behind the empty page's icon. */
-function emptyArt(): string {
-  const color = (name: "input" | "brand-accent" | "card" | "background") => String(token(name));
-  let dots = "";
-  for (let i = -6; i <= 6; i += 1) {
-    for (let j = -3; j <= 3; j += 1) {
-      if (i * i + 3 * j * j < 42) dots += `<circle cx="${i * 20}" cy="${j * 20}" r="1.15"/>`;
-    }
-  }
-  const outline = color("input");
-  const orange = color("brand-accent");
-  const paper = color("background");
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 144"><g transform="translate(128 72)"><g fill="${outline}">${dots}</g><path d="M-66 38C-113 32-101-30-38-45S79-45 84-16" stroke="${outline}" fill="none" stroke-width="1.4" stroke-dasharray="3 5"/><circle cx="-85" cy="-22" r="5" fill="${orange}" stroke="${paper}" stroke-width="1.5"/><rect x="-45" y="-41" width="90" height="82" rx="20" fill="${color("card")}" stroke="${outline}" stroke-width="1.5"/><circle cx="77" cy="-37" r="9" fill="${orange}" stroke="${paper}" stroke-width="3"/></g></svg>`;
-}
-
-function EmptyState(props: { state: UsageState; onChoose: () => void }) {
+function NoUsage(props: { state: UsageState; onChoose: () => void }) {
   const none = () => props.state.providers.every((p) => !p.enabled);
   return (
-    <View class="w-full max-w-[480px] items-center justify-center gap-4 self-center py-8" style={{ minHeight: Math.max(windowSize().height - 130, 0) }}>
-      <View testID="usage-empty-icon" class="w-[280px] max-w-full items-center justify-center" style={{ aspectRatio: 256 / 144 }}>
-        <Image
-          src={`data:image/svg+xml;utf8,${encodeURIComponent(emptyArt())}`}
-          accessible={false}
-          class="absolute inset-0 size-full"
-        />
-        <Icon svg={icons.usage} size={48} />
-      </View>
-      <Text role="header" accessibilityLevel={2} class="text-center text-[27px] font-semibold text-foreground">
-        {tr("No usage data", "暂无用量数据")}
-      </Text>
-      <Text class="text-center text-base text-muted-foreground">
-        {none()
+    <EmptyState
+      iconTestID="usage-empty-icon"
+      icon={icons.usage}
+      title={tr("No usage data", "暂无用量数据")}
+      description={
+        none()
           ? tr("No agents are selected for usage.", "未选择需要展示用量的智能体。")
           : tr(
               "Choose which signed-in agents to track. Your credentials stay on this computer.",
               "选择需要查看用量的已登录智能体。登录凭据仅保存在本机。",
-            )}
-      </Text>
-      <View class="mt-4 flex-row flex-wrap justify-center gap-3">
-        <ToolbarAction testID="usage-empty-choose" icon={icons.providers} label={tr("Choose agents…", "选择智能体…")} primary onPress={props.onChoose} />
-        <If when={!none()}>
-          <Button testID="usage-empty-refresh" variant="outline" onPress={() => Usage.refreshAll()}>
-            {tr("Refresh", "刷新")}
-          </Button>
-        </If>
-      </View>
-    </View>
+            )
+      }
+    >
+      <ToolbarAction testID="usage-empty-choose" icon={icons.providers} label={tr("Choose agents…", "选择智能体…")} primary onPress={props.onChoose} />
+      <If when={!none()}>
+        <Button testID="usage-empty-refresh" variant="outline" onPress={() => Usage.refreshAll()}>
+          {tr("Refresh", "刷新")}
+        </Button>
+      </If>
+    </EmptyState>
   );
 }
 
@@ -344,16 +279,7 @@ function Page(props: { state: UsageState }) {
       class="h-full w-full min-w-0 flex-1 bg-background"
       onLayout={(event) => width.set(event.bounds.size.width)}
     >
-      <View
-        desktop={{ windowDrag: true }}
-        class="w-full min-h-[66px] shrink-0 flex-row items-center gap-3 border-b border-border pl-6"
-        style={{ paddingRight: 20 + titleBar().right }}
-      >
-        <Icon svg={icons.usage} size={20} />
-        <Text role="header" accessibilityLevel={1} class="truncate min-w-0 flex-1 text-base font-medium text-foreground">
-          {tr("Usage", "用量")}
-        </Text>
-        <View desktop={{ windowDrag: false }} class="flex-row items-center gap-3">
+      <PageHeader icon={icons.usage} title={tr("Usage", "用量")}>
           <Popover
             testID="usage-providers-popover"
             open={providersOpen()}
@@ -386,8 +312,7 @@ function Page(props: { state: UsageState }) {
             spinning={props.state.refreshingAll}
             onPress={() => Usage.refreshAll()}
           />
-        </View>
-      </View>
+      </PageHeader>
       <Scroll ref={content} class="w-full flex-1">
         <View class="w-full max-w-[840px] self-center px-6">
           <If
@@ -395,7 +320,7 @@ function Page(props: { state: UsageState }) {
             else={
               <If
                 when={props.state.discovering}
-                else={<EmptyState state={props.state} onChoose={() => providersOpen.set(true)} />}
+                else={<NoUsage state={props.state} onChoose={() => providersOpen.set(true)} />}
               >
                 <Text testID="usage-discovering" role="status" class="pt-10 text-sm text-muted-foreground">
                   {tr("Loading usage…", "正在读取用量…")}
