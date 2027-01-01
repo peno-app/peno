@@ -15,6 +15,7 @@ mod devices;
 mod home;
 mod notices;
 mod pairing;
+mod progress;
 mod sheets;
 mod timeline;
 mod usage;
@@ -187,6 +188,7 @@ pub(crate) fn register(registry: &mut Registry) {
         .module::<devices::Devices>()
         .module::<add_desktop::AddDesktop>()
         .module::<pairing::Pairing>()
+        .module::<progress::Progress>()
         .module::<home::Home>()
         .module::<usage::Usage>()
         .register::<HomeContent>()
@@ -194,7 +196,6 @@ pub(crate) fn register(registry: &mut Registry) {
         .register::<home::HomeEmptyIllustration>()
         .register::<pairing::PairingArt>()
         .register::<pairing::PairingGuide>()
-        .register::<pairing::PairingProgress>()
         .register::<ConversationHeaderTitle>()
         .register::<ConversationHeaderRight>()
         .register::<ScanHost>();

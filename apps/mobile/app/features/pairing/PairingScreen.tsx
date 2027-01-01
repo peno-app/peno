@@ -3,13 +3,13 @@ import {
   Pairing,
   PairingArt,
   PairingGuide,
-  PairingProgress,
   type PairingState,
 } from "peno-mobile/native";
 import logo from "../../../assets/logo.png";
 import { live } from "../../lib/live";
 import { INK_TONE, MUTED_TONE, iconData } from "../../lib/icons";
 import { InvitationForm } from "./InvitationForm";
+import { ProgressScreen } from "./ProgressScreen";
 
 const state = live<PairingState>(() => Pairing.state());
 
@@ -109,7 +109,7 @@ export function PairingScreen(): JSX.Element {
         )}
       </If>
       <If when={current() && !current()?.offline}>
-        {() => <PairingProgress />}
+        {() => <ProgressScreen />}
       </If>
     </View>
   );

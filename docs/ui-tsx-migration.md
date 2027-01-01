@@ -631,9 +631,8 @@ The **My desktops / settings** route is now `apps/mobile/app/features/devices/De
 `src/chat/bridge/devices.rs` (`Devices.state()` + commands for selection, alias/device-name dialogs,
 notifications, speech language, unpair and update checks). The speech-language sheet is now
 `apps/mobile/app/features/devices/VoiceLanguageSheet.tsx` over the existing `Devices` bridge
-(`voiceLanguageOptions`, `setVoiceLanguage`, `setVoiceLanguageSheetOpen`); only the Rust Add
-desktop sheet stays mounted as a native component, and superseded Rust list/row/sheet UI is
-`#[cfg(test)]` for the existing Rust layout tests. Keyed `Each` desktop cards take `Accessor<DesktopCardView>` props so host-name and
+(`voiceLanguageOptions`, `setVoiceLanguage`, `setVoiceLanguageSheetOpen`); superseded Rust
+list/row/sheet UI is `#[cfg(test)]` for the existing Rust layout tests. Keyed `Each` desktop cards take `Accessor<DesktopCardView>` props so host-name and
 status updates re-render instead of freezing the recycled row.
 
 The **Home sessions directory** is now `apps/mobile/app/features/home/HomeScreen.tsx` over
@@ -648,8 +647,9 @@ reactive. Desktop Link v2 e2e tests pair against the built mobile TSX bundle
 The **offline pairing / reconnect** route is now `apps/mobile/app/features/pairing/PairingScreen.tsx` over
 `src/chat/bridge/pairing.rs` (`Pairing.state()` + commands for invitation editing, clipboard paste,
 connect, scan, device navigation and guide disclosure). Rust keeps invite validation, clipboard/
-scanner tasks and the Link v2 connection; `PairingArt`, `PairingGuide` and `PairingProgress` are thin
-native slots. The superseded Rust pairing header/form is deleted. TSX bridge-driven class changes use
+scanner tasks and the Link v2 connection; `PairingArt` and `PairingGuide` are thin native slots
+while the connecting/SAS/reconnect states are rendered by `ProgressScreen.tsx`. The superseded Rust
+pairing header/form is deleted. TSX bridge-driven class changes use
 `classList` (not precomputed `class` strings) so reactive state transitions keep foreground/background
 colors in sync; the WCAG contrast audit covers both light and dark appearances.
 
@@ -664,7 +664,7 @@ The **composer** is now `apps/mobile/app/features/conversation/ComposerScreen.ts
 `src/chat/bridge/composer.rs`. Rust owns the draft, voice dictation, slash-command completion and
 send/stop state; focus, blur and caret requests are published as generation signals instead of
 `ElementRef` so TSX can own the `<Input>` while Rust layout tests keep working. Inline trigger
-suggestions, the model/effort pill and voice recording status/actions stay thin native slots.
+suggestions and the model/effort pill stay thin native slots.
 `skills::Picker` is created in the `chat()` reactive root so its signals outlive memo recomputes.
 
 The **conversation timeline** is now `apps/mobile/app/features/conversation/TimelineScreen.tsx` over
@@ -723,6 +723,14 @@ over `src/chat/bridge/usage.rs` (`Usage.state()` + `refresh_all`, `refresh_provi
 marks, and caches a clock signal so relative labels stay fresh; TSX renders the horizontal chip
 strip, `Progress` meters and the detail `Sheet`. The `HomeUsageCarousel` / `HomeUsageDetailSheet`
 native slots are removed; a bridge unit test covers the chip/window/detail DTO projection.
+
+The **connecting, SAS verification and reconnecting states** are now
+`apps/mobile/app/features/pairing/ProgressScreen.tsx` over `src/chat/bridge/progress.rs`
+(`Progress.state()` + `confirm`, `cancel`, `retry_now`, `toggle_log`, `copy_diag`,
+`confirm_forget`). Rust owns the phase, SAS code, localized status/reconnect text and diagnostic
+entries (`approval_code` is retained across the `Waiting` phase); TSX renders the spinner, SAS
+confirmation, reconnect reason/detail, recent activity and action buttons with native `createMotion`
+honoring `reduceMotion()`. The `PairingProgress` native slot is removed.
 
 ---
 

@@ -89,7 +89,7 @@ enum DiagEvent {
 }
 
 impl DiagEvent {
-    fn describe(self) -> String {
+    pub(super) fn describe(self) -> String {
         match self {
             Self::ResumeStarted => {
                 tr("Reconnecting with saved pairing", "使用已保存配对开始重连").to_owned()
@@ -215,6 +215,7 @@ pub(super) struct Chat {
     phase: Signal<Phase>,
     cancel: Stored<Option<oneshot::Sender<()>>>,
     approval: Stored<Option<oneshot::Sender<()>>>,
+    approval_code: Signal<String>,
     commands: Stored<Option<mpsc::Sender<Command>>>,
     workspace: Signal<String>,
     workspaces: Signal<Vec<probe::app::Workspace>>,
@@ -360,6 +361,7 @@ impl Chat {
             phase: signal(phase),
             cancel: stored(None),
             approval: stored(None),
+            approval_code: signal(String::new()),
             commands: stored(None),
             workspace: signal(String::new()),
             workspaces: signal(Vec::new()),

@@ -210,9 +210,3 @@ pub fn PairingArt() -> impl IntoElement {
 pub fn PairingGuide() -> impl IntoElement {
     pairing::guide(chat().pairing_guide_open)
 }
-
-/// The non-offline pairing states (connecting, verifying, reconnecting), kept in Rust.
-#[component]
-pub fn PairingProgress() -> impl IntoElement {
-    chat().pairing_form(false)
-}
