@@ -3,7 +3,6 @@
 mod bot_avatars;
 pub(crate) mod chat;
 pub(crate) mod composer;
-mod controls;
 mod format;
 mod menu;
 pub(crate) mod sidebar;
@@ -169,24 +168,6 @@ pub fn WorkspaceDropZone(props: WorkspaceDropZoneProps) -> impl IntoElement {
 pub struct WorkspaceDropZoneProps {
     /// The window's content.
     pub children: Prop<Children>,
-}
-
-fn with_active_session(
-    render: impl Fn(crate::state::Store, crate::state::SessionModel) -> AnyElement + 'static,
-) -> impl IntoElement {
-    let store = crate::bridge::store();
-    view().child(dynamic(move || {
-        let Some(session) = store.active_session() else {
-            return view().into_element();
-        };
-        untracked(|| render(store, session))
-    }))
-}
-
-/// Workspace/branch/context status strip mounted by the TSX composer.
-#[component]
-pub fn ComposerStatusStrip() -> impl IntoElement {
-    with_active_session(|_store, _session| composer::composer_status_strip().into_element())
 }
 
 /// A zero-height reactive anchor, so daemon snapshot arrivals produce a commit

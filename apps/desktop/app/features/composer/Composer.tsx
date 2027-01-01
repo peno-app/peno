@@ -2,7 +2,6 @@ import { Text, View } from "nsh";
 import { Button as BaseButton, Tooltip } from "nsh/base";
 import {
   Composer as ComposerBridge,
-  ComposerStatusStrip,
   SessionPicker,
   type ComposerState,
   type SessionPickerState,
@@ -13,6 +12,7 @@ import { ComposerAddMenu } from "./ComposerAddMenu";
 import { ComposerInputArea } from "./ComposerInput";
 import { ComposerPermissionBar, ComposerReadOnlyCard } from "./ComposerPrompts";
 import { ComposerQueue } from "./ComposerQueue";
+import { ComposerStatus } from "./ComposerStatus";
 import { ComposerVoiceControls, ComposerVoiceNotice } from "./ComposerVoice";
 import { PermissionSelect } from "./PermissionSelect";
 import { SessionConfigPicker } from "./SessionConfigPicker";
@@ -117,7 +117,7 @@ export function Composer() {
             <ComposerInputArea>
               <Controls />
             </ComposerInputArea>
-            <ComposerStatusStrip />
+            <ComposerStatus />
           </View>
         }
       >

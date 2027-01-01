@@ -8,6 +8,7 @@ mod agents;
 mod automations;
 mod chat;
 pub(crate) mod composer;
+mod composer_status;
 mod editors;
 mod models;
 mod overlays;
@@ -31,6 +32,7 @@ pub(crate) fn register(registry: &mut Registry) {
         .module::<agents::Agents>()
         .module::<chat::Chat>()
         .module::<composer::Composer>()
+        .module::<composer_status::ComposerStatus>()
         .module::<automations::Automations>()
         .module::<editors::Editors>()
         .module::<models::Models>()

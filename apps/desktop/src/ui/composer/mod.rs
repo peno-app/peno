@@ -2,64 +2,22 @@
 //! selectors, send/stop controls and the workspace status strip (workspace
 //! name and Git branch on the left, context usage on the right).
 
-mod status;
 pub(crate) mod suggestions;
 pub(crate) mod voice;
 
-use status::status_strip;
-
 use crate::bridge::store;
 
-use std::time::Duration;
-
-use nsh_base::theme;
-use nsh_base::tooltip;
-use nsh_base::{PopoverEvent, button, popover};
-use nsh_core::element::{ImageSrc, input, svg};
 use nsh_core::prelude::*;
 
 use crate::agent::provider::ProviderKind;
-use crate::i18n::{chinese, tr};
+use crate::i18n::tr;
 use crate::state::composer::{
     self as draft_model, ComposerDraft, LOCAL_COMMANDS, Trigger, TriggerKind,
 };
 use crate::state::skills;
-use crate::state::{
-    BranchBlocker, BranchChoices, BranchRow, BranchSwitchError, BranchTarget, GitCheckout,
-    GitOperation, SendMode, SessionMeta, SessionModel, SessionStats, Store, WorkspaceModel,
-    WorktreeStatus, branch_choices,
-};
-use crate::ui::controls::{
-    Button, ControlSize, IconButton, IconButtonTone, RowButton, control_icon,
-};
-use crate::ui::format::{format_speed, format_tokens};
-use crate::ui::sidebar::workspace_display_name;
+use crate::state::{SendMode, SessionModel, Store};
 
 // Inline 14px stroke icons (lucide-style, `currentColor` follows the theme).
-const FOLDER_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>"#;
-const GIT_BRANCH_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="6" y1="3" x2="6" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>"#;
-const COMMIT_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><line x1="3" y1="12" x2="9" y2="12"/><line x1="15" y1="12" x2="21" y2="12"/></svg>"#;
-pub(super) const CHECK_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>"#;
-pub(super) const COPY_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>"#;
-const CHEVRON_DOWN_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>"#;
-pub(super) const PLUS_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M12 5v14"/></svg>"#;
-
-const BOLT_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M14 2 4 14h7l-1 8 10-12h-7Z"/></svg>"#;
-const SEARCH_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5"/></svg>"#;
-
-/// Workspace/branch/context status strip, mounted by the TSX composer shell.
-pub fn composer_status_strip() -> impl IntoElement {
-    let store = store();
-    view().child(dynamic(move || {
-        let Some(session) = store.active_session() else {
-            return view().into_element();
-        };
-        let workspace = store.active_workspace();
-        let git = workspace.map(|workspace| workspace.git);
-        status_strip(store, session, workspace, git).into_element()
-    }))
-}
-
 /// Submits the draft from TSX with the shared suggestion signals.
 pub fn submit_from_tsx() {
     let store = store();

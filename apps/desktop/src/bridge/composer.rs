@@ -278,15 +278,38 @@ fn signals() -> ComposerSignals {
     if let Some(existing) = slot.get_untracked() {
         return existing;
     }
-    let (_, created) = create_root(|| ComposerSignals {
-        notice: signal(None),
-        picker_open: signal(false),
-        highlight: signal(0),
-        dismissed: signal(false),
-        drag_active: signal(false),
-        add_open: signal(false),
-        add_page: signal(String::from("root")),
-        add_query: signal(String::new()),
+    let (_, created) = create_root(|| {
+        let signals = ComposerSignals {
+            notice: signal(None),
+            picker_open: signal(false),
+            highlight: signal(0),
+            dismissed: signal(false),
+            drag_active: signal(false),
+            add_open: signal(false),
+            add_page: signal(String::from("root")),
+            add_query: signal(String::new()),
+        };
+        // Draft title previews and debounced daemon writes used to live in the
+        // Rust composer wrapper; keep them alive for the TSX composer shell.
+        let store_ref = store();
+        let last_session = std::cell::Cell::new(None::<u64>);
+        effect(move || {
+            let Some(session) = store_ref.active_session() else {
+                if let Some(previous) = last_session.take() {
+                    store_ref.flush_draft_sync(previous);
+                }
+                return;
+            };
+            let id = session.id;
+            if let Some(previous) = last_session.replace(Some(id))
+                && previous != id
+            {
+                store_ref.flush_draft_sync(previous);
+            }
+            let _ = session.draft.get();
+            store_ref.sync_draft_title(id);
+        });
+        signals
     });
     slot.set(Some(created));
     created
