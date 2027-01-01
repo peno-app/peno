@@ -45,8 +45,11 @@ const MUTED: AdaptiveColor = AdaptiveColor::rgb(0x68645d, 0xc3bdb3);
 const SIDE: AdaptiveColor = AdaptiveColor::rgb(0xf6f4ee, 0x292825);
 const SOFT: AdaptiveColor = AdaptiveColor::rgb(0xf9f8f4, 0x2c2a27);
 const SUBTLE: AdaptiveColor = AdaptiveColor::rgb(0x716b62, 0xb4aea4);
+#[cfg(test)]
 const CODE_BG: AdaptiveColor = AdaptiveColor::rgb(0xfaf9f6, 0x2c2a27);
+#[cfg(test)]
 const SUCCESS_BG: AdaptiveColor = AdaptiveColor::rgb(0xe3f3e9, 0x233d32);
+#[cfg(test)]
 const INVERSE_AMBER: AdaptiveColor = AdaptiveColor::rgb(0xffae58, 0xffae58);
 const QUIET: AdaptiveColor = AdaptiveColor::rgb(0xefede7, 0x403d38);
 const BORDER: AdaptiveColor = AdaptiveColor::rgb(0xe4e1d9, 0x48453f);
@@ -70,6 +73,7 @@ pub(crate) const ACCENT_TINT: AdaptiveColor = AdaptiveColor::rgb(0xffebd2, 0x4a3
 pub(crate) const HERO_DARK: AdaptiveColor = AdaptiveColor::rgb(0x312f2c, 0x312f2c);
 const GREEN: AdaptiveColor = AdaptiveColor::rgb(0x276949, 0x95dab5);
 const RED: AdaptiveColor = AdaptiveColor::rgb(0xad3733, 0xffada5);
+#[cfg(test)]
 const AMBER: AdaptiveColor = AdaptiveColor::rgb(0x905000, 0xf2c14e);
 const WHITE: AdaptiveColor = AdaptiveColor::rgb(0xffffff, 0xffffff);
 pub(crate) const VIEWER: AdaptiveColor = AdaptiveColor::rgb(0x201f1d, 0x201f1d);

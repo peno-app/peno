@@ -7,6 +7,7 @@ use crate::i18n::{
 #[cfg(test)]
 use crate::ui::sessions::ICON_PLUS;
 use crate::ui::{ICON_CHEVRON_RIGHT, ICON_CLOSE, icon};
+#[cfg(test)]
 use nsh_base::text_view::{MarkdownOptions, TextViewCodeAction};
 use nsh_base::{
     AlertDialogInput, MenuPresentation, SheetEvent, alert_dialog, collapsible, dialog, menu,

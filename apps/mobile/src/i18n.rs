@@ -969,6 +969,7 @@ pub fn process_labels() -> peno_chat_presentation::ProcessLabels {
     peno_chat_presentation::ProcessLabels { chinese: chinese() }
 }
 
+#[cfg(test)]
 pub fn process_disclosure(open: bool) -> &'static str {
     if open {
         tr("Collapse", "收起")
@@ -977,6 +978,7 @@ pub fn process_disclosure(open: bool) -> &'static str {
     }
 }
 
+#[cfg(test)]
 pub fn copy_result(success: bool) -> &'static str {
     if success {
         tr("Copied", "已复制")

@@ -5,11 +5,11 @@ import {
   ConversationNotices,
   ConversationOptionsSheet,
   ConversationPreviews,
-  ConversationTimeline,
   type ConversationState,
 } from "peno-mobile/native";
 import { live } from "../../lib/live";
 import { ComposerScreen } from "./ComposerScreen";
+import { TimelineScreen } from "./TimelineScreen";
 
 const state = live<ConversationState>(() => Conversation.state());
 
@@ -33,7 +33,7 @@ export function ConversationScreen() {
             </View>
           )}
         </If>
-        <ConversationTimeline />
+        <TimelineScreen />
         <ConversationPreviews />
         <View class="w-full gap-3 px-[14px]">
           <ConversationNotices />

@@ -1,6 +1,6 @@
-//! The conversation screen's bridge: TSX owns the page layout and banners,
-//! while Rust keeps the timeline, notices, composer and sheets as thin native
-//! slots until each one is ported.
+//! The conversation screen's bridge: TSX owns the page layout, banners and
+//! timeline, while Rust keeps notices, composer and sheets as thin native slots
+//! until each one is ported.
 
 use super::*;
 
@@ -42,12 +42,6 @@ impl Conversation {
     }
 }
 
-/// The virtualized message timeline.
-#[component]
-pub fn ConversationTimeline() -> impl IntoElement {
-    chat().timeline()
-}
-
 /// Approval, permission, queue, attachment and voice notices.
 #[component]
 pub fn ConversationNotices() -> impl IntoElement {
@@ -75,7 +69,6 @@ pub fn ConversationOptionsSheet() -> impl IntoElement {
 pub(crate) fn register(registry: &mut Registry) {
     registry
         .module::<Conversation>()
-        .register::<ConversationTimeline>()
         .register::<ConversationNotices>()
         .register::<ConversationPreviews>()
         .register::<ConversationAttachmentSheet>()

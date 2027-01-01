@@ -8,12 +8,12 @@ const CACHE_BYTES: usize = 32 * 1024 * 1024;
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub(super) struct AttachmentView {
-    name: String,
-    mime: String,
-    size: String,
+    pub(super) name: String,
+    pub(super) mime: String,
+    pub(super) size: String,
     digest: Option<String>,
     #[serde(skip)]
-    image: Option<SharedString>,
+    pub(super) image: Option<SharedString>,
 }
 
 impl From<&DraftAttachment> for AttachmentView {
@@ -41,7 +41,7 @@ struct Sent {
 pub(super) struct Previews {
     session: Memo<Option<u64>>,
     sent: Signal<Vec<Sent>>,
-    selected: Signal<Option<AttachmentView>>,
+    pub(super) selected: Signal<Option<AttachmentView>>,
     cache: Stored<Option<mpsc::UnboundedSender<CacheJob>>>,
     generation: Stored<u64>,
 }
@@ -323,14 +323,15 @@ impl Previews {
         self.sent.set(Vec::new());
     }
 
-    pub(super) fn bubble(self, message: Option<Message>) -> impl IntoElement {
+    /// Resolves the caption and attachment cards shown in a user message bubble.
+    pub(super) fn bubble_files(self, message: Option<Message>) -> (String, Vec<AttachmentView>) {
         let Some(Message::User {
             id,
             text: body,
             thumbnails,
         }) = message
         else {
-            return view();
+            return (String::new(), vec![]);
         };
         let session = self.session.get();
         let entry = self.sent.with(|entries| {
@@ -355,6 +356,12 @@ impl Previews {
                 }
             }
         }
+        (caption, files)
+    }
+
+    #[cfg(test)]
+    pub(super) fn bubble(self, message: Option<Message>) -> impl IntoElement {
+        let (caption, files) = self.bubble_files(message);
         view()
             .gap_2()
             .children(files.into_iter().map(|file| self.card(file, false)))

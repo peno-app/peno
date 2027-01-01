@@ -32,6 +32,12 @@ const PATHS = {
   arrowUp: "M12 19V5m-7 7 7-7 7 7",
   listPlus: "M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01M16 20v-6m-3 3h6",
   stop: "M6 6h12v12H6z",
+  terminal: "m4 5 7 7-7 7m9-1h7",
+  pen: "m4 16-1 5 5-1L21 7l-4-4ZM14 6l4 4",
+  spark: "M12 2l2.4 6.6L21 11l-6.6 2.4L12 20l-2.4-6.6L3 11l6.6-2.4L12 2Z",
+  file: "M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6",
+  copy: "M8 8h12v12H8zM4 16V4h12",
+  copyCheck: "M20 6 9 17l-5-5",
 } as const;
 
 export type IconName = keyof typeof PATHS;

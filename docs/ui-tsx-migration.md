@@ -647,6 +647,15 @@ send/stop state; focus, blur and caret requests are published as generation sign
 suggestions, the model/effort pill and voice recording status/actions stay thin native slots.
 `skills::Picker` is created in the `chat()` reactive root so its signals outlive memo recomputes.
 
+The **conversation timeline** is now `apps/mobile/app/features/conversation/TimelineScreen.tsx` over
+`src/chat/bridge/timeline.rs`. Rust keeps the message projection, disclosure state, process labels,
+attachment preview selection and pagination; `Timeline.state()` publishes a lightweight row index
+(unchanged by streaming text) and `Timeline.row(key)` caches one `Memo<TimelineRowView>` per stable
+row id so a streamed delta only pushes the affected cell into TSX. TSX owns the virtualized `List`,
+agent headings, user bubbles, Markdown `TextView` streaming with code panels/`DiffView`, process
+and step disclosures, notices, model-switch dividers, copy actions and empty/loading states.
+Superseded Rust timeline rendering is gated `#[cfg(test)]` for the retained Rust layout tests.
+
 ---
 
 ## 8. Testing and verification strategy

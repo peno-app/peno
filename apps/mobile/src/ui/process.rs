@@ -1,15 +1,24 @@
 //! Reading-surface disclosures for process summaries and individual steps.
 use super::*;
-use nsh_base::{ButtonElement, collapsible};
+use nsh_base::ButtonElement;
+#[cfg(test)]
+use nsh_base::collapsible;
 use peno_chat_presentation::ToolAction;
 
 pub(crate) const PEN: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m4 16-1 5 5-1L21 7l-4-4ZM14 6l4 4"/></svg>"#;
+#[cfg(test)]
 const TERMINAL: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m4 5 7 7-7 7m9-1h7"/></svg>"#;
+#[cfg(test)]
 const STOPPED: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/></svg>"#;
+#[cfg(test)]
 const WAVE_MS: f32 = 1100.;
+#[cfg(test)]
 const STAGGER_MS: f32 = 160.;
+#[cfg(test)]
 const COPY_FEEDBACK: Duration = Duration::from_millis(1600);
+#[cfg(test)]
 const STEP_HEIGHT: f32 = 48.;
+#[cfg(test)]
 const MARK_SIZE: f32 = 28.;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -40,10 +49,12 @@ pub(crate) struct Header {
     pub can_toggle: bool,
 }
 
+#[cfg(test)]
 fn title_color(header: &Header) -> AdaptiveColor {
     if header.alert { RED } else { INK }
 }
 
+#[cfg(test)]
 pub(crate) fn preview_step(label: impl Fn() -> String + 'static) -> impl IntoElement {
     view()
         .w_full()
@@ -75,6 +86,7 @@ pub(crate) fn chat_button(id: &str) -> ButtonElement {
     row_control(id).min_w_12().rounded_xl()
 }
 
+#[cfg(test)]
 pub(crate) fn copy_button(
     id: &str,
     code: bool,
@@ -87,6 +99,7 @@ pub(crate) fn copy_button(
     }
 }
 
+#[cfg(test)]
 pub(crate) fn copy_message_button(
     id: &str,
     source: impl Fn() -> String + 'static,
@@ -94,6 +107,7 @@ pub(crate) fn copy_message_button(
     copy_action(id, "Copy message", "复制消息", true, source)
 }
 
+#[cfg(test)]
 fn copy_action(
     id: &str,
     label_en: &'static str,
@@ -167,6 +181,7 @@ fn copy_action(
         }))
 }
 
+#[cfg(test)]
 fn indicator(state: Indicator) -> AnyElement {
     match state {
         Indicator::Done => icon(ICON_CHECK, 17., GREEN).into_element(),
@@ -196,6 +211,7 @@ fn indicator(state: Indicator) -> AnyElement {
     }
 }
 
+#[cfg(test)]
 fn mark(kind: Kind, state: Indicator) -> AnyElement {
     match kind {
         Kind::Group => loading::signal_mark(21., INK, state == Indicator::Running).into_element(),
@@ -215,6 +231,7 @@ fn mark(kind: Kind, state: Indicator) -> AnyElement {
 }
 
 /// The rail passes behind the paper masks on the leading glyphs, never through their strokes.
+#[cfg(test)]
 pub(crate) fn branch(content: impl IntoElement) -> impl IntoElement {
     view()
         .w_full()
@@ -232,6 +249,7 @@ pub(crate) fn branch(content: impl IntoElement) -> impl IntoElement {
         .child(content)
 }
 
+#[cfg(test)]
 pub(crate) fn details(terminal: Memo<bool>, content: impl IntoElement) -> impl IntoElement {
     view().w_full().py_3().bg(PAPER).child(
         view()
@@ -244,6 +262,7 @@ pub(crate) fn details(terminal: Memo<bool>, content: impl IntoElement) -> impl I
     )
 }
 
+#[cfg(test)]
 pub(crate) fn disclosure(
     test_id: &'static str,
     header: Memo<Header>,

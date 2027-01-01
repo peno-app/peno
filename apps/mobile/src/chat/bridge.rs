@@ -13,6 +13,7 @@ mod conversation;
 mod devices;
 mod home;
 mod pairing;
+mod timeline;
 
 /// The one client of this surface, shared by TSX modules and the Rust screens
 /// not yet ported. It lives in its own root so no screen owns it.
@@ -196,4 +197,5 @@ pub(crate) fn register(registry: &mut Registry) {
         .register::<ScanHost>();
     conversation::register(registry);
     composer::register(registry);
+    timeline::register(registry);
 }

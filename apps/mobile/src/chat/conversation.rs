@@ -1,7 +1,9 @@
 use super::*;
 #[cfg(test)]
 use crate::ui::feedback_ms as feedback;
-use crate::ui::{ICON_SHIELD_CHECK, loading, process::chat_button};
+#[cfg(test)]
+use crate::ui::loading;
+use crate::ui::{ICON_SHIELD_CHECK, process::chat_button};
 
 const CLOCK: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 6v6l4 2"/></svg>"#;
 const EYE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12Q12-4 22 12 12 28 2 12ZM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0"/></svg>"#;
@@ -426,7 +428,7 @@ impl Chat {
         !self.attachments.with(Vec::is_empty) && self.running()
     }
 
-    fn show_turn_waiting(self) -> bool {
+    pub(super) fn show_turn_waiting(self) -> bool {
         self.sending.get()
             || (self
                 .current
@@ -448,6 +450,7 @@ impl Chat {
         }) && self.messages.with(Vec::is_empty)
     }
 
+    #[cfg(test)]
     fn empty_conversation(self) -> impl IntoElement {
         when(
             move || self.loading_conversation(),
@@ -509,6 +512,7 @@ impl Chat {
         })
     }
 
+    #[cfg(test)]
     pub(super) fn timeline(self) -> impl IntoElement {
         list(
             move || self.timeline_rows.with(Vec::len),

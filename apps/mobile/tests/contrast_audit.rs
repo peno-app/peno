@@ -8,6 +8,7 @@ mod tsx_app;
 
 use nsh_engine::ColorScheme;
 use nsh_testing::{Headless, MemoryStorage};
+use sha2::{Digest, Sha256};
 use tsx_app::app_config;
 
 fn luma(channel: u32) -> f64 {
@@ -282,6 +283,35 @@ fn cached_home_directory_has_45_contrast_in_light_and_dark() {
             serde_json::to_vec(&directory).unwrap(),
         )
         .unwrap();
+        let conversation = serde_json::json!({
+            "schema": 1,
+            "desktop": scope,
+            "session": 42,
+            "saved_at_ms": 1,
+            "has_more": false,
+            "truncated": false,
+            "messages": [
+                {"type": "user", "id": 1, "text": "Cached hello"},
+                {"type": "thinking", "id": 2, "text": "Considering the approach", "streaming": false, "duration_ms": 1200},
+                {"type": "tool", "id": 3, "name": "Read", "summary": "src/main.rs", "status": "done", "output": "fn main() {}"},
+                {"type": "assistant", "id": 4, "text": "Cached reply", "streaming": false},
+                {"type": "notice", "id": 5, "text": "Session notice", "tone": "warning"}
+            ]
+        });
+        let mut key = Sha256::new();
+        key.update(scope.as_bytes());
+        key.update(b"\0");
+        key.update(42u64.to_le_bytes());
+        let key = key
+            .finalize()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
+        std::fs::write(
+            desktop.join("sessions").join(format!("{key}.json")),
+            serde_json::to_vec(&conversation).unwrap(),
+        )
+        .unwrap();
         let stored = serde_json::json!({
             "serial": 1,
             "active": 1,
@@ -317,5 +347,11 @@ fn cached_home_directory_has_45_contrast_in_light_and_dark() {
         let mut app = Headless::start(cfg).unwrap();
         app.wait_for("Cached session").unwrap();
         audit_screen(&app, scheme, &format!("Cached Home {scheme:?}"));
+        app.press("Cached session").unwrap();
+        app.wait_for("id:chat-timeline").unwrap();
+        app.wait_for("Cached hello").unwrap();
+        app.press("id:chat-process").unwrap();
+        app.wait_for("id:chat-tool").unwrap();
+        audit_screen(&app, scheme, &format!("Cached Timeline {scheme:?}"));
     }
 }
