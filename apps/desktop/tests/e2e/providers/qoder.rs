@@ -472,7 +472,7 @@ fn qoder_session_resumes_with_acp_session_load() {
     );
 
     {
-        peno_daemon::local::shutdown_blocking(&data_dir);
+        stop_daemon(&data_dir);
         let mut app = start(&log2);
         app.wait_for("Hello").unwrap();
         wait_for_picker(&mut app, "Model: Fake Qoder Two · 1.50x");

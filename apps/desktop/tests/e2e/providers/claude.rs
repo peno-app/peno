@@ -425,7 +425,7 @@ fn claude_always_allow_mode_persists_across_restart() {
     }
     wait_for_state_text(&state_dir, "\"permission_mode\": \"accept-edits\"");
 
-    peno_daemon::local::shutdown_blocking(&state_dir);
+    stop_daemon(&state_dir);
     let mut app = start(&log2);
     app.wait_for("Permissions: Auto accept edits").unwrap();
     app.type_text(input_selector(), "please write note.txt again")

@@ -1762,7 +1762,7 @@ fn prevent_sleep_setting_toggles_helper_and_persists() {
         pid = second_pid;
         drop(app);
     }
-    peno_daemon::local::shutdown_blocking(&data_dir);
+    stop_daemon(&data_dir);
     wait_dead(pid);
 
     {

@@ -82,7 +82,7 @@ fn start_drop_app_with_clock(
 
 fn stop_drop_app(app: Headless, data_dir: &Path, root: &Path) {
     drop(app);
-    peno_daemon::local::shutdown_blocking(data_dir);
+    stop_daemon(data_dir);
     let _ = std::fs::remove_dir_all(root);
 }
 

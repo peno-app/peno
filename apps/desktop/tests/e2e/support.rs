@@ -571,6 +571,17 @@ pub(super) fn choose_model_effort_by_click(app: &mut Headless, model_key: &str, 
     panic!("thinking level `{effort_id}` for `{model_key}` was not selected");
 }
 
+/// Stops the daemon and waits until it has written its state for the last time.
+/// `shutdown_blocking` returns once the endpoint file is gone, which is before
+/// that save; the instance lock is held until after it.
+pub(super) fn stop_daemon(dir: &Path) {
+    peno_daemon::local::shutdown_blocking(dir);
+    if let Ok(lock) = std::fs::File::open(dir.join("daemon.lock")) {
+        lock.lock()
+            .expect("wait for the daemon to release its lock");
+    }
+}
+
 pub(super) fn wait_for_picker(app: &mut Headless, needle: &str) {
     let needle = needle.to_owned();
     app.wait_until(

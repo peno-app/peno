@@ -1313,7 +1313,7 @@ fn model_effort_levels_are_remembered_per_model_across_restarts() {
         "haiku effort should persist per model: {state}"
     );
 
-    peno_daemon::local::shutdown_blocking(&data_dir);
+    stop_daemon(&data_dir);
     {
         let mut app = start(&log2);
         app.wait_for("Hello").unwrap();
@@ -1333,7 +1333,7 @@ fn model_effort_levels_are_remembered_per_model_across_restarts() {
 
     // A remembered level the model no longer offers falls back to Default
     // instead of being sent.
-    peno_daemon::local::shutdown_blocking(&data_dir);
+    stop_daemon(&data_dir);
     let state = wait_for_state_text(&data_dir, "\"claude:sonnet\": \"high\"");
     let invalid = state.replace(
         "\"claude:sonnet\": \"high\"",
@@ -1363,7 +1363,7 @@ fn model_effort_levels_are_remembered_per_model_across_restarts() {
         wait_for_picker(&mut app, "Model: Sonnet");
         wait_for_picker(&mut app, "Thinking: Default");
     }
-    peno_daemon::local::shutdown_blocking(&data_dir);
+    stop_daemon(&data_dir);
     let _ = std::fs::remove_dir_all(&data_dir);
 }
 
