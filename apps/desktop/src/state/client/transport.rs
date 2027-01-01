@@ -87,7 +87,8 @@ fn migrate_legacy_state_files(legacy_dir: &Path, canonical_dir: &Path) -> std::i
         if !source.is_file() || target.exists() {
             continue;
         }
-        if let Err(error) = peno_daemon::private_file::write_new(&target, &std::fs::read(source)?)
+        if let Err(error) =
+            peno_daemon_api::private_file::write_new(&target, &std::fs::read(source)?)
             && error.kind() != std::io::ErrorKind::AlreadyExists
         {
             return Err(error);

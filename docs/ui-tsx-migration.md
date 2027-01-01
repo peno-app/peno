@@ -495,12 +495,14 @@ tests cover `Endpoint`, `DesktopMessage` and device-phase escalation.
 frame types (`DesktopMessage`, `ServerMessage`) are defined in the contract crate. `peno-daemon` uses
 the `ServerMessage<StateSnapshot>` alias and `apps/desktop` decodes `ServerMessage<Value>` snapshots
 through `decode_snapshot` at the store boundary; wire-shape and typed/value compatibility tests cover
-both sides. `StateSnapshot` itself still lives in `peno-daemon` because it embeds DTOs from daemon's
-agent/provider/reducer/quota/automations/bots/git/types modules, and `apps/desktop` still depends on
-`peno-daemon` for local transport spawn/connect, `private_file`, `proxy`, `quota`, `host_name`,
-`windows`, `process_tree` and `state.json` constants. Moving the snapshot DTO closure (and then the
-standalone client helpers) into `peno-daemon-api` will let the desktop nshm drop the full daemon
-dependency.
+both sides. The standalone client helpers `host_name`, `private_file`, `proxy` and `windows` now
+live in `peno-daemon-api` (re-exported by `peno-daemon` for existing callers), and `apps/desktop`
+imports them directly from the contract crate. `StateSnapshot` itself still lives in `peno-daemon`
+because it embeds DTOs from daemon's agent/provider/reducer/quota/automations/bots/git/types modules,
+and `apps/desktop` still depends on `peno-daemon` for local transport spawn/connect, `quota`,
+`process_tree`, `state.json` constants and in-process test daemons. Moving the snapshot DTO closure
+and the remaining local transport helpers into `peno-daemon-api` will let the desktop nshm drop the
+full daemon dependency.
 
 Original plan:
 

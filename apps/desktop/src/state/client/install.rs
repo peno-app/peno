@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use std::sync::mpsc;
 
 use nsh_core::prelude::*;
-use peno_daemon::proxy::ProxyConfig;
+use peno_daemon_api::proxy::ProxyConfig;
 use serde_json::json;
 
 use super::{ProviderKind, Store};

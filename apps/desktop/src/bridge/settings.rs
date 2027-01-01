@@ -3,7 +3,7 @@
 use nsh_core::element::computed;
 use nsh_core::prelude::*;
 use peno_chat_presentation::speech::{SPEECH_LANGUAGE_OPTIONS, SpeechLanguage};
-use peno_daemon::proxy::{ProxyUrlError, normalize_bypass_rules, normalize_proxy_url};
+use peno_daemon_api::proxy::{ProxyUrlError, normalize_bypass_rules, normalize_proxy_url};
 
 use super::store;
 use crate::i18n::{LanguagePreference, tr};

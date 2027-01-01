@@ -9,7 +9,7 @@ use tempfile::{NamedTempFile, TempPath};
 mod windows;
 
 /// Prepare an exclusive sibling; never truncate or follow a predictable .tmp.
-pub(crate) fn stage(target: &Path, bytes: &[u8]) -> io::Result<TempPath> {
+pub fn stage(target: &Path, bytes: &[u8]) -> io::Result<TempPath> {
     let dir = target.parent().ok_or(io::ErrorKind::InvalidInput)?;
     fs::create_dir_all(dir)?;
     #[cfg(not(windows))]

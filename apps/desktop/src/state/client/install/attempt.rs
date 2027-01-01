@@ -41,7 +41,7 @@ pub(super) fn install(
     #[cfg(unix)]
     let elevated = geteuid().is_root();
     #[cfg(windows)]
-    let elevated = peno_daemon::windows::is_elevated().map_err(io_error)?;
+    let elevated = peno_daemon_api::windows::is_elevated().map_err(io_error)?;
     if elevated {
         return Err(InstallError::Permission);
     }

@@ -1163,6 +1163,9 @@ dependencies = [
  "peno-protocol",
  "serde",
  "serde_json",
+ "tempfile",
+ "ureq",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

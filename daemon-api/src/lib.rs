@@ -5,6 +5,11 @@
 //! adapters, tokio runtime, database or process management. Serialized shapes
 //! are unchanged from the original `peno_daemon::local` definitions.
 
+pub mod host_name;
 pub mod local;
+pub mod private_file;
+pub mod proxy;
+#[cfg(windows)]
+pub mod windows;
 
 pub use peno_protocol::app::{AttachmentMeta, Command, View};
