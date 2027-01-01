@@ -22,6 +22,7 @@ fn native(registry: &mut Registry) {
     push::install();
     registry.tokens_from(theme_tokens);
     registry.register::<Shell>();
+    chat::bridge::register(registry);
     registry.assets(assets!());
 }
 
@@ -94,41 +95,19 @@ fn header_style(page: NavPage) -> NavPage {
     page.header_style_with(|s| s.bg(PAPER).text_color(INK).tint_color(INK))
 }
 
-fn listen_for_links(owner: Owner, chat: chat::Chat) {
-    owner.run(|| {
-        spawn(async move {
-            loop {
-                let url = next_url_scheme_open().await;
-                if probe::Invite::parse(&url).is_err() {
-                    continue;
-                }
-                chat.close_scan();
-                chat.close_add();
-                chat.accept_invitation(url);
-            }
-        });
-    });
-}
-
-/// The screens not yet ported to TSX: the navigation stack, its pages and the
-/// scanner sheet. Owns the client state.
+/// Initializes the shared client. The screens and scanner sheet are mounted by TSX.
 #[component]
 pub fn Shell() -> impl IntoElement {
-    speech_prefs::capture_system_locale_early();
-    device_name::capture_system_identity();
-    let routes = signal(vec![Route::Home]);
-    let chat = chat::Chat::new(routes);
-    chat.start();
-    listen_for_links(Owner::current(), chat);
-    // The opt-in integration test launches the simulator app with a one-use invitation.
-    // Never accept a relay URL or a command from the environment.
-    #[cfg(all(target_os = "ios", target_env = "sim"))]
-    if app_info().is_some_and(|info| info.development)
-        && let Ok(invitation) = std::env::var("NSH_RELAY_TEST_INVITATION")
-        && probe::Invite::parse(&invitation).is_ok()
-    {
-        chat.accept_invitation(invitation);
-    }
+    chat::bridge::chat();
+    view()
+}
+
+/// The pre-TSX Rust navigation stack, kept for Rust layout tests.
+#[cfg(test)]
+#[component]
+pub fn RustShell() -> impl IntoElement {
+    let chat = chat::bridge::chat();
+    let routes = chat.routes_signal();
     view()
         .flex_1()
         .bg(PAPER)
@@ -136,12 +115,12 @@ pub fn Shell() -> impl IntoElement {
             move || routes.get(),
             route_key,
             move |route, _| match route.get_untracked() {
-                Route::Home => chat.home_page(routes),
-                Route::Conversation(_) => chat.conversation_page(),
-                Route::Devices => chat.devices_page(),
+                Route::Home => chat::bridge::chat().home_page(routes),
+                Route::Conversation(_) => chat::bridge::chat().conversation_page(),
+                Route::Devices => chat::bridge::chat().devices_page(),
             },
         )))
-        .child(chat.scan_overlay())
+        .child(chat::bridge::chat().scan_overlay())
 }
 
 #[cfg(test)]

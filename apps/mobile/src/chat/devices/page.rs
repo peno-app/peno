@@ -232,33 +232,37 @@ impl Chat {
         )
     }
 
+    #[cfg(test)]
     pub(crate) fn devices_page(self) -> NavPage {
         header_style(
             nav_page()
                 .title(i18n::my_desktops)
                 .on_dismiss(move || self.routes.update(|r| r.retain(|v| *v != Route::Devices))),
         )
-        .child(
-            view()
-                .flex_1()
-                .w_full()
-                .items_center()
-                .bg(PAPER)
-                .child(
-                    view().flex_1().w_full().max_w(px(620.)).child(
-                        scroll()
-                            .test_id("devices-scroll")
-                            .flex_1()
-                            .w_full()
-                            .keyboard_taps(KeyboardTaps::Handled)
-                            .keyboard_dismiss_mode(KeyboardDismissMode::OnDrag)
-                            .child(devices_list_content(self)),
-                    ),
-                )
-                .child(self.unpair_footer())
-                .child(speech_language_sheet(self)),
-        )
-        .child(self.add_desktop_sheet())
+        .child(self.devices_content())
+    }
+
+    /// The devices screen's content, shared by the Rust page and the TSX shell.
+    pub(crate) fn devices_content(self) -> impl IntoElement {
+        view()
+            .flex_1()
+            .w_full()
+            .items_center()
+            .bg(PAPER)
+            .child(
+                view().flex_1().w_full().max_w(px(620.)).child(
+                    scroll()
+                        .test_id("devices-scroll")
+                        .flex_1()
+                        .w_full()
+                        .keyboard_taps(KeyboardTaps::Handled)
+                        .keyboard_dismiss_mode(KeyboardDismissMode::OnDrag)
+                        .child(devices_list_content(self)),
+                ),
+            )
+            .child(self.unpair_footer())
+            .child(speech_language_sheet(self))
+            .child(self.add_desktop_sheet())
     }
 }
 
