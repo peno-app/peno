@@ -9,12 +9,6 @@ use super::controls::control_icon;
 use super::controls::{BUTTON_ACTIVE_OPACITY, BUTTON_DISABLED_OPACITY, feedback_ms};
 use super::theme as ui_theme;
 
-pub(super) const WARNING_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10.4 4a1.8 1.8 0 0 1 3.2 0l8 14a2 2 0 0 1-1.6 3H4a2 2 0 0 1-1.6-3ZM12 9v5m0 3v.2"/></svg>"#;
-
-pub(super) fn compact_header(width: Points, breakpoint: f32) -> bool {
-    width - nsh_core::element::desktop::title_bar().right < px(breakpoint * font_scale())
-}
-
 pub(super) fn header(icon: &'static str, title: impl Fn() -> String + 'static) -> View {
     view()
         .w_full()
@@ -38,31 +32,6 @@ pub(super) fn header(icon: &'static str, title: impl Fn() -> String + 'static) -
                 .text_base()
                 .font_weight(FontWeight::MEDIUM)
                 .truncate(),
-        )
-}
-
-pub(super) fn heading(
-    title: impl Fn() -> String + 'static,
-    detail: impl Fn() -> String + 'static,
-) -> View {
-    view()
-        .w_full()
-        .flex_row()
-        .flex_wrap()
-        .items_center()
-        .justify_between()
-        .gap_2()
-        .child(
-            text(title)
-                .role(AccessibilityRole::Header)
-                .accessibility_level(2)
-                .text_size(px(26.0))
-                .font_weight(FontWeight::SEMIBOLD),
-        )
-        .child(
-            text(detail)
-                .text_sm()
-                .text_color(move || theme().muted_foreground),
         )
 }
 

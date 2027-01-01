@@ -20,6 +20,12 @@ export const icons = {
   usage: stroke('<path d="M12 2a10 10 0 1 0 10 10H12zM16 2.5V8h5.5A9 9 0 0 0 16 2.5Z"/>'),
   providers: stroke('<path d="M4 6h6m4 0h6M4 12h10m4 0h2M4 18h2m4 0h10M10 4v4m8 2v4M6 16v4"/>'),
   warning: stroke('<path d="M10.4 4a1.8 1.8 0 0 1 3.2 0l8 14a2 2 0 0 1-1.6 3H4a2 2 0 0 1-1.6-3ZM12 9v5m0 3v.2"/>'),
+  plus: stroke('<path d="M12 5v14M5 12h14"/>'),
+  schedule: stroke('<path d="M4 8a9 9 0 1 1 0 8M4 3v5h5m3-1v5l3 2"/>'),
+  time: stroke('<path d="M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 6v6l4 2"/>'),
+  play: stroke('<path d="M6 4v16l14-8z"/>'),
+  trash: stroke('<path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/>'),
+  signal: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"><path d="M14.5 3.65A8.6 8.6 0 1 0 20.4 11" stroke="currentColor" stroke-linecap="round" stroke-width="2.3"/><circle cx="18.6" cy="6.24" r="2.4" fill="currentColor"/></svg>`,
   queue: stroke('<path d="M3 6h12"/><path d="M3 12h9"/><path d="M3 18h12"/><path d="M18 9v6"/><path d="M15 12h6"/>', 2),
   steer: stroke('<polyline points="15 14 20 9 15 4"/><path d="M4 20v-7a4 4 0 0 1 4-4h12"/>', 2),
 };

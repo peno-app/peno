@@ -317,7 +317,7 @@ fn weekday_select(schedule: Signal<Schedule>) -> impl IntoElement {
     ))
 }
 
-pub(super) fn describe_cron(cron: &str) -> String {
+pub(crate) fn describe_cron(cron: &str) -> String {
     match classify_cron(cron) {
         Ok(SchedulePreset::Hourly { minute: 0 }) => tr("Every hour", "每小时"),
         Ok(SchedulePreset::Hourly { minute }) => {
@@ -360,7 +360,7 @@ fn weekday_label(day: u8) -> String {
     }
 }
 
-pub(super) fn format_local_ms(ms: u64) -> String {
+pub(crate) fn format_local_ms(ms: u64) -> String {
     use chrono::TimeZone;
     chrono::Local
         .timestamp_millis_opt(i64::try_from(ms).unwrap_or_default())

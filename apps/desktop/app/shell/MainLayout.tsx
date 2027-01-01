@@ -8,7 +8,6 @@ import {
   ImageViewer,
   MainShell,
   RemotePane,
-  SchedulePane,
   SidebarPane,
   SnapshotAnchor,
   WorkspaceDropZone,
@@ -16,6 +15,7 @@ import {
 } from "peno/native";
 import { tr } from "../lib/i18n";
 import { live } from "../lib/live";
+import { AutomationsPage } from "../features/automations/AutomationsPage";
 import { UsagePage } from "../features/usage/UsagePage";
 import { Button } from "../ui";
 
@@ -54,7 +54,7 @@ export function MainLayout() {
             <UsagePage />
           </If>
           <If when={page() === "schedule"}>
-            <SchedulePane />
+            <AutomationsPage />
           </If>
           <If when={page() === "remote"}>
             <RemotePane />

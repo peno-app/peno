@@ -74,8 +74,8 @@ the TSX shell.
 |---|---|
 | `apps/desktop/nsh.json` | `"rust": "."`, no `"root"`, `"theme": "theme.json"`, no `capabilities` key, updater `github` config, `nsh-extra` `speech` dependency |
 | `apps/mobile/nsh.json` | `"rust": "."`, no `"root"`, `"theme": "theme.json"`, `schemes: ["peno"]`, Android updater `url`, `nsh-scanner 0.3.0`, `nsh-extra` `push` + `speech` |
-| Desktop TSX baseline | `App.tsx` → `app/shell/MainWindow.tsx` hosts `<Window>` with `app/shell/MainLayout.tsx` plus `<SettingsWindow/>`. The TSX layout places the remaining Rust pages (`SidebarPane`, `ChatPane`, `SchedulePane`, `RemotePane` and the overlays in `ui/mod.rs`) inside the Rust `WorkspaceDropZone`; `src/bridge/shell.rs` selects the page. `app/features/settings/` ports General, Appearance, Advanced and About tabs; Agents is TSX too, except its default-configuration picker, which is the Rust `ui::DefaultConfigPicker` (registered in `src/lib.rs`) until the shared agent/model picker moves with the composer. Shared controls live in `app/ui/` (`Button`, `Card`, `Icon`, `IconButton`, `Markdown`, `ProgressBar`, `Segmented`, `Select`, `Switch`, `TextField`, `icons`, `typography`); `app/lib/live.ts` mirrors Rust `state()` memos, `app/lib/i18n.ts` provides reactive `tr(en, zh)` over `nsh` `locale()` |
-| Desktop Rust baseline | Crate at `apps/desktop/src/` (`#[native_module("peno/native")]`): `bridge/{mod,settings,about}.rs` exposes `Settings`/`About` modules (`state()` `Memo` + commands) over one `global::<Option<Store>>()` shared with Rust UI; Rust components still own sidebar, chat, composer, bots, automations, remote and some dialogs; the usage page is TSX (`app/features/usage/` over `src/bridge/usage.rs`); `theme.rs` mirrors `theme.json` for Rust `theme()` reads; 97 Rust files, 265 Rust tests |
+| Desktop TSX baseline | `App.tsx` → `app/shell/MainWindow.tsx` hosts `<Window>` with `app/shell/MainLayout.tsx` plus `<SettingsWindow/>`. The TSX layout places the remaining Rust pages (`SidebarPane`, `ChatPane`, `RemotePane` and the overlays in `ui/mod.rs`) inside the Rust `WorkspaceDropZone`; `src/bridge/shell.rs` selects the page. `app/features/settings/` ports General, Appearance, Advanced and About tabs; Agents is TSX too, except its default-configuration picker, which is the Rust `ui::DefaultConfigPicker` (registered in `src/lib.rs`) until the shared agent/model picker moves with the composer. Shared controls live in `app/ui/` (`Button`, `Card`, `Icon`, `IconButton`, `Markdown`, `ProgressBar`, `Segmented`, `Select`, `Switch`, `TextField`, `icons`, `typography`); `app/lib/live.ts` mirrors Rust `state()` memos, `app/lib/i18n.ts` provides reactive `tr(en, zh)` over `nsh` `locale()` |
+| Desktop Rust baseline | Crate at `apps/desktop/src/` (`#[native_module("peno/native")]`): `bridge/{mod,settings,about}.rs` exposes `Settings`/`About` modules (`state()` `Memo` + commands) over one `global::<Option<Store>>()` shared with Rust UI; Rust components still own sidebar, chat, composer, bots, remote and some dialogs; the automations page is TSX (`app/features/automations/` over `src/bridge/automations.rs`) and opens the Rust `AutomationEditor` dialog, which shares its launch fields with the bot dialog; the usage page is TSX (`app/features/usage/` over `src/bridge/usage.rs`); `theme.rs` mirrors `theme.json` for Rust `theme()` reads; 97 Rust files, 265 Rust tests |
 | Mobile TSX baseline | `App.tsx` → `app/shell/AppShell.tsx` wraps `<Window><Shell class="flex-1"/></Window>` from `peno-mobile/native`; no mobile feature screens or bridge modules are ported yet; `theme.json` carries mobile roles; `src/lib.rs` mirrors tokens through `theme_tokens` and exports `Shell` |
 | Mobile Rust baseline | 42 files, 139 Rust tests; `peno-link` Link v2: Noise `KKpsk0`, relay WSS, LAN direct WebSocket listener, mDNS discovery, pairing/invite validation, identity/keychain, chunked E2EE attachments |
 | Tests baseline | Desktop 265 Rust tests + `App.test.tsx` TSX smoke test; mobile 139 Rust tests + `App.test.tsx` TSX smoke test; Rust e2e helpers build and mount the TSX entry through `tests/common/tsx_app.rs`; daemon fixtures/golden JSONL unchanged |
@@ -580,6 +580,15 @@ Testing rules during migration:
   behind the UI rewrite.
 
 ---
+
+### 8.1 Known flakiness
+
+`default_thinking_and_permission_for_new_sessions_persist` failed intermittently with the thinking-level
+label not updating. The original failure was never reproduced directly. The cause is inferred: a model
+catalog update rebuilt the open flyout's rows, so a press could land on a replaced row.
+`thinking_level_flyout_survives_a_model_catalog_update` reproduces that mechanism deterministically.
+Background model probes also share the fake CLI logs, so assertions on launch lines must select the
+session's directory.
 
 ## 9. One-shot full migration plan and milestones
 

@@ -373,8 +373,13 @@ fn persists_workspace_and_resumes_with_resume_flag() {
         app.submit(input_selector()).unwrap();
         app.wait_for("Hello, I'm fake claude.").unwrap();
     }
+    // Background model probes share the log; they run outside the project.
     let logged = std::fs::read_to_string(&log2).unwrap_or_default();
-    let first = logged.lines().next().unwrap_or("");
+    let cwd = project.to_string_lossy();
+    let first = logged
+        .lines()
+        .find(|line| line.contains(cwd.as_ref()))
+        .unwrap_or("");
     assert!(
         first.contains("--resume") && first.contains("11111111-2222-4333-8444-555555555555"),
         "resume argv: {first}"

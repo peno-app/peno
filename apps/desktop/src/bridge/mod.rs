@@ -5,6 +5,7 @@
 
 mod about;
 mod agents;
+mod automations;
 mod rename;
 mod settings;
 mod shell;
@@ -20,6 +21,7 @@ pub(crate) fn register(registry: &mut Registry) {
     registry
         .module::<about::About>()
         .module::<agents::Agents>()
+        .module::<automations::Automations>()
         .module::<rename::Rename>()
         .module::<settings::Settings>()
         .module::<shell::MainShell>()

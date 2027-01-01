@@ -100,14 +100,18 @@ fn wait_for_user_text(_app: &mut Headless, log: &Path, needle: &str) {
     }
 }
 
+/// The newest session launch's directory. Background model probes share the
+/// log and run from the home directory, so they are skipped.
 fn last_claude_cwd(log: &Path) -> Option<String> {
+    let home = std::env::var("HOME").ok();
     std::fs::read_to_string(log)
         .ok()?
         .lines()
         .rev()
         .find_map(|line| {
             let value: serde_json::Value = serde_json::from_str(line).ok()?;
-            value.get("cwd")?.as_str().map(str::to_owned)
+            let cwd = value.get("cwd")?.as_str()?;
+            (Some(cwd) != home.as_deref()).then(|| cwd.to_owned())
         })
 }
 
