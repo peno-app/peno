@@ -134,8 +134,12 @@ function FieldName(props: { children: string }) {
 function LaunchInput(props: { testID: string; label: string; value: string; placeholder: string; onChange: (value: string) => void }) {
   const draft = signal(props.value);
   let pending: string[] = [];
+  let seen = props.value;
   effect(() => {
     const saved = props.value;
+    // Other state changes rerun this too; only a new saved value may replace the draft.
+    if (saved === seen) return;
+    seen = saved;
     const echo = pending.indexOf(saved);
     if (echo >= 0) pending = pending.slice(echo + 1);
     else draft.set(saved);
