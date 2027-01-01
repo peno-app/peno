@@ -12,12 +12,11 @@ mod menu;
 mod pickers;
 mod remote;
 mod settings;
-mod sidebar;
+pub(crate) mod sidebar;
 pub(crate) mod theme;
 pub use settings::AgentsTab;
 pub use theme::brand_tokens;
 mod usage;
-mod workspace_settings;
 
 use nsh_base::button;
 use nsh_base::theme;
@@ -125,15 +124,6 @@ pub fn shell(store: Store) -> impl IntoElement {
             } else {
                 0.01
             })
-        }))
-        .child(dynamic(move || {
-            let Some(id) = store.workspace_settings_signal().get() else {
-                return view().into_element();
-            };
-            let Some(workspace) = store.workspace_by_id(id) else {
-                return view().into_element();
-            };
-            untracked(|| workspace_settings::workspace_settings(store, workspace)).into_element()
         }))
         .child(dynamic(move || {
             let Some(target) = store.bot_settings_signal().get() else {

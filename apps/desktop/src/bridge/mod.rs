@@ -5,6 +5,7 @@
 
 mod about;
 mod settings;
+mod workspace_settings;
 
 use nsh_core::element::{Registry, create_root, global};
 use nsh_core::prelude::*;
@@ -14,7 +15,8 @@ use crate::state::Store;
 pub(crate) fn register(registry: &mut Registry) {
     registry
         .module::<about::About>()
-        .module::<settings::Settings>();
+        .module::<settings::Settings>()
+        .module::<workspace_settings::WorkspaceSettings>();
 }
 
 /// The one client store of this surface, shared by TSX modules and the Rust

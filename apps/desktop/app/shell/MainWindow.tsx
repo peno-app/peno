@@ -2,6 +2,7 @@ import { platform, signal } from "nsh";
 import { Application, Window, type TitleBarOptions } from "nsh/desktop";
 import { Shell } from "peno/native";
 import { SettingsWindow } from "../features/settings/SettingsWindow";
+import { WorkspaceSettingsDialog } from "../features/workspace/WorkspaceSettingsDialog";
 
 // Center the 60 pt traffic lights in the main window's 76 pt navigation rail.
 const titleBar: TitleBarOptions = {
@@ -28,6 +29,7 @@ export function MainWindow() {
     >
       <Shell class="flex-1" />
       <SettingsWindow />
+      <WorkspaceSettingsDialog />
     </Window>
   );
 }
