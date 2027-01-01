@@ -135,6 +135,7 @@ impl Chat {
         });
     }
 
+    #[cfg(test)]
     pub(in crate::chat) fn alias_edit_button(
         self,
         id: u64,

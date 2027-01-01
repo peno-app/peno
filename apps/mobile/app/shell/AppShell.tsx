@@ -5,13 +5,13 @@ import {
   ConversationContent,
   ConversationHeaderRight,
   ConversationHeaderTitle,
-  DevicesContent,
   HomeContent,
   MobileShell,
   ScanHost,
   Shell,
   type ShellState,
 } from "peno-mobile/native";
+import { DevicesScreen } from "../features/devices/DevicesScreen";
 import { live } from "../lib/live";
 
 const shellState = live<ShellState>(() => MobileShell.state());
@@ -57,7 +57,7 @@ export function AppShell() {
                 headerClass="bg-background text-foreground tint-foreground"
                 onDismiss={dismiss}
               >
-                <DevicesContent />
+                <DevicesScreen />
               </NavPage>
             );
           }

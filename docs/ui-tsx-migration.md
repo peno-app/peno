@@ -605,6 +605,12 @@ components; the pre-TSX Rust `nav_stack` (`RustShell`) is retained under `#[cfg(
 tests. Link v2/E2EE/Keychain/push/offline cache stay in Rust. All 15 `pairing_ui_flows.rs` tests and the
 contrast audit run against the TSX entry (`tests/common/tsx_app.rs`) and pass.
 
+The **My desktops / settings** route is now `apps/mobile/app/features/devices/DevicesScreen.tsx` over
+`src/chat/bridge/devices.rs` (`Devices.state()` + commands for selection, alias/device-name dialogs,
+notifications, speech language, unpair and update checks). The Rust Add desktop and speech-language
+sheets stay mounted as native components; superseded Rust list/row UI is `#[cfg(test)]` for the existing
+Rust layout tests.
+
 ---
 
 ## 8. Testing and verification strategy

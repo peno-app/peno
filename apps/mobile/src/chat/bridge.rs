@@ -8,6 +8,8 @@
 use super::*;
 use nsh_core::element::{Registry, computed, create_root, global};
 
+mod devices;
+
 /// The one client of this surface, shared by TSX modules and the Rust screens
 /// not yet ported. It lives in its own root so no screen owns it.
 pub(crate) fn chat() -> Chat {
@@ -177,12 +179,6 @@ pub fn ConversationHeaderRight() -> impl IntoElement {
     chat().conversation_header_right()
 }
 
-/// The devices screen's content, rendered inside the TSX page.
-#[component]
-pub fn DevicesContent() -> impl IntoElement {
-    chat().devices_content()
-}
-
 /// The Rust scanner sheet, mounted above the TSX navigation stack.
 #[component]
 pub fn ScanHost() -> impl IntoElement {
@@ -193,10 +189,12 @@ pub fn ScanHost() -> impl IntoElement {
 pub(crate) fn register(registry: &mut Registry) {
     registry
         .module::<MobileShell>()
+        .module::<devices::Devices>()
         .register::<HomeContent>()
         .register::<ConversationContent>()
         .register::<ConversationHeaderTitle>()
         .register::<ConversationHeaderRight>()
-        .register::<DevicesContent>()
+        .register::<devices::AddDesktopSheet>()
+        .register::<devices::VoiceLanguageSheet>()
         .register::<ScanHost>();
 }
