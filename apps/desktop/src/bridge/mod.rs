@@ -10,6 +10,7 @@ mod remote;
 mod rename;
 mod settings;
 mod shell;
+mod sidebar;
 mod usage;
 mod workspace_settings;
 
@@ -27,6 +28,7 @@ pub(crate) fn register(registry: &mut Registry) {
         .module::<rename::Rename>()
         .module::<settings::Settings>()
         .module::<shell::MainShell>()
+        .module::<sidebar::Sidebar>()
         .module::<usage::Usage>()
         .module::<workspace_settings::WorkspaceSettings>();
 }

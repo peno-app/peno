@@ -38,7 +38,7 @@ const FROG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="64" height
   <path d="M21 41q11 8 22 0" fill="none" stroke="#3F7A42" stroke-width="2.2" stroke-linecap="round"/>
 </svg>"##;
 
-pub(super) fn avatar_markup(id: &str) -> &'static str {
+pub(crate) fn avatar_markup(id: &str) -> &'static str {
     match id {
         "bear" => BEAR,
         "frog" => FROG,

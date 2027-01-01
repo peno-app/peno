@@ -252,7 +252,6 @@ pub(crate) enum IconButtonTone {
     Default,
     Sidebar,
     OnMedia,
-    Primary,
 }
 
 pub(crate) struct IconButton {
@@ -319,17 +318,13 @@ impl IconButton {
 
         let base_bg_selected = selected.clone();
         let selected_prop = selected.clone();
-        let bg_disabled = disabled.clone();
         let hover_disabled = disabled.clone();
         let hover_selected = selected.clone();
         let opacity_disabled = disabled.clone();
         let disabled_prop = disabled.clone();
         let opacity = move || {
             if opacity_disabled() {
-                match tone {
-                    IconButtonTone::Primary => BUTTON_DISABLED_OPACITY,
-                    _ => ICON_DISABLED_OPACITY,
-                }
+                ICON_DISABLED_OPACITY
             } else {
                 1.0
             }
@@ -346,34 +341,20 @@ impl IconButton {
             .flex_row()
             .items_center()
             .justify_center()
-            .bg(move || match tone {
-                IconButtonTone::Primary => {
-                    if bg_disabled() {
-                        theme().foreground.opacity(0.07)
-                    } else {
-                        theme().primary
-                    }
-                }
-                IconButtonTone::Default | IconButtonTone::Sidebar | IconButtonTone::OnMedia => {
-                    if base_bg_selected() {
-                        match tone {
-                            IconButtonTone::Sidebar => theme().sidebar_accent,
-                            IconButtonTone::OnMedia => crate::ui::theme::WHITE.opacity(0.16),
-                            _ => theme().foreground.opacity(SURFACE_HOVER_ALPHA_STRONG),
+            .bg(move || {
+                if base_bg_selected() {
+                    match tone {
+                        IconButtonTone::Sidebar => theme().sidebar_accent,
+                        IconButtonTone::OnMedia => crate::ui::theme::WHITE.opacity(0.16),
+                        IconButtonTone::Default => {
+                            theme().foreground.opacity(SURFACE_HOVER_ALPHA_STRONG)
                         }
-                    } else {
-                        AdaptiveColor::TRANSPARENT
                     }
+                } else {
+                    AdaptiveColor::TRANSPARENT
                 }
             })
             .hover(move |s| match tone {
-                IconButtonTone::Primary => s.opacity(move || {
-                    if hover_disabled() {
-                        BUTTON_DISABLED_OPACITY
-                    } else {
-                        BUTTON_HOVER_OPACITY
-                    }
-                }),
                 IconButtonTone::Default => s.bg(move || {
                     if hover_disabled() {
                         if hover_selected() {
@@ -408,22 +389,10 @@ impl IconButton {
             })
             .opacity(opacity)
             .transition_colors()
-            .active(move |s| {
-                s.opacity(match tone {
-                    IconButtonTone::Primary => BUTTON_ACTIVE_OPACITY,
-                    _ => ICON_ACTIVE_OPACITY,
-                })
-            })
+            .active(move |s| s.opacity(ICON_ACTIVE_OPACITY))
             .duration(feedback_ms)
             .focus_visible(|s| s.outline(px(2.0)).outline_color(move || theme().ring))
             .text_color(move || match tone {
-                IconButtonTone::Primary => {
-                    if disabled() {
-                        theme().muted_foreground
-                    } else {
-                        theme().primary_foreground
-                    }
-                }
                 IconButtonTone::Default => theme().muted_foreground,
                 IconButtonTone::Sidebar => theme().muted_foreground,
                 IconButtonTone::OnMedia => crate::ui::theme::WHITE,

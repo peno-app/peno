@@ -33,8 +33,9 @@ use crate::state::workspace_drop::{
     right_side_preview_style, workspace_drop_card_label,
 };
 use crate::state::{MainPane, SessionMeta, SessionModel, SessionStatus, Store};
-pub(crate) use sidebar::Directory;
+pub(crate) use bot_avatars::avatar_markup;
 use sidebar::Navigation;
+pub(crate) use sidebar::{Directory, format_relative_time};
 
 const FOLDER_PLUS_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/><path d="M12 10v6"/><path d="M9 13h6"/></svg>"#;
 const BOT_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 7h14q2 0 2 2v9q0 2-2 2H5q-2 0-2-2V9q0-2 2-2ZM12 7V3H9M8 12v3m8-3v3M1 12v4m22-4v4"/></svg>"#;
@@ -179,12 +180,38 @@ pub struct WorkspaceDropZoneProps {
     pub children: Prop<Children>,
 }
 
-/// The navigation rail and the directory list (not yet ported to TSX).
+/// The session tree of the directory pane (not yet ported to TSX). TSX owns the
+/// search query.
 #[component]
-pub fn SidebarPane() -> impl IntoElement {
-    let store = crate::bridge::store();
-    let chrome = chrome(store);
-    sidebar::sidebar(store, chrome.navigation, chrome.folded)
+pub fn SessionTree(props: SessionTreeProps, cx: Scope<SessionTreeEvent>) -> impl IntoElement {
+    let query = signal(props.query.get_untracked().to_string());
+    effect(move || {
+        let next = props.query.get();
+        if query.with_untracked(|current| current != next.as_ref()) {
+            query.set(next.to_string());
+        }
+    });
+    // The tree's own "clear search" empties the query; TSX follows.
+    effect(move || {
+        if query.with(String::is_empty) && !untracked(|| props.query.get()).is_empty() {
+            cx.emit(SessionTreeEvent::ClearQuery);
+        }
+    });
+    sidebar::session_tree(crate::bridge::store(), query)
+}
+
+/// The props of [`SessionTree`].
+#[derive(Debug, Clone, PartialEq, Props)]
+pub struct SessionTreeProps {
+    /// Filters workspaces and sessions.
+    pub query: Prop<SharedString>,
+}
+
+/// The events of [`SessionTree`].
+#[derive(Debug, Clone, PartialEq, Event)]
+pub enum SessionTreeEvent {
+    /// The tree asked to clear the search.
+    ClearQuery,
 }
 
 /// The conversation page (not yet ported to TSX).

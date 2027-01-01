@@ -7,7 +7,6 @@ import {
   FolderDropNotice,
   ImageViewer,
   MainShell,
-  SidebarPane,
   SnapshotAnchor,
   WorkspaceDropZone,
   type ShellState,
@@ -18,6 +17,7 @@ import { Rail } from "./Rail";
 import { BotsWelcome } from "../features/bots/BotsWelcome";
 import { AutomationsPage } from "../features/automations/AutomationsPage";
 import { RemotePage } from "../features/remote/RemotePage";
+import { DirectoryPane } from "../features/sidebar/DirectoryPane";
 import { UsagePage } from "../features/usage/UsagePage";
 import { Button } from "../ui";
 
@@ -48,7 +48,7 @@ export function MainLayout() {
       <If when={shell()?.daemonError}>{(message) => <DaemonErrorBanner message={message()} />}</If>
       <View class="w-full flex-1 flex-row overflow-hidden">
         <Rail destination={shell()?.destination ?? "sessions"} folded={shell()?.folded ?? false} />
-        <SidebarPane />
+        <DirectoryPane />
         <View testID="main-pane" class="relative h-full min-w-0 flex-1 flex-col bg-background">
           <If when={page() === "chat"}>
             <ChatPane />

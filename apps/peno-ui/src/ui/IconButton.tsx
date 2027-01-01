@@ -11,6 +11,10 @@ export function IconButton(props: {
   spinning?: boolean;
   /** Shows the label on hover. */
   tooltip?: boolean;
+  /** A filled button for a pane's main action. */
+  variant?: "quiet" | "primary";
+  /** Fits inside a field. */
+  compact?: boolean;
   onPress: () => void;
 }) {
   return (
@@ -28,10 +32,16 @@ export function IconButton(props: {
         accessibilityLabel={props.label}
         disabled={props.disabled ?? false}
         onPress={() => props.onPress()}
-        class="size-[34px] items-center justify-center rounded-[10px] hover:bg-foreground/8 active:opacity-65 disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-ring"
+        class={`items-center justify-center active:opacity-65 disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-ring ${
+          props.compact ? "size-6 rounded-md" : "size-[34px] rounded-[10px]"
+        } ${props.variant === "primary" ? "bg-primary hover:opacity-90" : "hover:bg-foreground/8"}`}
       >
         <View class={props.spinning ? "animate-spin motion-reduce:animate-none" : ""}>
-          <Icon svg={props.icon} size={18} tone="muted-foreground" />
+          <Icon
+            svg={props.icon}
+            size={props.compact ? 14 : 18}
+            tone={props.variant === "primary" ? "primary-foreground" : "muted-foreground"}
+          />
         </View>
       </Button>
     </View>

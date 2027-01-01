@@ -82,10 +82,6 @@ pub(crate) fn use_default_model() -> String {
     tr("Use default model", "使用默认模型")
 }
 
-pub(crate) fn loading_usage() -> String {
-    tr("Loading usage…", "正在读取用量…")
-}
-
 pub(crate) fn search_result_count(count: usize) -> String {
     if chinese() {
         format!("{count} 条结果")

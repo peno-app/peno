@@ -185,7 +185,7 @@ pub(super) fn session_row(
         .child(session_menu_items(store, workspace, entry, context_open))
 }
 
-pub(super) fn format_relative_time(timestamp_ms: u64) -> String {
+pub(crate) fn format_relative_time(timestamp_ms: u64) -> String {
     if timestamp_ms == 0 {
         return String::new();
     }
