@@ -16,7 +16,7 @@ pub(crate) mod sidebar;
 pub(crate) mod theme;
 pub use settings::DefaultConfigPicker;
 pub use theme::brand_tokens;
-mod usage;
+mod panel;
 
 use nsh_base::button;
 use nsh_base::theme;
@@ -25,6 +25,7 @@ use nsh_core::element::desktop::{current_window, title_bar};
 use nsh_core::element::{create_root, global};
 use nsh_core::prelude::*;
 
+use crate::agent::provider::ProviderKind;
 use crate::i18n::tr;
 use crate::state::workspace_drop::{
     FolderDropKind, FolderDropPreview, FolderDropPreviewStyle, classify_folder_drop,
@@ -43,6 +44,13 @@ const DROP_CLOSE_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="
 struct Chrome {
     navigation: Navigation,
     share: remote::Share,
+}
+
+/// The usage provider picked in the sidebar; `None` shows all.
+pub(crate) fn provider_filter(
+    store: Store,
+) -> nsh_core::element::LinkedSignal<Option<ProviderKind>> {
+    chrome(store).navigation.provider
 }
 
 fn chrome(store: Store) -> Chrome {
@@ -155,13 +163,6 @@ pub fn SidebarPane() -> impl IntoElement {
 #[component]
 pub fn ChatPane() -> impl IntoElement {
     chat_content(crate::bridge::store())
-}
-
-/// The usage page (not yet ported to TSX).
-#[component]
-pub fn UsagePane() -> impl IntoElement {
-    let store = crate::bridge::store();
-    usage::usage_window(store, chrome(store).navigation.provider)
 }
 
 /// The automations page (not yet ported to TSX).

@@ -40,7 +40,7 @@ pub(super) fn page(store: Store, share: Share) -> impl IntoElement {
         .flex_1()
         .w_full()
         .min_w_0()
-        .child(super::usage::panel::header(PHONE_ICON, || {
+        .child(super::panel::header(PHONE_ICON, || {
             tr("Remote connection", "远程连接")
         }))
         .child(

@@ -9,7 +9,7 @@ use super::bot_avatars::avatar_view;
 use super::controls::{
     Button, ButtonTone, ControlSize, control_icon, feedback_ms, modal_dialog, modal_header,
 };
-use super::usage::panel;
+use super::panel;
 use crate::i18n::tr;
 use crate::state::{
     BOT_DOC_MAX_CHARS, BotId, BotInput, BotSettingsTarget, Store, default_bot_memory,

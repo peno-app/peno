@@ -25,7 +25,6 @@ fn native(registry: &mut Registry) {
         .register::<ui::WorkspaceDropZone>()
         .register::<ui::SidebarPane>()
         .register::<ui::ChatPane>()
-        .register::<ui::UsagePane>()
         .register::<ui::SchedulePane>()
         .register::<ui::RemotePane>()
         .register::<ui::DropPreview>()

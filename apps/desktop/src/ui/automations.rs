@@ -13,8 +13,8 @@ use super::controls::{
 use super::labels::{
     effort_label, permission_label, permission_mode_description, permission_mode_label,
 };
+use super::panel;
 use super::theme as ui_theme;
-use super::usage::panel;
 use crate::agent::events::{ModelInfo, PermissionMode};
 use crate::agent::provider::{self, ProviderKind};
 use crate::i18n::tr;

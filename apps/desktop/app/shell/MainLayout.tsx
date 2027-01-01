@@ -11,12 +11,12 @@ import {
   SchedulePane,
   SidebarPane,
   SnapshotAnchor,
-  UsagePane,
   WorkspaceDropZone,
   type ShellState,
 } from "peno/native";
 import { tr } from "../lib/i18n";
 import { live } from "../lib/live";
+import { UsagePage } from "../features/usage/UsagePage";
 import { Button } from "../ui";
 
 const shell = live<ShellState>(() => MainShell.state());
@@ -51,7 +51,7 @@ export function MainLayout() {
             <ChatPane />
           </If>
           <If when={page() === "usage"}>
-            <UsagePane />
+            <UsagePage />
           </If>
           <If when={page() === "schedule"}>
             <SchedulePane />
