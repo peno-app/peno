@@ -24,13 +24,9 @@ fn native(registry: &mut Registry) {
     registry
         .register::<ui::DefaultConfigPicker>()
         .register::<ui::WorkspaceDropZone>()
-        .register::<ui::SidebarDropPreview>()
         .register::<ui::ChatPane>()
         .register::<ui::AutomationEditor>()
-        .register::<ui::DropPreview>()
         .register::<ui::BotSettingsHost>()
-        .register::<ui::ImageViewer>()
-        .register::<ui::FolderDropNotice>()
         .register::<ui::SnapshotAnchor>();
     bridge::register(registry);
     registry.assets(assets!());

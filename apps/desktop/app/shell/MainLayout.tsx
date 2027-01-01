@@ -3,9 +3,6 @@ import { titleBar } from "nsh/desktop";
 import {
   BotSettingsHost,
   ChatPane,
-  DropPreview,
-  FolderDropNotice,
-  ImageViewer,
   MainShell,
   SnapshotAnchor,
   WorkspaceDropZone,
@@ -18,6 +15,8 @@ import { BotsWelcome } from "../features/bots/BotsWelcome";
 import { AutomationsPage } from "../features/automations/AutomationsPage";
 import { RemotePage } from "../features/remote/RemotePage";
 import { DirectoryPane } from "../features/sidebar/DirectoryPane";
+import { DropPreview, FolderNotice } from "../features/overlays/FolderDrop";
+import { ImageViewer } from "../features/overlays/ImageViewer";
 import { UsagePage } from "../features/usage/UsagePage";
 import { Button } from "../ui";
 
@@ -65,13 +64,13 @@ export function MainLayout() {
           <If when={page() === "remote"}>
             <RemotePage />
           </If>
-          <DropPreview />
+          <DropPreview zone="pane" />
         </View>
       </View>
       <SnapshotAnchor />
       <BotSettingsHost />
       <ImageViewer />
-      <FolderDropNotice />
+      <FolderNotice />
     </WorkspaceDropZone>
   );
 }

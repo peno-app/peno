@@ -18,7 +18,6 @@ pub(crate) use automations::{confirm_delete_automation, describe_cron, format_lo
 pub use settings::DefaultConfigPicker;
 pub use theme::brand_tokens;
 
-use nsh_base::button;
 use nsh_base::theme;
 use nsh_core::LiveRegion;
 use nsh_core::element::desktop::{current_window, title_bar};
@@ -28,12 +27,12 @@ use nsh_core::prelude::*;
 use crate::agent::provider::ProviderKind;
 use crate::i18n::tr;
 use crate::state::workspace_drop::{
-    FolderDropKind, FolderDropPreview, FolderDropPreviewStyle, classify_folder_drop,
-    folder_drop_preview_for, handle_main_pane_drop, right_side_drop_enabled,
-    right_side_preview_style, workspace_drop_card_label,
+    classify_folder_drop, folder_drop_preview_for, handle_main_pane_drop, right_side_drop_enabled,
+    right_side_preview_style,
 };
 use crate::state::{MainPane, SessionMeta, SessionModel, SessionStatus, Store};
 pub(crate) use bot_avatars::avatar_markup;
+pub(crate) use chat::welcome::folder_artwork;
 use sidebar::Navigation;
 pub(crate) use sidebar::{
     Directory, builtin_icon_info, format_relative_time, workspace_display_name,
@@ -42,7 +41,6 @@ pub(crate) use sidebar::{
 
 const FOLDER_PLUS_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/><path d="M12 10v6"/><path d="M9 13h6"/></svg>"#;
 const BOT_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 7h14q2 0 2 2v9q0 2-2 2H5q-2 0-2-2V9q0-2 2-2ZM12 7V3H9M8 12v3m8-3v3M1 12v4m22-4v4"/></svg>"#;
-const DROP_CLOSE_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>"#;
 
 /// State the sidebar and the panes share. It lives in its own root, like the
 /// store, so no single component owns it.
@@ -183,22 +181,10 @@ pub struct WorkspaceDropZoneProps {
     pub children: Prop<Children>,
 }
 
-/// The drop target over the session tree while a folder is dragged.
-#[component]
-pub fn SidebarDropPreview() -> impl IntoElement {
-    sidebar::drop_preview(crate::bridge::store())
-}
-
 /// The conversation page (not yet ported to TSX).
 #[component]
 pub fn ChatPane() -> impl IntoElement {
     chat_content(crate::bridge::store())
-}
-
-/// The drop target shown over the page while a folder is dragged.
-#[component]
-pub fn DropPreview() -> impl IntoElement {
-    right_pane_drop_preview_layer(crate::bridge::store())
 }
 
 /// The bot settings dialog (not yet ported to TSX).
@@ -213,18 +199,6 @@ pub fn BotSettingsHost() -> impl IntoElement {
     })
 }
 
-/// The full-window image preview (not yet ported to TSX).
-#[component]
-pub fn ImageViewer() -> impl IntoElement {
-    image_viewer_overlay(crate::bridge::store())
-}
-
-/// The notice after a folder drop (not yet ported to TSX).
-#[component]
-pub fn FolderDropNotice() -> impl IntoElement {
-    folder_notice(crate::bridge::store())
-}
-
 /// A zero-height reactive anchor, so daemon snapshot arrivals produce a commit
 /// even when only non-visual session state changed.
 #[component]
@@ -236,365 +210,6 @@ pub fn SnapshotAnchor() -> impl IntoElement {
         } else {
             0.01
         })
-    })
-}
-
-fn right_pane_drop_preview_layer(store: Store) -> impl IntoElement {
-    view()
-        .test_id("right-pane-drop-preview")
-        .absolute()
-        .inset_0()
-        .p(px(12.0))
-        .pointer_events(PointerEvents::None)
-        .accessible(false)
-        .child(workspace_drop_overlay_card(
-            store,
-            FolderDropPreviewStyle::PaneWorkspace,
-        ))
-}
-
-fn workspace_drop_overlay_card(store: Store, style: FolderDropPreviewStyle) -> impl IntoElement {
-    view()
-        .w_full()
-        .h_full()
-        .flex_col()
-        .items_center()
-        .justify_center()
-        .gap_5()
-        .rounded(px(22.0))
-        .border_2()
-        .border_dashed()
-        .border_color(move || match store.folder_drop_preview_signal().get() {
-            Some(preview) if matches!(preview.kind, FolderDropKind::Workspace(_)) => theme().ring,
-            _ => theme().muted_foreground,
-        })
-        .bg(move || theme().background)
-        .opacity(move || {
-            if store
-                .folder_drop_preview_signal()
-                .get()
-                .is_some_and(|preview| preview.style == style)
-            {
-                1.0_f32
-            } else {
-                0.0_f32
-            }
-        })
-        .transition_opacity()
-        .transition_colors()
-        .duration(move || if reduce_motion() { 0.0_f32 } else { 140.0_f32 })
-        .child(when(
-            move || {
-                store
-                    .folder_drop_preview_signal()
-                    .with(|p| p.as_ref().is_some_and(|p| p.style == style))
-            },
-            chat::welcome::folder_illustration,
-        ))
-        .child(
-            text(move || match store.folder_drop_preview_signal().get() {
-                Some(FolderDropPreview {
-                    kind: FolderDropKind::Workspace(path),
-                    ..
-                }) => {
-                    let name = path
-                        .file_name()
-                        .unwrap_or(path.as_os_str())
-                        .to_string_lossy();
-                    if crate::i18n::chinese() {
-                        format!("打开 {name}")
-                    } else {
-                        format!("Open {name}")
-                    }
-                }
-                Some(preview) => workspace_drop_card_label(&preview),
-                None => String::new(),
-            })
-            .text_size(px(27.0))
-            .font_weight(FontWeight::SEMIBOLD)
-            .max_w(relative(0.9))
-            .truncate()
-            .text_color(move || theme().foreground),
-        )
-        .child(when(
-            move || {
-                matches!(
-                    store.folder_drop_preview_signal().get(),
-                    Some(FolderDropPreview {
-                        kind: FolderDropKind::Workspace(_),
-                        ..
-                    })
-                )
-            },
-            move || {
-                text(move || {
-                    tr(
-                        "Drop this folder to add it as a workspace.",
-                        "松开鼠标，将此文件夹添加为工作区。",
-                    )
-                })
-                .text_base()
-                .text_color(move || theme().muted_foreground)
-            },
-        ))
-}
-
-fn folder_notice(store: Store) -> impl IntoElement {
-    view()
-        .absolute()
-        .bottom(px(20.0))
-        .w_full()
-        .h(px(48.0))
-        .flex_row()
-        .items_center()
-        .justify_center()
-        .px(px(24.0))
-        .pointer_events(PointerEvents::BoxNone)
-        .child(dynamic(move || {
-            if store.workspace_drop_notice_signal().get().is_none() {
-                return view().into_element();
-            }
-            view()
-                .test_id("workspace-drop-notice")
-                .h(px(40.0))
-                .role(AccessibilityRole::Status)
-                .accessibility_live_region(|| LiveRegion::Polite)
-                .flex_row()
-                .items_center()
-                .gap(px(10.0))
-                .px(px(12.0))
-                .py(px(8.0))
-                .rounded(px(10.0))
-                .bg(move || theme().card)
-                .border_1()
-                .border_color(move || theme().border)
-                .pointer_events(PointerEvents::Auto)
-                .child(
-                    text(move || {
-                        store
-                            .workspace_drop_notice_signal()
-                            .get()
-                            .unwrap_or_default()
-                    })
-                    .text_size(px(12.0))
-                    .text_color(move || theme().foreground),
-                )
-                .child(
-                    IconButton::new(
-                        "workspace-drop-notice-dismiss",
-                        || tr("Dismiss", "关闭"),
-                        view()
-                            .text_color(move || theme().muted_foreground)
-                            .child(controls::control_icon(DROP_CLOSE_ICON, 12.0)),
-                    )
-                    .size(ControlSize::Sm)
-                    .on_press(move || store.dismiss_workspace_drop_notice())
-                    .into_element(),
-                )
-                .into_element()
-        }))
-}
-
-const MINUS_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 12h14"/></svg>"#;
-
-/// Full-window image viewer: click an image in a message, tool card or
-/// composer chip to show it large. Wheel or the toolbar zooms (25%-800%),
-/// dragging pans a zoomed image, and backdrop press, Escape, double-click
-/// or the close button dismiss it.
-fn image_viewer_overlay(store: Store) -> impl IntoElement {
-    let preview = store.image_preview_signal();
-    // Zoom, pan and the drag anchor belong to the current image, not the window.
-    use nsh_core::element::linked_signal;
-    let zoom = linked_signal(move || preview.with(|_| 1.0f32));
-    let pan_x = linked_signal(move || preview.with(|_| 0.0f32));
-    let pan_y = linked_signal(move || preview.with(|_| 0.0f32));
-    let drag_origin = linked_signal(move || preview.with(|_| None::<(Point<Points>, f32, f32)>));
-    let reset = move || {
-        zoom.set(1.0);
-        pan_x.set(0.0);
-        pan_y.set(0.0);
-        drag_origin.set(None);
-    };
-    let set_zoom = move |next: f32| {
-        let next = next.clamp(0.25, 8.0);
-        zoom.set(next);
-        if next <= 1.0 {
-            pan_x.set(0.0);
-            pan_y.set(0.0);
-        }
-    };
-    dynamic(move || {
-        let Some(current) = preview.get() else {
-            return view().into_element();
-        };
-        overlay()
-            .test_id("image-viewer")
-            .absolute()
-            .inset_0()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .on_cancel(move || store.close_image_preview())
-            .child(
-                view()
-                    .test_id("image-viewer-backdrop")
-                    .absolute()
-                    .inset_0()
-                    .bg(theme::SCRIM.opacity(0.92))
-                    .on_press(move || store.close_image_preview()),
-            )
-            .child(
-                view()
-                    .relative()
-                    .w(relative(0.8))
-                    .h(relative(0.72))
-                    .items_center()
-                    .justify_center()
-                    .overflow_hidden()
-                    .on_wheel(move |event: &WheelEvent| {
-                        let delta = event.delta.points(px(16.0)).y.0;
-                        if delta != 0.0 {
-                            set_zoom(zoom.get_untracked() * (-delta * 0.01).exp());
-                        }
-                    })
-                    .on_press_down(move |event: &PressEvent| {
-                        if zoom.get_untracked() > 1.0 {
-                            drag_origin.set(Some((
-                                event.page_position,
-                                pan_x.get_untracked(),
-                                pan_y.get_untracked(),
-                            )));
-                        }
-                    })
-                    .on_mouse_move(move |event: &MouseEvent| {
-                        if let Some((origin, start_x, start_y)) = drag_origin.get()
-                            && event.pressed_button.is_some()
-                        {
-                            pan_x.set(start_x + event.page_position.x.0 - origin.x.0);
-                            pan_y.set(start_y + event.page_position.y.0 - origin.y.0);
-                        }
-                    })
-                    .on_press_up(move |_: &PressEvent| drag_origin.set(None))
-                    .on_mouse_up(move |_: &MouseEvent| drag_origin.set(None))
-                    .child(
-                        image(current.src.clone())
-                            .w_full()
-                            .h_full()
-                            .object_fit(ResizeMode::Contain)
-                            .rounded(px(6.0))
-                            .scale(move || zoom.get())
-                            .translate_x(move || px(pan_x.get()))
-                            .translate_y(move || px(pan_y.get()))
-                            .accessible(true)
-                            .label(current.alt.clone())
-                            .on_press(move |event: &PressEvent| {
-                                if event.clicks >= 2 {
-                                    reset();
-                                }
-                            }),
-                    ),
-            )
-            .child(
-                text(current.alt.clone())
-                    .absolute()
-                    .top(relative(0.055))
-                    .max_w(relative(0.78))
-                    .px(|| title_bar().right)
-                    .text_base()
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(theme::rail_foreground)
-                    .truncate(),
-            )
-            .child(
-                view()
-                    .test_id("image-viewer-toolbar")
-                    .absolute()
-                    .bottom(px(18.0))
-                    .left(px(0.0))
-                    .right(px(0.0))
-                    .flex_row()
-                    .justify_center()
-                    .child(
-                        view()
-                            .flex_row()
-                            .items_center()
-                            .gap_3()
-                            .px_4()
-                            .py_2()
-                            .rounded_2xl()
-                            .bg(theme::rail_bg)
-                            .border_1()
-                            .border_color(move || theme::rail_foreground().opacity(0.14))
-                            .child(
-                                IconButton::new(
-                                    "image-viewer-zoom-out",
-                                    move || tr("Zoom out", "缩小").to_owned(),
-                                    controls::control_icon(MINUS_ICON, 20.0),
-                                )
-                                .size(ControlSize::Md)
-                                .tone(IconButtonTone::OnMedia)
-                                .on_press(move || set_zoom(zoom.get_untracked() / 1.2))
-                                .into_element(),
-                            )
-                            .child(
-                                button()
-                                    .test_id("image-viewer-zoom-reset")
-                                    .accessibility_label(move || {
-                                        Some(SharedString::from(tr("Reset zoom", "重置缩放")))
-                                    })
-                                    .min_w(px(52.0))
-                                    .px(px(6.0))
-                                    .py(px(5.0))
-                                    .rounded(px(8.0))
-                                    .items_center()
-                                    .justify_center()
-                                    .cursor_pointer()
-                                    .hover(|s| s.bg(move || theme::rail_foreground().opacity(0.12)))
-                                    .active(|s| s.opacity(0.65))
-                                    .on_press(reset)
-                                    .child(
-                                        text(move || format!("{:.0}%", zoom.get() * 100.0))
-                                            .text_size(px(12.0))
-                                            .text_color(theme::rail_foreground),
-                                    ),
-                            )
-                            .child(
-                                IconButton::new(
-                                    "image-viewer-zoom-in",
-                                    move || tr("Zoom in", "放大").to_owned(),
-                                    controls::control_icon(composer::PLUS_ICON, 20.0),
-                                )
-                                .size(ControlSize::Md)
-                                .tone(IconButtonTone::OnMedia)
-                                .on_press(move || set_zoom(zoom.get_untracked() * 1.2))
-                                .into_element(),
-                            ),
-                    ),
-            )
-            .child(
-                button()
-                    .test_id("image-viewer-close")
-                    .accessibility_label(move || {
-                        Some(SharedString::from(tr("Close image", "关闭图片")))
-                    })
-                    .absolute()
-                    .top_6()
-                    .right(|| px(24.0) + title_bar().right)
-                    .size(px(48.0))
-                    .rounded_xl()
-                    .items_center()
-                    .justify_center()
-                    .hover(|s| s.bg(move || theme::rail_foreground().opacity(0.12)))
-                    .focus_visible(|s| s.outline(px(2.0)).outline_color(move || theme().ring))
-                    .active(|s| s.opacity(0.65))
-                    .on_press(move || store.close_image_preview())
-                    .child(
-                        view()
-                            .text_color(theme::rail_foreground)
-                            .child(controls::control_icon(DROP_CLOSE_ICON, 23.0)),
-                    ),
-            )
-            .into_element()
     })
 }
 

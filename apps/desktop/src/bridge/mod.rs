@@ -6,6 +6,7 @@
 mod about;
 mod agents;
 mod automations;
+mod overlays;
 mod remote;
 mod rename;
 mod settings;
@@ -24,6 +25,7 @@ pub(crate) fn register(registry: &mut Registry) {
         .module::<about::About>()
         .module::<agents::Agents>()
         .module::<automations::Automations>()
+        .module::<overlays::Overlays>()
         .module::<remote::Remote>()
         .module::<rename::Rename>()
         .module::<settings::Settings>()

@@ -251,7 +251,6 @@ impl Button {
 pub(crate) enum IconButtonTone {
     Default,
     Sidebar,
-    OnMedia,
 }
 
 pub(crate) struct IconButton {
@@ -345,7 +344,6 @@ impl IconButton {
                 if base_bg_selected() {
                     match tone {
                         IconButtonTone::Sidebar => theme().sidebar_accent,
-                        IconButtonTone::OnMedia => crate::ui::theme::WHITE.opacity(0.16),
                         IconButtonTone::Default => {
                             theme().foreground.opacity(SURFACE_HOVER_ALPHA_STRONG)
                         }
@@ -375,17 +373,6 @@ impl IconButton {
                         theme().sidebar_foreground.opacity(SIDEBAR_HOVER_ALPHA)
                     }
                 }),
-                IconButtonTone::OnMedia => s.bg(move || {
-                    if hover_disabled() {
-                        if hover_selected() {
-                            crate::ui::theme::WHITE.opacity(0.16)
-                        } else {
-                            AdaptiveColor::TRANSPARENT
-                        }
-                    } else {
-                        crate::ui::theme::WHITE.opacity(0.12)
-                    }
-                }),
             })
             .opacity(opacity)
             .transition_colors()
@@ -395,7 +382,6 @@ impl IconButton {
             .text_color(move || match tone {
                 IconButtonTone::Default => theme().muted_foreground,
                 IconButtonTone::Sidebar => theme().muted_foreground,
-                IconButtonTone::OnMedia => crate::ui::theme::WHITE,
             })
             .child(self.icon);
         if !test_id.is_empty() {

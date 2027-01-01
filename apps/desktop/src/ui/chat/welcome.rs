@@ -6,7 +6,7 @@ use nsh_core::element::color;
 
 /// The folder illustration shares the app's adaptive palette. The orbit and paper
 /// are SVG artwork, not a screenshot, so they stay sharp at any display scale.
-fn folder_artwork() -> String {
+pub(crate) fn folder_artwork() -> String {
     use std::fmt::Write;
     let outline = color(theme().input).to_hex();
     let background = color(theme().background).to_hex();

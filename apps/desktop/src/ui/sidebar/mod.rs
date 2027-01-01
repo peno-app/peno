@@ -6,7 +6,6 @@ use nsh_core::element::{LinkedSignal, linked_signal};
 use nsh_core::prelude::*;
 
 use crate::agent::provider::ProviderKind;
-use crate::state::workspace_drop::FolderDropPreviewStyle;
 use crate::state::{AutomationId, MainPane, Store, WorkspaceModel};
 
 pub(crate) use icons::builtin_icon_info;
@@ -72,21 +71,4 @@ pub(crate) fn workspace_display_name(workspace: &WorkspaceModel) -> String {
         .filter(|name| !name.is_empty())
         .map(|name| name.to_string())
         .unwrap_or_else(|| workspace_folder_name(workspace))
-}
-
-pub(super) fn drop_preview(store: Store) -> impl IntoElement {
-    view()
-        .test_id("sidebar-workspace-drop-preview")
-        .absolute()
-        .left(px(6.0))
-        .right(px(6.0))
-        .top(px(30.0))
-        .bottom(px(6.0))
-        .min_h(px(260.0))
-        .pointer_events(PointerEvents::None)
-        .accessible(false)
-        .child(super::workspace_drop_overlay_card(
-            store,
-            FolderDropPreviewStyle::SidebarWorkspaces,
-        ))
 }

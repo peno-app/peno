@@ -42,6 +42,7 @@ export const icons = {
   folderPlus: stroke('<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2ZM12 10v6M9 13h6"/>', 2),
   collapseAll: stroke('<path d="m7 20 5-5 5 5"/><path d="m7 4 5 5 5-5"/>', 2),
   expandAll: stroke('<path d="m7 15 5 5 5-5"/><path d="m7 9 5-5 5 5"/>', 2),
+  minus: stroke('<path d="M5 12h14"/>', 2),
   queue: stroke('<path d="M3 6h12"/><path d="M3 12h9"/><path d="M3 18h12"/><path d="M18 9v6"/><path d="M15 12h6"/>', 2),
   steer: stroke('<polyline points="15 14 20 9 15 4"/><path d="M4 20v-7a4 4 0 0 1 4-4h12"/>', 2),
 };

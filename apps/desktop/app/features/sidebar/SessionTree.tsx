@@ -1,9 +1,10 @@
 import { effect, Image, Scroll, signal, Text, View } from "nsh";
 import { Button as BaseButton, ContextMenu, Menu } from "nsh/base";
-import { Sidebar, SidebarDropPreview, type SessionEntryRow, type TreeState, type WorkspaceEntry } from "peno/native";
+import { Sidebar, type SessionEntryRow, type TreeState, type WorkspaceEntry } from "peno/native";
 import { tr } from "../../lib/i18n";
 import { live } from "../../lib/live";
 import { Button, Icon, IconButton, icons } from "../../ui";
+import { DropPreview } from "../overlays/FolderDrop";
 import { MENU, SessionMenuItems, WorkspaceMenuItems } from "./menus";
 import { resultCount, Row, SearchEmpty, SectionHeader } from "./parts";
 
@@ -273,7 +274,7 @@ export function SessionTree(props: { query: string; onClear: () => void }) {
           <Each of={shown()} key={(workspace) => workspace.id}>
             {(workspace) => <Workspace workspace={workspace()} searching={searching()} />}
           </Each>
-          <SidebarDropPreview />
+          <DropPreview zone="sidebar" />
         </View>
         <If when={searching() && results() === 0}>
           <SearchEmpty hint={tr("Try another workspace or session.", "试试其他工作区或会话。")} onClear={props.onClear} />
