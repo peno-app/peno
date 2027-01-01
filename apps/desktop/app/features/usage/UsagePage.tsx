@@ -1,4 +1,4 @@
-import { effect, fontScale, Scroll, signal, Text, View, windowSize, type ScrollRef } from "nsh";
+import { computed, effect, fontScale, Scroll, signal, Text, View, windowSize, type ScrollRef } from "nsh";
 import { Popover, Progress } from "nsh/base";
 import { titleBar } from "nsh/desktop";
 import { Usage, type UsageCard, type UsageState, type UsageWindow } from "peno/native";
@@ -268,8 +268,9 @@ function Page(props: { state: UsageState }) {
   const width = signal(1000);
   const compact = () => width() - titleBar().right < 440 * fontScale();
   let content: ScrollRef | undefined;
+  const selected = computed(() => props.state.selected);
   effect(() => {
-    props.state.selected;
+    selected();
     content?.scrollTo({ x: 0, y: 0, animated: false });
   });
   const enabled = () => props.state.providers.filter((p) => p.enabled).length;

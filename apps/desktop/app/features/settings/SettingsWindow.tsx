@@ -1,4 +1,4 @@
-import { effect, Image, platform, Scroll, Text, View, type ScrollRef } from "nsh";
+import { computed, effect, Image, platform, Scroll, Text, View, type ScrollRef } from "nsh";
 import { Tab, Tabs } from "nsh/base";
 import { titleBar, Window, type TitleBarOptions } from "nsh/desktop";
 import logo from "../../../assets/logo.png";
@@ -71,8 +71,9 @@ function Navigation(props: { tab: string }) {
 
 function Panel(props: { state: SettingsState }) {
   let body: ScrollRef | undefined;
+  const tab = computed(() => props.state.tab);
   effect(() => {
-    props.state.tab;
+    tab();
     body?.scrollTo({ x: 0, y: 0, animated: false });
   });
   const title = () => destinations.find((item) => item.id === props.state.tab)?.title() ?? "";

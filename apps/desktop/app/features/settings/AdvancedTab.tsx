@@ -1,4 +1,4 @@
-import { effect, signal, Text, View } from "nsh";
+import { computed, effect, signal, Text, View } from "nsh";
 import { tr } from "../../lib/i18n";
 import { TextField, FieldLabel, HelpText, SectionDescription, SectionTitle } from "../../ui";
 import { Settings, type SettingsState } from "./store";
@@ -8,11 +8,14 @@ export function AdvancedTab(props: { state: SettingsState }) {
   const proxy = signal(props.state.httpProxy);
   const bypass = signal(props.state.httpProxyBypass);
   const error = signal<string>();
+  // Memos, so other settings changing never replaces a draft.
+  const savedProxy = computed(() => props.state.httpProxy);
+  const savedBypass = computed(() => props.state.httpProxyBypass);
   effect(() => {
-    proxy.set(props.state.httpProxy);
+    proxy.set(savedProxy());
     error.set(undefined);
   });
-  effect(() => bypass.set(props.state.httpProxyBypass));
+  effect(() => bypass.set(savedBypass()));
 
   const applyProxy = async () => {
     const draft = proxy();

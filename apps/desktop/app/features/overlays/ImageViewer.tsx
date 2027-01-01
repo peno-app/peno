@@ -1,4 +1,4 @@
-import { effect, Image, Overlay, signal, Text, View, type JSX } from "nsh";
+import { computed, effect, Image, Overlay, signal, Text, View, type JSX } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { titleBar } from "nsh/desktop";
 import { Overlays, type Preview } from "peno/native";
@@ -31,8 +31,9 @@ function Viewer(props: { image: Preview }) {
     pan.set({ x: 0, y: 0 });
     drag = undefined;
   };
+  const source = computed(() => props.image.src);
   effect(() => {
-    props.image.src;
+    source();
     reset();
   });
   const setZoom = (next: number) => {

@@ -1,4 +1,4 @@
-import { effect, fontScale, Scroll, signal, Text, View, type ScrollRef } from "nsh";
+import { computed, effect, fontScale, Scroll, signal, Text, View, type ScrollRef } from "nsh";
 import { Button as BaseButton, Collapsible } from "nsh/base";
 import {
   AutomationEditor,
@@ -178,8 +178,9 @@ function Page(props: { state: AutomationsState }) {
   const notice = signal<string | undefined>(undefined);
   const width = signal(1000);
   let content: ScrollRef | undefined;
+  const shown = computed(() => props.state.selected);
   effect(() => {
-    props.state.selected;
+    shown();
     content?.scrollTo({ x: 0, y: 0, animated: false });
   });
   const create = () => {

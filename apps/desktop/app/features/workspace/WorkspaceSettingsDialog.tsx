@@ -1,4 +1,4 @@
-import { effect, Image, Scroll, Text, View, type JSX } from "nsh";
+import { computed, effect, Image, Scroll, Text, View, type JSX } from "nsh";
 import { Dialog, Input, Radio, RadioGroup } from "nsh/base";
 import { live } from "../../lib/live";
 import { tr } from "../../lib/i18n";
@@ -35,8 +35,10 @@ function DialogBody(props: { state: WorkspaceSettingsState }) {
   const draft = signal(props.state.displayName);
   const busy = signal(false);
   const notice = signal<string>();
+  // A memo, so an icon change never replaces the name being typed.
+  const savedName = computed(() => props.state.displayName);
   effect(() => {
-    draft.set(props.state.displayName);
+    draft.set(savedName());
   });
 
   const applyName = (raw: string) => {

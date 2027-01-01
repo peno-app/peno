@@ -547,6 +547,19 @@ fn usage_page_shows_multiple_provider_cards() {
         bounds(&app, "id:usage-card-dsh"),
     ]);
     assert!(narrow.size.width.0 < 640.0);
+    // New data must not move the scrolled page.
+    app.scroll("id:usage-content", px(120.0)).unwrap();
+    let scrolled = bounds(&app, "id:usage-card-codex");
+    assert!(
+        scrolled.origin.y < narrow.origin.y,
+        "{scrolled:?} {narrow:?}"
+    );
+    server.set_credits(Reply::Ok(credits_fixture(4.0)));
+    app.press("id:usage-card-refresh-commandcode").unwrap();
+    app.wait_for("4 / 10 credits").unwrap();
+    assert_eq!(bounds(&app, "id:usage-card-codex"), scrolled);
+    app.scroll("id:usage-content", px(-120.0)).unwrap();
+
     let first_row = bounds(&app, "id:usage-window-codex-five_hour");
     let second_row = bounds(&app, "id:usage-window-codex-weekly");
     assert!(
