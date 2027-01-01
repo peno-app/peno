@@ -24,7 +24,7 @@ fn native(registry: &mut Registry) {
     registry.tokens_from(ui::theme::tokens_source);
     registry
         .register::<ui::WorkspaceDropZone>()
-        .register::<ui::ChatPane>()
+        .register::<ui::Composer>()
         .register::<ui::SnapshotAnchor>();
     bridge::register(registry);
     registry.assets(assets!());

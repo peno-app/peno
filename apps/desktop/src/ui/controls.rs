@@ -3,7 +3,6 @@
 //! Pages keep their own layout, but selects, switches, segmented controls,
 //! buttons and option rows come from here so density variants stay coherent.
 
-use nsh_base::theme;
 use nsh_core::element::{ImageSrc, svg};
 use nsh_core::prelude::*;
 
@@ -113,19 +112,4 @@ pub(crate) fn provider_icon_view(kind: ProviderKind, size: f32) -> impl IntoElem
         .flex_none()
         .w(px(size))
         .h(px(size))
-}
-
-/// Neutral provider marks keep orange reserved for activity and selection.
-pub(crate) fn agent_icon_tile(kind: ProviderKind, size: f32) -> impl IntoElement {
-    view()
-        .flex_none()
-        .w(px(size))
-        .h(px(size))
-        .rounded(px(size * 0.28))
-        .border_curve(BorderCurve::Continuous)
-        .bg(move || theme().muted)
-        .items_center()
-        .justify_center()
-        .text_color(move || theme().foreground)
-        .child(provider_icon_view(kind, size * 0.6))
 }

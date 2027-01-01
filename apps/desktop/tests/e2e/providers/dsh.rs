@@ -280,6 +280,8 @@ fn dsh_restored_session_resumes_with_acp_session_resume() {
         app.wait_for("Hello, I'm fake dsh.").unwrap();
         app.type_text(input_selector(), "hello again").unwrap();
         app.submit(input_selector()).unwrap();
+        // Restored history already contains one reply; wait for the new turn
+        // itself before reading the ACP log.
         app.wait_until(
             "restored dsh history and new reply",
             std::time::Duration::from_secs(5),
@@ -289,7 +291,7 @@ fn dsh_restored_session_resumes_with_acp_session_resume() {
                     .iter()
                     .filter(|text| text.contains("Hello, I'm fake dsh."))
                     .count()
-                    >= 1
+                    >= 2
             },
         )
         .unwrap();

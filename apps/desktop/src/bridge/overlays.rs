@@ -104,6 +104,11 @@ impl Overlays {
         store().dismiss_workspace_drop_notice();
     }
 
+    /// Opens an image in the full-window viewer.
+    pub fn open_image(src: String, alt: String, _cx: &mut ModuleCx) {
+        store().open_image_preview(src, alt);
+    }
+
     /// Closes the image preview.
     pub fn close_image(_cx: &mut ModuleCx) {
         store().close_image_preview();

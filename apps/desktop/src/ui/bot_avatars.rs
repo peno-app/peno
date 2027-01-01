@@ -1,8 +1,5 @@
 //! Built-in default bot avatars: bunny, bear and frog.
 
-use nsh_core::element::ImageSrc;
-use nsh_core::prelude::*;
-
 const BUNNY: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
   <rect width="64" height="64" rx="18" fill="#FFD9E8"/>
   <rect x="18" y="7" width="9" height="27" rx="4.5" fill="#FFFDFB" transform="rotate(-8 22.5 20)"/>
@@ -44,11 +41,4 @@ pub(crate) fn avatar_markup(id: &str) -> &'static str {
         "frog" => FROG,
         _ => BUNNY,
     }
-}
-
-pub(super) fn avatar_view(id: &str, size: f32) -> impl IntoElement {
-    svg(ImageSrc::svg_markup(avatar_markup(id)))
-        .flex_none()
-        .w(px(size))
-        .h(px(size))
 }

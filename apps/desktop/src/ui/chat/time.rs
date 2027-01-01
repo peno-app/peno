@@ -18,7 +18,7 @@ fn local_time(timestamp_ms: u64) -> Option<DateTime<Local>> {
 
 /// Relative wording used while a message footer is shown:
 /// just now / minutes / hours / days, then a calendar date after a week.
-pub(super) fn format_relative_message_time(created_at_ms: u64, now_ms: u64) -> String {
+pub(crate) fn format_relative_message_time(created_at_ms: u64, now_ms: u64) -> String {
     let delta = now_ms as i64 - created_at_ms as i64;
     if delta < MINUTE_MS {
         return tr("just now", "刚刚");
@@ -71,14 +71,14 @@ pub(super) fn format_relative_message_time(created_at_ms: u64, now_ms: u64) -> S
     }
 }
 
-pub(super) fn format_clock_time(timestamp_ms: u64) -> String {
+pub(crate) fn format_clock_time(timestamp_ms: u64) -> String {
     let Some(local) = local_time(timestamp_ms) else {
         return String::new();
     };
     format!("{:02}:{:02}", local.hour(), local.minute())
 }
 
-pub(super) fn format_absolute_message_time(created_at_ms: u64) -> String {
+pub(crate) fn format_absolute_message_time(created_at_ms: u64) -> String {
     let Some(local) = local_time(created_at_ms) else {
         return String::new();
     };
@@ -93,7 +93,7 @@ pub(super) fn format_absolute_message_time(created_at_ms: u64) -> String {
     )
 }
 
-pub(super) fn now_unix_millis() -> u64 {
+pub(crate) fn now_unix_millis() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_millis() as u64)

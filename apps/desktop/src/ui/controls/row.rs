@@ -60,11 +60,6 @@ impl RowButton {
         self
     }
 
-    pub(crate) fn expanded(mut self, expanded: impl Fn() -> bool + 'static) -> Self {
-        self.expanded = Some(Rc::new(expanded));
-        self
-    }
-
     pub(crate) fn dimmed(mut self, dimmed: impl Fn() -> bool + 'static) -> Self {
         self.dimmed = Some(Rc::new(dimmed));
         self

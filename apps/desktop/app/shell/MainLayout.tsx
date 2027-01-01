@@ -1,7 +1,6 @@
 import { Text, View } from "nsh";
 import { titleBar } from "nsh/desktop";
 import {
-  ChatPane,
   MainShell,
   SnapshotAnchor,
   WorkspaceDropZone,
@@ -11,6 +10,7 @@ import { tr } from "../lib/i18n";
 import { live } from "../lib/live";
 import { Rail } from "./Rail";
 import { BotsWelcome } from "../features/bots/BotsWelcome";
+import { ChatPage } from "../features/chat/ChatPage";
 import { AutomationsPage } from "../features/automations/AutomationsPage";
 import { RemotePage } from "../features/remote/RemotePage";
 import { DirectoryPane } from "../features/sidebar/DirectoryPane";
@@ -50,7 +50,7 @@ export function MainLayout() {
         <DirectoryPane />
         <View testID="main-pane" class="relative h-full min-w-0 flex-1 flex-col bg-background">
           <If when={page() === "chat"}>
-            <ChatPane />
+            <ChatPage />
           </If>
           <If when={page() === "bots"}>
             <BotsWelcome hasBots={shell()?.hasBots ?? false} />
