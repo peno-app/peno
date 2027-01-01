@@ -19,6 +19,16 @@ const PATHS = {
   lock: "M3 11h18v11H3zM7 11V7a5 5 0 0 1 10 0v4",
   warning: "M12 9v4m0 4h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z",
   qr: "M3 8V3h5m8 0h5v5M3 16v5h5m8 0h5v-5M2 12h20",
+  search: "M10.3 17.1a6.8 6.8 0 1 0 0-13.6 6.8 6.8 0 0 0 0 13.6ZM15.5 15.5 21 21",
+  edit: "M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z",
+  pin: "M6 3h12M8 3v7l-4 5h16l-4-5V3M12 15v7",
+  archive: "M3 3h18v5H3zM5 8v13h14V8M10 12h4",
+  trash: "M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7",
+  shield: "M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1zM9 12l2 2 4-4",
+  signal: "M14.5 3.65A8.6 8.6 0 1 0 20.4 11",
+  folder: "M4 20a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2z",
+  folderOpen: "M2 17V6a2 2 0 0 1 2-2h5l2 3h8a2 2 0 0 1 2 2v2M2 17.5 5 11h17l-3 7a3 3 0 0 1-2.8 2H4a2 2 0 0 1-2-2.5Z",
+  chat: "M4 18V6a3 3 0 0 1 3-3h11a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3H9l-5 3zM8 8h9m-9 5h5",
 } as const;
 
 export type IconName = keyof typeof PATHS;
@@ -28,8 +38,24 @@ export const MUTED_TONE = { light: "#68645d", dark: "#c3bdb3" };
 export const ACCENT_TONE = { light: "#8c4306", dark: "#ffb369" };
 export const DANGER_TONE = { light: "#ad3733", dark: "#ffada5" };
 
-export function iconData(name: IconName, tone: { light: string; dark: string }): string {
-  const color = colorScheme() === "dark" ? tone.dark : tone.light;
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${PATHS[name]}"/></svg>`;
+export type IconTone = { light: string; dark: string };
+
+export function toneColor(tone: IconTone): string {
+  return colorScheme() === "dark" ? tone.dark : tone.light;
+}
+
+export function svgData(inner: string, tone: IconTone = INK_TONE): string {
+  const color = toneColor(tone);
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${inner}</svg>`;
   return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+}
+
+export function iconData(name: IconName, tone: IconTone = INK_TONE): string {
+  return svgData(`<path d="${PATHS[name]}"/>`, tone);
+}
+
+/** Tints SVG markup produced by the Rust icon modules with the active appearance. */
+export function rawIconData(markup: string, tone: IconTone = MUTED_TONE): string {
+  if (!markup) return "";
+  return `data:image/svg+xml;utf8,${encodeURIComponent(markup.replace(/currentColor/g, toneColor(tone)))}`;
 }

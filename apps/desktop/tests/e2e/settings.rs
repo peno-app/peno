@@ -2,7 +2,6 @@
 
 use super::support::*;
 use nsh_core::prelude::*;
-use nsh_engine::EngineConfig;
 use nsh_testing::DialogAnswer;
 
 #[test]
@@ -142,7 +141,7 @@ fn with_mobile_session(
     setup: impl FnOnce(&std::path::Path),
     run: impl FnOnce(&mut Headless, &mut Headless),
 ) {
-    use nsh_app_peno_mobile::Shell as Phone;
+    use crate::mobile_tsx_app::app_config as phone_config;
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let daemon_dir = temp_dir(&format!("agent-daemon-{tag}"));
     let _ = std::fs::remove_dir_all(&daemon_dir);
@@ -243,7 +242,7 @@ fn with_mobile_session(
             })
         }
     }
-    let mut config = EngineConfig::new(nsh_testing::windowed_root::<Phone>());
+    let mut config = phone_config();
     config.picker = Some(std::sync::Arc::new(Picker));
     let mut phone = {
         prepare_desktop_engine_config(&mut config);

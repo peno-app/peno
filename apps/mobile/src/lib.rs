@@ -83,6 +83,7 @@ pub(crate) enum Route {
 
 /// Page identity for the navigation stack: a draft switch changes the conversation id
 /// without remounting (or flashing) the mounted chat page.
+#[cfg(test)]
 pub(crate) fn route_key(route: &Route) -> u8 {
     match route {
         Route::Home => 0,

@@ -9,18 +9,32 @@
 use std::path::Path;
 use std::sync::OnceLock;
 
+use nsh_core::element::Registry;
 use nsh_engine::{Bundle, EngineConfig};
+
+/// The UI sets shared by both the desktop and phone apps on a thread. A set
+/// owns the fakes its platform services install, and headless apps with
+/// different fake lists wait for each other; both apps must see the same
+/// instances in the same order.
+pub(crate) fn ui_sets() -> Vec<Registry> {
+    thread_local! {
+        static SETS: Vec<Registry> = vec![
+            nsh_base::registry(),
+            nsh_app_peno::registry(),
+            nsh_app_peno_mobile::registry(),
+            nsh_extra::registry(),
+            nsh_scanner::registry(),
+        ];
+    }
+    SETS.with(|sets| sets.clone())
+}
 
 /// An engine config for the TSX entry. Built once per test process.
 pub fn app_config() -> EngineConfig {
     static APP: OnceLock<Bundle> = OnceLock::new();
     let app = APP.get_or_init(build);
     EngineConfig {
-        ui_sets: vec![
-            nsh_base::registry(),
-            nsh_app_peno::registry(),
-            nsh_extra::registry(),
-        ],
+        ui_sets: ui_sets(),
         ..EngineConfig::new(app.clone())
     }
 }

@@ -596,10 +596,12 @@ measured.
 
 `apps/mobile/src/chat/bridge.rs` is the mobile seam: `chat()` creates one `Chat` in its own reactive root
 (shared by TSX modules and the Rust screens still mounted), `MobileShell.state()` publishes routes, scan
-sheet state and page titles, and `MobileShell` commands handle route replacement, native pop cleanup
-(`dismiss_page`), scanner close and URL-scheme invitations. `AppShell.tsx` uses `createNavStack` and
-`NavPage`, syncing TSX and Rust routes through `onChange` so native back swipes run the same Rust
-`leave_conversation` cleanup as before. Content/header slots (`HomeContent`, `ConversationContent`,
+sheet state and page titles, and `MobileShell` commands handle native pop cleanup
+(`dismiss_route`), scanner close and URL-scheme invitations. `AppShell.tsx` uses `createNavStack` and
+`NavPage`, deriving the stack from Rust `MobileShell.state()` and reporting native pops through
+`NavPage.onDismiss` → `MobileShell.dismissRoute`. Rust owns the route stack; writing TSX routes back
+into Rust via `NavStack.onChange` races with native dismissal and produces a reactive push/pop loop, so
+TSX never writes routes back. Content/header slots (`HomeContent`, `ConversationContent`,
 `ConversationHeaderTitle`, `ConversationHeaderRight`, `DevicesContent`, `ScanHost`) are thin Rust
 components; the pre-TSX Rust `nav_stack` (`RustShell`) is retained under `#[cfg(test)]` for Rust layout
 tests. Link v2/E2EE/Keychain/push/offline cache stay in Rust. All 15 `pairing_ui_flows.rs` tests and the
@@ -609,7 +611,17 @@ The **My desktops / settings** route is now `apps/mobile/app/features/devices/De
 `src/chat/bridge/devices.rs` (`Devices.state()` + commands for selection, alias/device-name dialogs,
 notifications, speech language, unpair and update checks). The Rust Add desktop and speech-language
 sheets stay mounted as native components; superseded Rust list/row UI is `#[cfg(test)]` for the existing
-Rust layout tests.
+Rust layout tests. Keyed `Each` desktop cards take `Accessor<DesktopCardView>` props so host-name and
+status updates re-render instead of freezing the recycled row.
+
+The **Home sessions directory** is now `apps/mobile/app/features/home/HomeScreen.tsx` over
+`src/chat/bridge/home.rs` (`Home.state()` + commands for search, disclosure folds, new session,
+conversation navigation, workspace settings/removal and session rename/pin/archive/delete). Rust
+computes workspace/session presentation, localized labels, relative ages and search filtering; the
+usage carousel, usage-detail sheet, workspace settings sheet and empty-state illustrations stay
+thin native slots. Keyed `Each` rows pass `Accessor` props so folded groups and updated rows stay
+reactive. Desktop Link v2 e2e tests pair against the built mobile TSX bundle
+(`apps/desktop/tests/common/mobile_tsx_app.rs`) instead of the now-blank Rust `Shell` root.
 
 The **offline pairing / reconnect** route is now `apps/mobile/app/features/pairing/PairingScreen.tsx` over
 `src/chat/bridge/pairing.rs` (`Pairing.state()` + commands for invitation editing, clipboard paste,

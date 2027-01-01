@@ -49,61 +49,67 @@ function toneClass(tone: string): string {
   }
 }
 
-function DesktopCard(props: { desktop: DesktopCardView }) {
+function DesktopCard(props: { desktop: Accessor<DesktopCardView> }) {
   const desktop = props.desktop;
   return (
     <View class="w-full">
       <View class="flex-row items-center pe-4">
         <View
-          testID={desktop.testId}
+          testID={desktop().testId}
           role="button"
-          accessibilityLabel={desktop.accessibilityLabel}
-          accessibilityState={{ disabled: desktop.disabled }}
+          accessibilityLabel={desktop().accessibilityLabel}
+          accessibilityState={{ disabled: desktop().disabled }}
           class="min-h-[85px] min-w-0 flex-1 flex-row items-center gap-[14px] rounded-xl ps-[14px] pe-1 py-3"
-          classList={{ "bg-accent": desktop.active }}
-          onPress={() => Devices.selectDesktop(desktop.id)}
+          classList={{ "bg-accent": desktop().active }}
+          onPress={() => Devices.selectDesktop(desktop().id)}
         >
           <View
             accessible={false}
             class="size-[42px] shrink-0 items-center justify-center rounded-xl"
-            classList={{ "bg-accent": desktop.active, "bg-muted": !desktop.active }}
+            classList={{ "bg-accent": desktop().active, "bg-muted": !desktop().active }}
           >
             <Image
-              src={iconData("monitor", desktop.active ? ACCENT_TONE : MUTED_TONE)}
+              src={iconData("monitor", desktop().active ? ACCENT_TONE : MUTED_TONE)}
               class="size-[22px]"
               accessible={false}
             />
           </View>
           <View class="min-w-0 flex-1 gap-1">
             <Text class="line-clamp-2 text-base font-medium text-foreground">
-              {desktop.label}
+              {desktop().label}
             </Text>
             <View class="flex-row flex-wrap items-center">
               <Text
                 class="text-sm"
                 classList={{
-                  "text-success": desktop.online,
-                  "text-muted-foreground": !desktop.online,
+                  "text-success": desktop().online,
+                  "text-muted-foreground": !desktop().online,
                 }}
               >
-                {desktop.detail}
+                {desktop().detail}
               </Text>
-              {desktop.latencyMs != null && (
+              {desktop().latencyMs != null && (
                 <>
                   <Text
                     class="text-sm"
                     classList={{
-                      "text-success": desktop.online,
-                      "text-muted-foreground": !desktop.online,
+                      "text-success": desktop().online,
+                      "text-muted-foreground": !desktop().online,
                     }}
                   >
                     {" · "}
                   </Text>
                   <Text
-                    testID={`desktop-latency-${desktop.id}`}
-                    class={`text-sm font-medium ${toneClass(desktop.latencyTone)}`}
+                    testID={`desktop-latency-${desktop().id}`}
+                    class="text-sm font-medium"
+                    classList={{
+                      "text-success": desktop().latencyTone === "success",
+                      "text-warning": desktop().latencyTone === "warning",
+                      "text-destructive": desktop().latencyTone === "destructive",
+                      "text-muted-foreground": desktop().latencyTone === "muted-foreground",
+                    }}
                   >
-                    {desktop.latencyLabel}
+                    {desktop().latencyLabel}
                   </Text>
                 </>
               )}
@@ -111,16 +117,16 @@ function DesktopCard(props: { desktop: DesktopCardView }) {
           </View>
         </View>
         <View
-          testID={desktop.aliasTestId}
+          testID={desktop().aliasTestId}
           role="button"
-          accessibilityLabel={desktop.aliasAccessibilityLabel}
+          accessibilityLabel={desktop().aliasAccessibilityLabel}
           class="min-w-[48px] justify-center rounded-xl px-2 py-2"
-          onPress={() => Devices.renameDesktopAlias(desktop.id)}
+          onPress={() => Devices.renameDesktopAlias(desktop().id)}
         >
           <Text class="text-sm font-medium text-accent-ink">Alias</Text>
         </View>
         <Image
-          src={iconData(desktop.trailing === "check" ? "check" : "chevron", MUTED_TONE)}
+          src={iconData(desktop().trailing === "check" ? "check" : "chevron", MUTED_TONE)}
           class="size-[18px] shrink-0"
           accessible={false}
         />
@@ -288,7 +294,7 @@ export function DevicesScreen() {
             </SettingsGroup>
             <SettingsGroup title={current()?.pairedComputers ?? "Paired computers"}>
               <Each of={current()?.desktops ?? []} key={(desktop) => desktop.id}>
-                {(desktop) => <DesktopCard desktop={desktop()} />}
+                {(desktop) => <DesktopCard desktop={desktop} />}
               </Each>
               <View
                 testID="desktop-add"

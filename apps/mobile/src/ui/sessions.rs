@@ -7,7 +7,7 @@ pub(crate) const ICON_PLUS: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" vi
 pub(crate) const ICON_SEARCH: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="10.3" cy="10.3" r="6.8"/><path d="M15.5 15.5 21 21"/></svg>"#;
 const ICON_PIN: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12M8 3v7l-4 5h16l-4-5V3M12 15v7"/></svg>"#;
 const ICON_CHAT: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 18V6a3 3 0 0 1 3-3h11a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3H9l-5 3zM8 8h9m-9 5h5"/></svg>"#;
-pub(super) const ICON_SIGNAL: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M14.5 3.65A8.6 8.6 0 1 0 20.4 11"/><circle cx="18.6" cy="6.2" r="2.4" stroke="none" fill="currentColor"/></svg>"#;
+pub(crate) const ICON_SIGNAL: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M14.5 3.65A8.6 8.6 0 1 0 20.4 11"/><circle cx="18.6" cy="6.2" r="2.4" stroke="none" fill="currentColor"/></svg>"#;
 
 pub(crate) fn status_color(status: Status) -> AdaptiveColor {
     match status {
@@ -50,7 +50,7 @@ fn agent_tile(
         }))
 }
 
-fn monogram(name: &str) -> String {
+pub(crate) fn monogram(name: &str) -> String {
     name.trim()
         .chars()
         .next()
@@ -309,6 +309,15 @@ fn illustration(empty: Empty) -> impl IntoElement {
                     INK,
                 )),
         })
+}
+
+/// The empty-state illustration, exposed to the TSX Home screen as a native slot.
+pub(crate) fn empty_illustration(kind: &'static str) -> impl IntoElement {
+    illustration(match kind {
+        "search" => Empty::Search,
+        "workspaces" => Empty::Workspaces,
+        _ => Empty::Sessions,
+    })
 }
 
 pub(crate) fn empty_state(

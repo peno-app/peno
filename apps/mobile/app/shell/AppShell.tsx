@@ -5,13 +5,13 @@ import {
   ConversationContent,
   ConversationHeaderRight,
   ConversationHeaderTitle,
-  HomeContent,
   MobileShell,
   ScanHost,
   Shell,
   type ShellState,
 } from "peno-mobile/native";
 import { DevicesScreen } from "../features/devices/DevicesScreen";
+import { HomeScreen } from "../features/home/HomeScreen";
 import { PairingScreen } from "../features/pairing/PairingScreen";
 import { live } from "../lib/live";
 
@@ -30,14 +30,10 @@ export function AppShell() {
     if (!same) nav.setRoutes(current.routes);
   });
   return (
-    <Window id="main">
-      <NavStack
-        state={nav}
-        style={{ flex: 1 }}
-        onChange={({ routes }) => MobileShell.setRoutes([...routes])}
-      >
-        {(route: string, index: () => number) => {
-          const dismiss = () => MobileShell.dismissPage(index());
+    <Window id="peno-mobile">
+      <NavStack state={nav} style={{ flex: 1 }}>
+        {(route: string) => {
+          const dismiss = () => MobileShell.dismissRoute(route);
           if (route === "home") {
             return (
               <NavPage
@@ -51,7 +47,7 @@ export function AppShell() {
                   {() => <PairingScreen />}
                 </If>
                 <If when={shellState()?.homeOffline === false}>
-                  {() => <HomeContent />}
+                  {() => <HomeScreen />}
                 </If>
               </NavPage>
             );

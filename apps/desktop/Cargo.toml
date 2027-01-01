@@ -38,6 +38,7 @@ zstd = "0.14"
 [dev-dependencies]
 ed25519-dalek = { version = "3", default-features = false, features = ["fast", "zeroize"] }
 nsh-app-peno-mobile = { path = "../mobile" }
+nsh-scanner = "0.3.0"
 nsh-engine = { version = "0.11", features = ["updater"] }
 nsh-testing = "0.11"
 

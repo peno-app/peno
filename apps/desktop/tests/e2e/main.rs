@@ -18,6 +18,8 @@ mod voice;
 mod workspace;
 mod workspace_drop;
 
+#[path = "../common/mobile_tsx_app.rs"]
+mod mobile_tsx_app;
 mod support;
 #[path = "../common/tsx_app.rs"]
 mod tsx_app;

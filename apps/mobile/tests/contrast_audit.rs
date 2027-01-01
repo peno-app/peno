@@ -228,3 +228,94 @@ fn offline_and_pairing_branches_have_45_contrast_in_light_and_dark() {
         // Scan modal contrast is verified in unit test scan::tests::scan_sheet_labels_meet_45_contrast.
     }
 }
+
+fn cache_scope_id(raw: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let mut digest = Sha256::new();
+    digest.update(b"peno-offline-v1\0");
+    digest.update(raw.as_bytes());
+    digest
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+#[test]
+fn cached_home_directory_has_45_contrast_in_light_and_dark() {
+    for scheme in [ColorScheme::Light, ColorScheme::Dark] {
+        let cache = tempfile::tempdir().unwrap();
+        let scope = cache_scope_id("1:mobile_01:host_01");
+        let desktop = cache
+            .path()
+            .join("app.peno.mobile")
+            .join("offline-v1")
+            .join("desktops")
+            .join(&scope);
+        std::fs::create_dir_all(desktop.join("sessions")).unwrap();
+        let directory = serde_json::json!({
+            "schema": 1,
+            "desktop": scope,
+            "saved_at_ms": 1,
+            "active_workspace": 7,
+            "workspace": "Studio",
+            "agent": "codex",
+            "agents": [{"id": "codex", "name": "Codex"}],
+            "workspaces": [{
+                "id": 7,
+                "name": "Studio",
+                "sessions": [{
+                    "id": 42,
+                    "title": "Cached session",
+                    "agent": "codex",
+                    "status": "idle",
+                    "writable": true,
+                    "pinned": true,
+                    "updated_at_ms": 1234,
+                    "last_message": "Saved preview"
+                }],
+                "truncated": false
+            }]
+        });
+        std::fs::write(
+            desktop.join("directory.json"),
+            serde_json::to_vec(&directory).unwrap(),
+        )
+        .unwrap();
+        let stored = serde_json::json!({
+            "serial": 1,
+            "active": 1,
+            "entries": [{
+                "id": 1,
+                "workspace": "Studio",
+                "credentials": {
+                    "url": "ws://127.0.0.1:1/v2/ws",
+                    "device_id": "mobile_01",
+                    "token": "A".repeat(43),
+                    "private_key": "A".repeat(43),
+                    "public_key": "A".repeat(43),
+                    "pairing_id": "pair_01",
+                    "peer_id": "host_01",
+                    "peer_key": "A".repeat(43),
+                    "secret": "A".repeat(43)
+                }
+            }]
+        })
+        .to_string();
+        let mut cfg = app_config();
+        cfg.environment.color_scheme = scheme;
+        cfg.environment.reduce_motion = true;
+        cfg.environment.locale = nsh_core::platform::Locale::parse("zh-CN").unwrap();
+        cfg.environment.locale_settings.languages =
+            nsh_core::platform::Languages::one(cfg.environment.locale);
+        cfg.viewport =
+            nsh_core::geometry::Size::new(nsh_core::element::px(390.), nsh_core::element::px(844.));
+        cfg.storage = Some(MemoryStorage::new([("link_v2".to_owned(), stored)]));
+        cfg.cache = nsh_engine::CacheOptions::at(nsh_engine::CacheLocation::Dir(
+            cache.path().to_path_buf(),
+        ));
+        let mut app = Headless::start(cfg).unwrap();
+        app.wait_for("Cached session").unwrap();
+        audit_screen(&app, scheme, &format!("Cached Home {scheme:?}"));
+    }
+}

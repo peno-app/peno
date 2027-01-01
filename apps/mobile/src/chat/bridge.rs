@@ -9,6 +9,7 @@ use super::*;
 use nsh_core::element::{Registry, computed, create_root, global};
 
 mod devices;
+mod home;
 mod pairing;
 
 /// The one client of this surface, shared by TSX modules and the Rust screens
@@ -22,6 +23,7 @@ pub(crate) fn chat() -> Chat {
         speech_prefs::capture_system_locale_early();
         device_name::capture_system_identity();
         let routes = signal(vec![Route::Home]);
+        home::init_home_ui();
         let chat = Chat::new(routes);
         chat.start();
         listen_for_links(Owner::current(), chat);
@@ -111,35 +113,21 @@ impl MobileShell {
         })
     }
 
-    /// Replaces the navigation stack, e.g. after a native back swipe.
-    pub fn set_routes(routes: Vec<String>, _cx: &mut ModuleCx) {
+    /// A page was popped natively; run its Leave cleanup and drop it and
+    /// everything above it. Rust owns the route stack, so TSX never writes
+    /// routes back into it (that would race with native dismissal).
+    pub fn dismiss_route(route: String, _cx: &mut ModuleCx) {
         let chat = chat();
-        let parsed: Vec<Route> = routes.iter().filter_map(|name| parse_route(name)).collect();
-        if parsed.is_empty() {
-            return;
-        }
-        if chat.routes.with_untracked(|current| {
-            current.len() == parsed.len()
-                && current
-                    .iter()
-                    .zip(parsed.iter())
-                    .all(|(a, b)| route_key(a) == route_key(b) && a == b)
-        }) {
-            return;
-        }
-        chat.routes.set(parsed);
-    }
-
-    /// A page was popped natively; run its Leave cleanup and drop it.
-    pub fn dismiss_page(index: u32, _cx: &mut ModuleCx) {
-        let chat = chat();
-        let Some(route) = chat
-            .routes
-            .with_untracked(|routes| routes.get(index as usize).copied())
-        else {
+        let Some(target) = parse_route(&route) else {
             return;
         };
-        match route {
+        if !chat
+            .routes
+            .with_untracked(|routes| routes.contains(&target))
+        {
+            return;
+        }
+        match target {
             Route::Home => {}
             Route::Conversation(_) => chat.leave_conversation(),
             Route::Devices => chat
@@ -195,7 +183,12 @@ pub(crate) fn register(registry: &mut Registry) {
         .module::<MobileShell>()
         .module::<devices::Devices>()
         .module::<pairing::Pairing>()
+        .module::<home::Home>()
         .register::<HomeContent>()
+        .register::<home::HomeUsageCarousel>()
+        .register::<home::HomeUsageDetailSheet>()
+        .register::<home::HomeWorkspaceSettingsSheet>()
+        .register::<home::HomeEmptyIllustration>()
         .register::<pairing::PairingArt>()
         .register::<pairing::PairingGuide>()
         .register::<pairing::PairingProgress>()
