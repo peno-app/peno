@@ -131,7 +131,6 @@ pub fn shell(store: Store) -> impl IntoElement {
             };
             untracked(|| bots::bot_settings(store, target)).into_element()
         }))
-        .child(sidebar::rename_dialog(store))
         .child(image_viewer(store))
         .child(folder_drop_notice(store))
 }

@@ -6,8 +6,6 @@ mod icons;
 mod management;
 mod menus;
 mod rail;
-mod rename;
-pub(super) use rename::rename_dialog;
 mod session;
 mod workspace;
 
