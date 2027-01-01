@@ -12,6 +12,7 @@ import {
   type ShellState,
 } from "peno-mobile/native";
 import { DevicesScreen } from "../features/devices/DevicesScreen";
+import { PairingScreen } from "../features/pairing/PairingScreen";
 import { live } from "../lib/live";
 
 const shellState = live<ShellState>(() => MobileShell.state());
@@ -46,7 +47,12 @@ export function AppShell() {
                 headerBackTitle="Sessions"
                 onDismiss={dismiss}
               >
-                <HomeContent />
+                <If when={shellState()?.homeOffline === true}>
+                  {() => <PairingScreen />}
+                </If>
+                <If when={shellState()?.homeOffline === false}>
+                  {() => <HomeContent />}
+                </If>
               </NavPage>
             );
           }

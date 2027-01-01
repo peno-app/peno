@@ -31,7 +31,7 @@ pub(super) struct Device {
     pub(in crate::chat) credentials: Credentials,
 }
 
-use crate::ui::{self, icon_control};
+use crate::ui;
 #[cfg(test)]
 use crate::ui::{ActionStyle, action_button, row_control};
 #[cfg(test)]

@@ -5,7 +5,7 @@ use nsh_core::LiveRegion;
 /// The laptop and phone share a 256 × 144 coordinate system with the V2 art.
 /// Keep the actual app mark as a separate asset: the native SVG renderer draws paths,
 /// not embedded raster images. Both layers scale with the same containing view.
-fn pairing_art(compact: impl Fn() -> bool + 'static) -> impl IntoElement {
+pub(super) fn pairing_art(compact: impl Fn() -> bool + 'static) -> impl IntoElement {
     let drawing = || {
         use std::fmt::Write;
         let mut dots = String::new();
@@ -74,7 +74,7 @@ fn pairing_art(compact: impl Fn() -> bool + 'static) -> impl IntoElement {
         )
 }
 
-fn compact_layout() -> bool {
+pub(super) fn compact_layout() -> bool {
     window().height < px(740.) || font_scale() > 1.3 || keyboard_height() > px(0.)
 }
 
@@ -88,7 +88,7 @@ fn title(label: impl Fn() -> &'static str + 'static) -> impl IntoElement {
         .text_color(INK)
 }
 
-fn guide(open: Signal<bool>) -> impl IntoElement {
+pub(super) fn guide(open: Signal<bool>) -> impl IntoElement {
     let steps = [
         i18n::pair_guide_step_1(),
         i18n::pair_guide_step_2(),
@@ -147,69 +147,7 @@ fn guide(open: Signal<bool>) -> impl IntoElement {
 }
 
 impl Chat {
-    pub(super) fn pairing(self) -> impl IntoElement {
-        view()
-            .w_full()
-            .flex_1()
-            .child(
-                view()
-                    .w_full()
-                    .px_5()
-                    .flex_row()
-                    .items_center()
-                    .gap_3()
-                    .child(
-                        when(
-                            move || self.phase.get() == Phase::Reconnecting,
-                            move || {
-                                view()
-                                    .w_full()
-                                    .flex_row()
-                                    .items_center()
-                                    .child(self.devices_button())
-                                    .child(
-                                        text(move || self.active_desktop_label())
-                                            .flex_1()
-                                            .min_w_0()
-                                            .truncate()
-                                            .text_center()
-                                            .text_lg()
-                                            .text_color(INK)
-                                            .font_weight(FontWeight::SEMIBOLD),
-                                    )
-                                    .child(view().w_12())
-                            },
-                        )
-                        .otherwise(move || {
-                            view()
-                                .w_full()
-                                .flex_row()
-                                .items_center()
-                                .gap_3()
-                                .child(
-                                    view()
-                                        .size(px(38.))
-                                        .rounded_lg()
-                                        .overflow_hidden()
-                                        .accessibility_elements_hidden(true)
-                                        .child(image(asset!("logo.png")).w_full().h_full()),
-                                )
-                                .child(
-                                    text("Peno")
-                                        .flex_1()
-                                        .text_2xl()
-                                        .max_font_size_multiplier(1.3)
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(INK),
-                                )
-                                .child(self.devices_button())
-                        }),
-                    ),
-            )
-            .child(self.pairing_form(false))
-    }
-
-    fn pairing_form(self, in_sheet: bool) -> impl IntoElement {
+    pub(super) fn pairing_form(self, in_sheet: bool) -> impl IntoElement {
         let phase = if in_sheet { self.add_phase } else { self.phase };
         scroll()
             .test_id(if in_sheet {
@@ -264,7 +202,7 @@ impl Chat {
             self.invitation
         };
         let error = if in_sheet { self.add_error } else { self.error };
-        let guide_open = signal(false);
+        let guide_open = self.pairing_guide_open;
         let valid =
             computed(move || ticket.with(|s| !s.is_empty() && probe::Invite::parse(s).is_ok()));
         let failed = move || error.with(|message| !message.is_empty());

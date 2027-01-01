@@ -202,6 +202,7 @@ pub(super) struct Chat {
     owner: Owner,
     routes: Signal<Vec<Route>>,
     invitation: Signal<String>,
+    pairing_guide_open: Signal<bool>,
     phase: Signal<Phase>,
     cancel: Stored<Option<oneshot::Sender<()>>>,
     approval: Stored<Option<oneshot::Sender<()>>>,
@@ -344,6 +345,7 @@ impl Chat {
             owner: Owner::current(),
             routes,
             invitation: signal(String::new()),
+            pairing_guide_open: signal(false),
             phase: signal(phase),
             cancel: stored(None),
             approval: stored(None),
@@ -592,6 +594,12 @@ impl Chat {
         self.routes
     }
 
+    /// Whether the home page shows the sessions directory (online or cached workspaces).
+    pub(super) fn home_show_directory(self) -> bool {
+        self.phase.get() == Phase::Online
+            || !self.workspaces.with(|workspaces| workspaces.is_empty())
+    }
+
     /// The system title of the home page.
     pub(super) fn home_title(self) -> String {
         if self.phase.get() == Phase::Online || !self.workspaces.with(|w| !w.is_empty()) {
@@ -660,7 +668,7 @@ impl Chat {
                                 .child(self.directory_toolbar(searching))
                                 .child(self.index(searching))
                         })
-                        .otherwise(move || self.pairing()),
+                        .otherwise(move || self.pairing_form(false)),
                     ),
             )
     }

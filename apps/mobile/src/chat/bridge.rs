@@ -9,6 +9,7 @@ use super::*;
 use nsh_core::element::{Registry, computed, create_root, global};
 
 mod devices;
+mod pairing;
 
 /// The one client of this surface, shared by TSX modules and the Rust screens
 /// not yet ported. It lives in its own root so no screen owns it.
@@ -68,6 +69,8 @@ pub struct ShellState {
     pub conversation_title: String,
     /// System title of the devices page.
     pub devices_title: String,
+    /// Home shows the offline pairing form instead of the sessions directory.
+    pub home_offline: bool,
 }
 
 fn route_name(route: &Route) -> String {
@@ -104,6 +107,7 @@ impl MobileShell {
             home_title: chat.home_title(),
             conversation_title: chat.conversation_title(),
             devices_title: i18n::my_desktops().to_owned(),
+            home_offline: !chat.home_show_directory(),
         })
     }
 
@@ -190,7 +194,11 @@ pub(crate) fn register(registry: &mut Registry) {
     registry
         .module::<MobileShell>()
         .module::<devices::Devices>()
+        .module::<pairing::Pairing>()
         .register::<HomeContent>()
+        .register::<pairing::PairingArt>()
+        .register::<pairing::PairingGuide>()
+        .register::<pairing::PairingProgress>()
         .register::<ConversationContent>()
         .register::<ConversationHeaderTitle>()
         .register::<ConversationHeaderRight>()

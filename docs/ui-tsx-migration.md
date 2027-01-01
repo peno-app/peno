@@ -611,6 +611,14 @@ notifications, speech language, unpair and update checks). The Rust Add desktop 
 sheets stay mounted as native components; superseded Rust list/row UI is `#[cfg(test)]` for the existing
 Rust layout tests.
 
+The **offline pairing / reconnect** route is now `apps/mobile/app/features/pairing/PairingScreen.tsx` over
+`src/chat/bridge/pairing.rs` (`Pairing.state()` + commands for invitation editing, clipboard paste,
+connect, scan, device navigation and guide disclosure). Rust keeps invite validation, clipboard/
+scanner tasks and the Link v2 connection; `PairingArt`, `PairingGuide` and `PairingProgress` are thin
+native slots. The superseded Rust pairing header/form is deleted. TSX bridge-driven class changes use
+`classList` (not precomputed `class` strings) so reactive state transitions keep foreground/background
+colors in sync; the WCAG contrast audit covers both light and dark appearances.
+
 ---
 
 ## 8. Testing and verification strategy

@@ -18,28 +18,6 @@ impl Chat {
         });
     }
 
-    pub(in crate::chat) fn devices_button(self) -> impl IntoElement {
-        icon_control("chat-devices")
-            .h(px(56.))
-            .accessibility_label(i18n::my_desktops())
-            .accessibility_hint(move || {
-                Some(if self.has_devices() {
-                    i18n::saved_desktops_hint(self.device_count()).into()
-                } else {
-                    i18n::switch_desktop().into()
-                })
-            })
-            .disabled(move || !matches!(self.phase.get(), Phase::Offline | Phase::Reconnecting))
-            .on_press(move || self.open_devices())
-            .child(
-                when(
-                    move || self.phase.get() == Phase::Reconnecting,
-                    || icon(ui::ICON_BACK, 24., INK),
-                )
-                .otherwise(|| icon(ui::ICON_MONITOR, 22., INK)),
-            )
-    }
-
     pub(in crate::chat) fn has_active_device(self) -> bool {
         self.devices
             .with(|d| d.entries.iter().any(|e| Some(e.id) == d.active))
