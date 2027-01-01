@@ -33,9 +33,11 @@ use crate::state::workspace_drop::{
     right_side_preview_style, workspace_drop_card_label,
 };
 use crate::state::{MainPane, SessionMeta, SessionModel, SessionStatus, Store};
-use sidebar::{Directory, Navigation};
+pub(crate) use sidebar::Directory;
+use sidebar::Navigation;
 
 const FOLDER_PLUS_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/><path d="M12 10v6"/><path d="M9 13h6"/></svg>"#;
+const BOT_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 7h14q2 0 2 2v9q0 2-2 2H5q-2 0-2-2V9q0-2 2-2ZM12 7V3H9M8 12v3m8-3v3M1 12v4m22-4v4"/></svg>"#;
 const DROP_CLOSE_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>"#;
 
 /// State the sidebar and the panes share. It lives in its own root, like the
@@ -43,6 +45,8 @@ const DROP_CLOSE_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="
 #[derive(Clone, Copy)]
 struct Chrome {
     navigation: Navigation,
+    /// The directory pane beside the rail is hidden.
+    folded: Signal<bool>,
     share: crate::remote::Share,
 }
 
@@ -56,6 +60,16 @@ pub(crate) fn automation_filter(
 /// The phone pairing state, shared with the Remote page.
 pub(crate) fn remote_share(store: Store) -> crate::remote::Share {
     chrome(store).share
+}
+
+/// Which page the navigation rail highlights; `None` is the Remote page.
+pub(crate) fn rail_directory(store: Store) -> nsh_core::element::Memo<Option<Directory>> {
+    chrome(store).navigation.directory
+}
+
+/// Whether the directory pane is hidden.
+pub(crate) fn directory_folded(store: Store) -> Signal<bool> {
+    chrome(store).folded
 }
 
 /// The usage provider picked in the sidebar; `None` shows all.
@@ -75,6 +89,7 @@ fn chrome(store: Store) -> Chrome {
         share.auto_resume(store);
         Chrome {
             navigation: Navigation::new(store),
+            folded: signal(false),
             share,
         }
     });
@@ -168,7 +183,8 @@ pub struct WorkspaceDropZoneProps {
 #[component]
 pub fn SidebarPane() -> impl IntoElement {
     let store = crate::bridge::store();
-    sidebar::sidebar(store, chrome(store).navigation)
+    let chrome = chrome(store);
+    sidebar::sidebar(store, chrome.navigation, chrome.folded)
 }
 
 /// The conversation page (not yet ported to TSX).
@@ -941,7 +957,6 @@ fn status_label(meta: &SessionMeta) -> String {
 
 const EYE_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M2 12Q12-4 22 12 12 28 2 12ZM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0"/></svg>"#;
 const ALERT_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10.4 4a1.8 1.8 0 0 1 3.2 0l8 14a2 2 0 0 1-1.6 3H4a2 2 0 0 1-1.6-3ZM12 9v5m0 3v.2"/></svg>"#;
-const BOT_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 7h14q2 0 2 2v9q0 2-2 2H5q-2 0-2-2V9q0-2 2-2ZM12 7V3H9M8 12v3m8-3v3M1 12v4m22-4v4"/></svg>"#;
 const PEN_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 16-1 5 5-1L21 7l-4-4ZM14 6l4 4"/></svg>"#;
 
 use controls::{ControlSize, IconButton, IconButtonTone};

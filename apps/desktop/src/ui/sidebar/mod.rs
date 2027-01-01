@@ -5,7 +5,6 @@ mod empty;
 mod icons;
 mod management;
 mod menus;
-mod rail;
 mod session;
 mod workspace;
 
@@ -23,9 +22,7 @@ use nsh_core::element::input;
 use nsh_core::geometry::Axis;
 use nsh_core::prelude::*;
 
-use super::controls::{
-    CLOSE_ICON, ControlSize, IconButton, IconButtonTone, RowButton, RowTone, USAGE_ICON,
-};
+use super::controls::{CLOSE_ICON, ControlSize, IconButton, IconButtonTone, RowButton, RowTone};
 use crate::i18n::tr;
 use crate::state::workspace_drop::{
     FolderDropPreviewStyle, classify_folder_drop, folder_drop_preview_for, handle_folder_drop,
@@ -39,7 +36,7 @@ pub(super) const ITEM_LEAD_COLUMN_WIDTH: f32 = 18.0;
 pub(super) const ITEM_CONTENT_GAP: f32 = 8.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Directory {
+pub(crate) enum Directory {
     Sessions,
     Schedule,
     Bots,
@@ -101,10 +98,13 @@ impl Navigation {
     }
 }
 
+/// The width of the TSX navigation rail beside the directory.
+const RAIL_WIDTH: f32 = 76.0;
+
 // Do not shrink the reading pane to make room for a previously saved wide sidebar.
 // This constraint is local: resizing the window should never rewrite the user's preference.
 fn directory_width(requested: f32, window_width: f32) -> f32 {
-    let available = (window_width - rail::WIDTH - 580.0).max(MIN_SIDEBAR_WIDTH);
+    let available = (window_width - RAIL_WIDTH - 580.0).max(MIN_SIDEBAR_WIDTH);
     clamp_sidebar_width(requested).min(available)
 }
 
@@ -145,7 +145,7 @@ fn directory_header(store: Store, folded: Signal<bool>, directory: Directory) ->
         .flex_none()
         .w_full()
         .h(px(66.0))
-        .pl(move || px(20.0_f32.max(title_bar().left.0 - rail::WIDTH + 8.0)))
+        .pl(move || px(20.0_f32.max(title_bar().left.0 - RAIL_WIDTH + 8.0)))
         .pr_4()
         .flex_row()
         .items_center()
@@ -473,7 +473,11 @@ fn directory_list(store: Store, query: Signal<String>) -> impl IntoElement {
         ))
 }
 
-pub(super) fn sidebar(store: Store, navigation: Navigation) -> impl IntoElement {
+pub(super) fn sidebar(
+    store: Store,
+    navigation: Navigation,
+    folded: Signal<bool>,
+) -> impl IntoElement {
     let width = store.sidebar_width_signal();
     let drag_start = signal(width.get_untracked());
     let drag_width = signal(None::<f32>);
@@ -483,13 +487,12 @@ pub(super) fn sidebar(store: Store, navigation: Navigation) -> impl IntoElement 
             window().width.0,
         )
     };
-    let folded = signal(false);
     let sessions_query = signal(String::new());
     let schedule_query = signal(String::new());
     let bots_query = signal(String::new());
     let usage_query = signal(String::new());
     // Each directory keeps its query across switches. Folding keeps the current list mounted.
-    let directory = view()
+    view()
         .test_id("sidebar")
         .on_file_drag_enter(move |event: &FileDragEvent| {
             if store.folder_drop_blocked() {
@@ -579,13 +582,7 @@ pub(super) fn sidebar(store: Store, navigation: Navigation) -> impl IntoElement 
                         .transition_colors()
                         .duration(super::controls::feedback_ms),
                 ),
-        );
-    view()
-        .flex_none()
-        .flex_row()
-        .h_full()
-        .child(rail::navigation(store, folded, navigation.directory))
-        .child(directory)
+        )
 }
 
 pub(super) fn section_header(

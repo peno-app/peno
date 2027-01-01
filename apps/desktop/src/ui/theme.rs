@@ -35,7 +35,6 @@ pub fn ensure_installed() {
 
 const CHARCOAL: AdaptiveColor = AdaptiveColor::rgb(0x312F2C, 0x312F2C);
 const IVORY: AdaptiveColor = AdaptiveColor::rgb(0xFFF9EF, 0xFFF9EF);
-const FOG: AdaptiveColor = AdaptiveColor::rgb(0xC9C3B9, 0xC9C3B9);
 const ORANGE: AdaptiveColor = AdaptiveColor::rgb(0xFF8001, 0xFF8001);
 pub(crate) const WHITE: AdaptiveColor = AdaptiveColor::rgb(0xFFFFFF, 0xFFFFFF);
 pub(crate) const SCRIM: AdaptiveColor = AdaptiveColor::rgb(0x11100F, 0x11100F);
@@ -52,10 +51,6 @@ pub(crate) fn rail_bg() -> AdaptiveColor {
 
 pub(crate) fn rail_foreground() -> AdaptiveColor {
     token_color("rail-foreground", IVORY)
-}
-
-pub(crate) fn rail_muted() -> AdaptiveColor {
-    token_color("rail-muted", FOG)
 }
 
 pub(crate) fn surface_subtle() -> AdaptiveColor {
