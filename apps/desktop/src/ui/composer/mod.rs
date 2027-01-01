@@ -2,13 +2,11 @@
 //! selectors, send/stop controls and the workspace status strip (workspace
 //! name and Git branch on the left, context usage on the right).
 
-mod add_menu;
 mod attachments;
 mod status;
-mod suggestions;
+pub(crate) mod suggestions;
 pub(crate) mod voice;
 
-use add_menu::add_menu;
 use attachments::{attachment_strip, trigger_menu};
 use status::status_strip;
 
@@ -56,12 +54,8 @@ const COMMIT_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" 
 pub(super) const CHECK_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>"#;
 pub(super) const COPY_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>"#;
 const CHEVRON_DOWN_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>"#;
-const PAPERCLIP_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>"#;
 const SKILL_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z"/><path d="M12 22V12"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="m7.5 4.27 9 5.15"/></svg>"#;
-const TERMINAL_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" x2="20" y1="19" y2="19"/></svg>"#;
 pub(super) const PLUS_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M12 5v14"/></svg>"#;
-const ARROW_LEFT_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>"#;
-const CHEVRON_RIGHT_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>"#;
 pub(super) const FILE_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/></svg>"#;
 
 const BOLT_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M14 2 4 14h7l-1 8 10-12h-7Z"/></svg>"#;
@@ -75,31 +69,6 @@ fn icon(markup: &str) -> impl IntoElement {
         .flex_none()
         .w(px(14.0))
         .h(px(14.0))
-}
-
-fn tooltip_bubble(label: impl Fn() -> String + 'static) -> impl IntoElement {
-    view()
-        .px(px(9.0))
-        .py(px(6.0))
-        .rounded(px(7.0))
-        .border_1()
-        .border_color(move || theme().border)
-        .bg(move || theme().card)
-        .child(
-            text(label)
-                .text_size(px(13.0))
-                .text_color(move || theme().foreground),
-        )
-}
-
-/// Add-attachment / skill / command menu, mounted by the TSX composer shell.
-pub fn composer_add_menu(store: Store, session: SessionModel) -> impl IntoElement {
-    add_menu(
-        store,
-        session,
-        crate::bridge::composer::notice_signal(),
-        crate::bridge::composer::input_ref(),
-    )
 }
 
 /// Workspace/branch/context status strip, mounted by the TSX composer shell.
@@ -152,8 +121,7 @@ pub fn submit_mode_from_tsx(mode: Option<SendMode>) {
 }
 
 use suggestions::{
-    SKILL_RESULT_LIMIT, SUGGESTION_GROUP_HEIGHT, Suggestion, SuggestionGroup, apply_add_suggestion,
-    apply_selected_suggestion, command_suggestions, composer_catalog_snapshot, skill_suggestions,
+    SUGGESTION_GROUP_HEIGHT, Suggestion, SuggestionGroup, apply_selected_suggestion,
     suggestion_group_heading, suggestion_items,
 };
 fn active_workspace_path(store: Store) -> PathBuf {

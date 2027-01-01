@@ -23,7 +23,6 @@ pub(crate) struct RowButton {
     dimmed: Option<BoolFn>,
     on_press: Option<ActionFn>,
     on_mouse_move: Option<MouseMoveFn>,
-    role: Option<AccessibilityRole>,
     children: Vec<AnyElement>,
 }
 
@@ -38,7 +37,6 @@ impl RowButton {
             dimmed: None,
             on_press: None,
             on_mouse_move: None,
-            role: None,
             children: Vec::new(),
         }
     }
@@ -70,11 +68,6 @@ impl RowButton {
 
     pub(crate) fn on_mouse_move(mut self, on_mouse_move: impl Fn(&MouseEvent) + 'static) -> Self {
         self.on_mouse_move = Some(Rc::new(on_mouse_move));
-        self
-    }
-
-    pub(crate) fn role(mut self, role: AccessibilityRole) -> Self {
-        self.role = Some(role);
         self
     }
 
@@ -140,9 +133,6 @@ impl RowButton {
             .on_press(move || on_press());
         if let Some(test_id) = self.test_id {
             element = element.test_id(&test_id);
-        }
-        if let Some(role) = self.role {
-            element = element.role(role);
         }
         if let Some(expanded) = self.expanded {
             element = element.expanded(move || Some(expanded()));

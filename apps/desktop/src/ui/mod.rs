@@ -204,12 +204,6 @@ pub struct ComposerInputAreaProps {
     pub children: Prop<Children>,
 }
 
-/// Add-menu mounted by the TSX composer.
-#[component]
-pub fn ComposerAddMenu() -> impl IntoElement {
-    with_active_session(|store, session| composer::composer_add_menu(store, session).into_element())
-}
-
 /// Workspace/branch/context status strip mounted by the TSX composer.
 #[component]
 pub fn ComposerStatusStrip() -> impl IntoElement {

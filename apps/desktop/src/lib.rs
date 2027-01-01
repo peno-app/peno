@@ -25,7 +25,6 @@ fn native(registry: &mut Registry) {
     registry
         .register::<ui::WorkspaceDropZone>()
         .register::<ui::ComposerInputArea>()
-        .register::<ui::ComposerAddMenu>()
         .register::<ui::ComposerStatusStrip>()
         .register::<ui::SnapshotAnchor>();
     bridge::register(registry);

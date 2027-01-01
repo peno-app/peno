@@ -2,7 +2,6 @@ import { Text, View } from "nsh";
 import { Button as BaseButton, Tooltip } from "nsh/base";
 import {
   Composer as ComposerBridge,
-  ComposerAddMenu,
   ComposerInputArea,
   ComposerStatusStrip,
   SessionPicker,
@@ -11,6 +10,7 @@ import {
 } from "peno/native";
 import { live } from "../../lib/live";
 import { Icon, icons } from "../../ui";
+import { ComposerAddMenu } from "./ComposerAddMenu";
 import { ComposerPermissionBar, ComposerReadOnlyCard } from "./ComposerPrompts";
 import { ComposerQueue } from "./ComposerQueue";
 import { ComposerVoiceControls, ComposerVoiceNotice } from "./ComposerVoice";

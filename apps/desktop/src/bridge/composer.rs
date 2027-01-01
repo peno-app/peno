@@ -1,12 +1,15 @@
 //! Composer state and commands for the TSX composer shell. Rust still owns the
 //! authoritative draft, suggestion menu, voice session and status strip.
 
+use std::path::PathBuf;
+
 use nsh_core::element::{computed, create_root, global};
 use nsh_core::prelude::*;
 
 use super::store;
 use crate::i18n::{chinese, tr};
 use crate::state::composer as draft_model;
+use crate::state::skills;
 use crate::state::{
     FollowUpBehavior, PendingPermission, PermissionDecision, PermissionKind, SendMode,
     SessionStatus, SettingsTab, Store,
@@ -92,6 +95,38 @@ pub struct QueueView {
     pub steer_hint: String,
 }
 
+/// One row of the composer add menu picker.
+#[derive(Debug, Clone, PartialEq, JsObject)]
+pub struct AddMenuItem {
+    /// Primary label.
+    pub label: String,
+    /// Secondary description.
+    pub detail: String,
+    /// Group key when this row starts a group (`local`, `agent`, `skill`).
+    pub group: Option<String>,
+    /// Localized group heading.
+    pub group_label: Option<String>,
+    /// A skill row carries the skill mark.
+    pub skill: bool,
+}
+
+/// State of the composer add menu.
+#[derive(Debug, Clone, PartialEq, JsObject)]
+pub struct AddMenuState {
+    /// The popover is open.
+    pub open: bool,
+    /// `root`, `skills` or `commands`.
+    pub page: String,
+    /// Picker search text.
+    pub query: String,
+    /// Number of available skills shown on the root row.
+    pub skills_count: u32,
+    /// Rows of the active picker page.
+    pub items: Vec<AddMenuItem>,
+    /// Empty-state message when the picker has no matches.
+    pub empty: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, JsObject)]
 pub struct ComposerState {
     /// A session is active.
@@ -173,6 +208,9 @@ struct ComposerSignals {
     highlight: Signal<usize>,
     dismissed: Signal<bool>,
     input_ref: ElementRef,
+    add_open: Signal<bool>,
+    add_page: Signal<String>,
+    add_query: Signal<String>,
 }
 
 fn signals() -> ComposerSignals {
@@ -186,6 +224,9 @@ fn signals() -> ComposerSignals {
         highlight: signal(0),
         dismissed: signal(false),
         input_ref: element_ref(),
+        add_open: signal(false),
+        add_page: signal(String::from("root")),
+        add_query: signal(String::new()),
     });
     slot.set(Some(created));
     created
@@ -477,6 +518,139 @@ fn queue_view(session: crate::state::SessionModel, read_only: bool) -> Option<Qu
     })
 }
 
+fn add_menu_state(
+    store: Store,
+    session: crate::state::SessionModel,
+    page: &str,
+    query: &str,
+) -> AddMenuState {
+    use crate::ui::composer::suggestions::{
+        COMMAND_RESULT_LIMIT, SKILL_RESULT_LIMIT, Suggestion, command_suggestions,
+        composer_catalog_snapshot, skill_suggestions,
+    };
+    let provider = session.meta.with(|meta| meta.provider);
+    let skills_count = if page == "root" {
+        composer_catalog_snapshot(store, session).skills.len() as u32
+    } else {
+        0
+    };
+    let suggestions = match page {
+        "skills" => skill_suggestions(store, session, query, true, SKILL_RESULT_LIMIT),
+        "commands" => command_suggestions(store, session, query, COMMAND_RESULT_LIMIT),
+        _ => Vec::new(),
+    };
+    let mut last_group: Option<String> = None;
+    let mut items = Vec::new();
+    for item in &suggestions {
+        let (label, detail) = match item {
+            Suggestion::Command {
+                name,
+                description,
+                local,
+            } => (
+                format!("/{name}"),
+                if *local {
+                    format!("{description} · {}", tr("local", "本地"))
+                } else {
+                    description.clone()
+                },
+            ),
+            Suggestion::Skill { name, description } => {
+                (skills::skill_token(provider, name), description.clone())
+            }
+            Suggestion::Mention(_) => (String::new(), String::new()),
+        };
+        let (group, group_label) = if page == "commands" {
+            match item.group() {
+                Some(group) => {
+                    let key = group.key().to_owned();
+                    let label = if last_group.as_deref() == Some(key.as_str()) {
+                        None
+                    } else {
+                        let (en, zh) = group.label();
+                        last_group = Some(key.clone());
+                        Some(tr(en, zh).to_owned())
+                    };
+                    (Some(key), label)
+                }
+                None => (None, None),
+            }
+        } else {
+            (None, None)
+        };
+        items.push(AddMenuItem {
+            label,
+            detail,
+            group,
+            group_label,
+            skill: matches!(item, Suggestion::Skill { .. }),
+        });
+    }
+    let empty = if suggestions.is_empty() && page != "root" {
+        Some(if page == "skills" {
+            if query.is_empty() {
+                tr("No skills available", "暂无可用技能").to_owned()
+            } else {
+                tr("No matching skills", "没有匹配的技能").to_owned()
+            }
+        } else {
+            tr("No matching commands", "没有匹配的命令").to_owned()
+        })
+    } else {
+        None
+    };
+    AddMenuState {
+        open: true,
+        page: page.to_owned(),
+        query: query.to_owned(),
+        skills_count,
+        items,
+        empty,
+    }
+}
+
+fn pick_add_attachments(store: Store) {
+    let notice = signals().notice;
+    store.owner_handle().run(|| {
+        spawn(async move {
+            match file_dialog()
+                .title(tr("Attach Files", "添加文件"))
+                .open_files()
+                .await
+            {
+                Ok(paths) => {
+                    let workspace = store
+                        .active_workspace()
+                        .map(|workspace| PathBuf::from(workspace.path.get_untracked().as_ref()))
+                        .unwrap_or_default();
+                    let Some(session) = store.active_session() else {
+                        return;
+                    };
+                    let draft_sig = session.draft;
+                    let mut errors = Vec::new();
+                    draft_sig.update(|draft| {
+                        for path in paths {
+                            if let Err(error) = draft_model::add_path(draft, &workspace, &path) {
+                                errors.push(error);
+                            }
+                        }
+                    });
+                    if !errors.is_empty() {
+                        notice.set(Some(errors.join(" ")));
+                    }
+                }
+                Err(error) => {
+                    notice.set(Some(if chinese() {
+                        format!("无法打开文件选择器：{error}")
+                    } else {
+                        format!("Couldn't open the file picker: {error}")
+                    }));
+                }
+            }
+        });
+    });
+}
+
 /// Composer shell state and commands.
 #[module]
 pub struct Composer;
@@ -659,6 +833,113 @@ impl Composer {
             _ => return,
         };
         with_session(|store, session| store.respond_permission(session.id, decision));
+    }
+
+    /// The add menu state and picker rows.
+    pub fn add_menu_state(_cx: &mut ModuleCx) -> Memo<AddMenuState> {
+        let store = store();
+        let signals = signals();
+        computed(move || {
+            if !signals.add_open.get() {
+                return AddMenuState {
+                    open: false,
+                    page: "root".to_owned(),
+                    query: String::new(),
+                    skills_count: 0,
+                    items: Vec::new(),
+                    empty: None,
+                };
+            }
+            let Some(session) = store.active_session() else {
+                return AddMenuState {
+                    open: false,
+                    page: "root".to_owned(),
+                    query: String::new(),
+                    skills_count: 0,
+                    items: Vec::new(),
+                    empty: None,
+                };
+            };
+            let page = signals.add_page.get();
+            let query = signals.add_query.get();
+            add_menu_state(store, session, &page, &query)
+        })
+    }
+
+    /// Opens or closes the add menu; opening resets it to the root page.
+    pub fn set_add_menu_open(open: bool, _cx: &mut ModuleCx) {
+        let signals = signals();
+        if open {
+            signals.add_page.set("root".to_owned());
+            signals.add_query.set(String::new());
+        }
+        signals.add_open.set(open);
+    }
+
+    /// Navigates to a picker page (`root`, `skills` or `commands`).
+    pub fn set_add_menu_page(page: String, _cx: &mut ModuleCx) {
+        let signals = signals();
+        signals.add_query.set(String::new());
+        signals.add_page.set(page);
+    }
+
+    /// Filters the active add menu picker.
+    pub fn set_add_menu_query(query: String, _cx: &mut ModuleCx) {
+        signals().add_query.set(query);
+    }
+
+    /// Activates a root add menu row: files, skills or commands.
+    pub fn activate_add_menu(index: u32, _cx: &mut ModuleCx) {
+        match index {
+            0 => {
+                let store = store();
+                signals().add_open.set(false);
+                pick_add_attachments(store);
+            }
+            1 => Self::set_add_menu_page("skills".to_owned(), _cx),
+            _ => Self::set_add_menu_page("commands".to_owned(), _cx),
+        }
+    }
+
+    /// Inserts the indexed picker row into the draft and focuses the input.
+    pub fn pick_add_menu(index: u32, _cx: &mut ModuleCx) {
+        let store = store();
+        let signals = signals();
+        let Some(session) = store.active_session() else {
+            return;
+        };
+        let page = signals.add_page.get_untracked();
+        let query = signals.add_query.get_untracked();
+        let model = add_menu_state(store, session, &page, &query);
+        let Some(_) = model.items.get(index as usize) else {
+            return;
+        };
+        use crate::ui::composer::suggestions::{
+            COMMAND_RESULT_LIMIT, SKILL_RESULT_LIMIT, command_suggestions, skill_suggestions,
+        };
+        let suggestions = match page.as_str() {
+            "skills" => skill_suggestions(store, session, &query, true, SKILL_RESULT_LIMIT),
+            "commands" => command_suggestions(store, session, &query, COMMAND_RESULT_LIMIT),
+            _ => Vec::new(),
+        };
+        let Some(item) = suggestions.get(index as usize) else {
+            return;
+        };
+        let provider = session.meta.with(|meta| meta.provider);
+        crate::ui::composer::suggestions::apply_add_suggestion(
+            session.draft,
+            provider,
+            item,
+            signals.input_ref,
+        );
+        signals.add_open.set(false);
+        let input_ref = signals.input_ref;
+        store.owner_handle().run(|| {
+            spawn(async move {
+                next_frame().await;
+                input_ref.focus();
+            });
+        });
     }
 
     /// Opens Settings on the Agents tab from the read-only card.
