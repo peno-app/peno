@@ -8,7 +8,7 @@
 - Desktop UI lives in `apps/desktop/`, mobile UI in `apps/mobile/`; `daemon/` is the Rust
   session/process owner, `relay/` the Go blind forwarder, and `protocol/` the Link v2 spec and
   Rust/TS contracts. Shared Link and chat-presentation crates live in `apps/peno-link/` and
-  `apps/peno-chat-presentation/`.
+  `apps/peno-chat-presentation/`; shared TSX controls live in `apps/peno-ui/`.
 - Run desktop commands via `scripts/desktop <cmd>` (or from `apps/desktop/`): `scripts/desktop nsh check`
   before delivering, `scripts/desktop nsh test` for behavior changes.
 

@@ -1,9 +1,7 @@
 import { Image, Text, View } from "nsh";
 import { Radio, RadioGroup } from "nsh/base";
 import { tr } from "../../lib/i18n";
-import { Icon } from "../../ui/Icon";
-import { icons } from "../../ui/icons";
-import { SectionDescription, SectionTitle } from "../../ui/typography";
+import { Icon, icons, SectionDescription, SectionTitle } from "../../ui";
 import { themePreview, type ThemeChoice } from "./themePreview";
 import { Settings, type SettingsState } from "./store";
 

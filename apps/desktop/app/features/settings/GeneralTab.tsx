@@ -1,11 +1,15 @@
 import { Text, View } from "nsh";
 import { tr } from "../../lib/i18n";
-import { Card } from "../../ui/Card";
-import { icons } from "../../ui/icons";
-import { Segmented } from "../../ui/Segmented";
-import { Select } from "../../ui/Select";
-import { Switch } from "../../ui/Switch";
-import { FieldLabel, SectionDescription, SectionTitle } from "../../ui/typography";
+import {
+  Card,
+  icons,
+  Segmented,
+  Select,
+  Switch,
+  FieldLabel,
+  SectionDescription,
+  SectionTitle,
+} from "../../ui";
 import { Settings, type SettingsState } from "./store";
 
 const interfaceLanguages = () => [

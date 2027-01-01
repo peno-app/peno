@@ -1,7 +1,6 @@
 import { effect, signal, Text, View } from "nsh";
 import { tr } from "../../lib/i18n";
-import { TextField } from "../../ui/TextField";
-import { FieldLabel, HelpText, SectionDescription, SectionTitle } from "../../ui/typography";
+import { TextField, FieldLabel, HelpText, SectionDescription, SectionTitle } from "../../ui";
 import { Settings, type SettingsState } from "./store";
 
 /** Proxy settings. Drafts stay editable after a validation error. */

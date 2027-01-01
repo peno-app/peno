@@ -3,11 +3,15 @@ import { About, type AboutState } from "peno/native";
 import logo from "../../../assets/logo.png";
 import { tr } from "../../lib/i18n";
 import { live } from "../../lib/live";
-import { Button, type ButtonVariant } from "../../ui/Button";
-import { Card } from "../../ui/Card";
-import { Markdown } from "../../ui/Markdown";
-import { ProgressBar } from "../../ui/ProgressBar";
-import { SectionDescription, SectionTitle } from "../../ui/typography";
+import {
+  Button,
+  type ButtonVariant,
+  Card,
+  Markdown,
+  ProgressBar,
+  SectionDescription,
+  SectionTitle,
+} from "../../ui";
 
 const about = live<AboutState>(() => About.state());
 

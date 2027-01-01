@@ -89,6 +89,7 @@ peno/
       tsconfig.json
       App.test.tsx
     mobile/                 # foreground workspace sessions and diagnostics
+    peno-ui/                     # shared TSX design-system controls (NSH mixed mode)
     peno-chat-presentation/      # shared process grouping, action summaries and en/zh chat labels
     peno-provider-icons/         # shared bundled provider SVG marks and ID lookup (no wire icons)
     peno-link/                   # Link v2 identity, pairing, session primitives and transport codecs

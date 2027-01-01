@@ -3,9 +3,7 @@ import { Dialog, Input } from "nsh/base";
 import { Rename, type RenameState } from "peno/native";
 import { tr } from "../../lib/i18n";
 import { live } from "../../lib/live";
-import { Button } from "../../ui/Button";
-import { IconButton } from "../../ui/IconButton";
-import { icons } from "../../ui/icons";
+import { Button, IconButton, icons } from "../../ui";
 
 const rename = live<RenameState>(() => Rename.state());
 

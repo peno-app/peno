@@ -2,10 +2,7 @@ import { effect, Image, Scroll, Text, View, type JSX } from "nsh";
 import { Dialog, Input, Radio, RadioGroup } from "nsh/base";
 import { live } from "../../lib/live";
 import { tr } from "../../lib/i18n";
-import { Button } from "../../ui/Button";
-import { Icon } from "../../ui/Icon";
-import { IconButton } from "../../ui/IconButton";
-import { icons } from "../../ui/icons";
+import { Button, Icon, IconButton, icons } from "../../ui";
 import { WorkspaceSettings, type WorkspaceSettingsState } from "peno/native";
 import { signal } from "nsh";
 
