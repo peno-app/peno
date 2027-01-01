@@ -183,22 +183,10 @@ fn with_active_session(
     }))
 }
 
-/// Permission approval bar mounted by the TSX composer.
-#[component]
-pub fn ComposerPermissionBar() -> impl IntoElement {
-    with_active_session(|_store, _session| composer::composer_permission_bar().into_element())
-}
-
 /// Queue panel and voice notice mounted by the TSX composer.
 #[component]
 pub fn ComposerQueueAndVoice() -> impl IntoElement {
     with_active_session(|_store, _session| composer::composer_queue_and_voice().into_element())
-}
-
-/// Read-only card mounted by the TSX composer.
-#[component]
-pub fn ComposerReadOnlyCard() -> impl IntoElement {
-    with_active_session(|_store, _session| composer::composer_read_only_card().into_element())
 }
 
 /// Controlled composer input area mounted by the TSX composer.
@@ -255,6 +243,3 @@ pub fn SnapshotAnchor() -> impl IntoElement {
         })
     })
 }
-
-/// Icons shared with the composer.
-pub(crate) const EYE_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M2 12Q12-4 22 12 12 28 2 12ZM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0"/></svg>"#;

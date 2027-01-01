@@ -6,7 +6,54 @@ use nsh_core::prelude::*;
 
 use super::store;
 use crate::i18n::{chinese, tr};
-use crate::state::{FollowUpBehavior, SendMode, SessionStatus, Store};
+use crate::state::{
+    FollowUpBehavior, PendingPermission, PermissionDecision, PermissionKind, SendMode,
+    SessionStatus, SettingsTab, Store,
+};
+
+/// One choice in a question or approval prompt.
+#[derive(Debug, Clone, PartialEq, JsObject)]
+pub struct PermissionOptionView {
+    /// Option id the daemon expects back.
+    pub id: String,
+    /// Label.
+    pub name: String,
+    /// Optional explanation.
+    pub description: Option<String>,
+    /// Rejects the request instead of answering it.
+    pub reject: bool,
+}
+
+/// The pending approval or question shown above the composer.
+#[derive(Debug, Clone, PartialEq, JsObject)]
+pub struct PermissionPrompt {
+    /// `approval` or `question`.
+    pub kind: String,
+    /// Stable key for the current prompt, used to reset multi-select choices.
+    pub key: String,
+    /// Localized heading.
+    pub title: String,
+    /// Localized context (workspace and, for questions, the agent).
+    pub context: String,
+    /// Provider tool name.
+    pub tool_name: String,
+    /// Detail shown for an approval request.
+    pub detail: String,
+    /// Short question heading, when provided.
+    pub header: Option<String>,
+    /// Question text, or the approval summary.
+    pub summary: String,
+    /// Zero-based question index.
+    pub question_index: u32,
+    /// Question count; 0 outside a question batch.
+    pub question_total: u32,
+    /// The question accepts several choices.
+    pub multi_select: bool,
+    /// Choices offered by the provider.
+    pub options: Vec<PermissionOptionView>,
+    /// A reject choice is already offered.
+    pub has_reject: bool,
+}
 
 #[derive(Debug, Clone, PartialEq, JsObject)]
 pub struct ComposerState {
@@ -38,6 +85,10 @@ pub struct ComposerState {
     pub notice: Option<String>,
     /// The model/agent picker was requested by `/model`.
     pub picker_open: bool,
+    /// Provider name shown on the read-only card.
+    pub read_only_name: String,
+    /// Pending approval or question above the composer.
+    pub permission: Option<PermissionPrompt>,
 }
 
 impl ComposerState {
@@ -57,6 +108,8 @@ impl ComposerState {
             voice_notice_visible: false,
             notice: None,
             picker_open: false,
+            read_only_name: String::new(),
+            permission: None,
         }
     }
 }
@@ -174,6 +227,80 @@ fn with_session(command: impl FnOnce(Store, crate::state::SessionModel)) {
     }
 }
 
+fn permission_prompt(store: Store, pending: &PendingPermission) -> PermissionPrompt {
+    let provider = store
+        .active_session()
+        .map(|session| session.meta.with(|meta| meta.provider))
+        .map(|provider| provider.display_name())
+        .unwrap_or_default();
+    let workspace = store
+        .active_workspace()
+        .map(|workspace| crate::ui::workspace_display_name(&workspace))
+        .unwrap_or_default();
+    let question = pending.kind == PermissionKind::Question;
+    let options = pending
+        .options
+        .iter()
+        .map(|option| PermissionOptionView {
+            id: option.option_id.clone(),
+            name: option.name.clone(),
+            description: option.description.clone(),
+            reject: option.kind.starts_with("reject") || option.kind == "deny",
+        })
+        .collect::<Vec<_>>();
+    let has_reject = options.iter().any(|option| option.reject);
+    let (title, context, detail, summary) = if question {
+        (
+            tr("Agent question", "智能体提问").to_owned(),
+            format!("{provider} · {workspace}"),
+            String::new(),
+            pending.summary.clone(),
+        )
+    } else {
+        let action = crate::state::tool_action_text(&pending.tool_name, &pending.input);
+        let detail = if action.is_empty() {
+            pending.summary.clone()
+        } else {
+            action.into_owned()
+        };
+        let title = if peno_chat_presentation::tool_action(&pending.tool_name)
+            == peno_chat_presentation::ToolAction::Run
+        {
+            if chinese() {
+                format!("允许 {provider} 运行此命令吗？")
+            } else {
+                format!("Allow {provider} to run this command?")
+            }
+        } else if chinese() {
+            format!("允许 {provider} 使用 {} 吗？", pending.tool_name)
+        } else {
+            format!("Allow {provider} to use {}?", pending.tool_name)
+        };
+        (title, workspace, detail.clone(), pending.summary.clone())
+    };
+    PermissionPrompt {
+        kind: if question { "question" } else { "approval" }.to_owned(),
+        key: format!(
+            "{}:{}:{}",
+            pending.request_id, pending.question_index, pending.summary
+        ),
+        title,
+        context,
+        tool_name: pending.tool_name.clone(),
+        detail,
+        header: pending
+            .header
+            .clone()
+            .filter(|header| !header.trim().is_empty()),
+        summary,
+        question_index: pending.question_index as u32,
+        question_total: pending.question_total as u32,
+        multi_select: pending.multi_select,
+        options,
+        has_reject,
+    }
+}
+
 /// Composer shell state and commands.
 #[module]
 pub struct Composer;
@@ -253,6 +380,14 @@ impl Composer {
                 voice_notice_visible: store.voice_control().notice.with(Option::is_some),
                 notice: signals.notice.get(),
                 picker_open: signals.picker_open.get(),
+                read_only_name: if read_only {
+                    meta.provider.display_name().to_owned()
+                } else {
+                    String::new()
+                },
+                permission: session
+                    .permission
+                    .with(|pending| pending.as_ref().map(|p| permission_prompt(store, p))),
             }
         })
     }
@@ -331,6 +466,23 @@ impl Composer {
     /// Clears the transient error notice.
     pub fn clear_notice(_cx: &mut ModuleCx) {
         signals().notice.set(None);
+    }
+
+    /// Answers the pending approval or question.
+    pub fn respond_permission(decision: String, options: Vec<String>, _cx: &mut ModuleCx) {
+        let decision = match decision.as_str() {
+            "deny" => PermissionDecision::Deny,
+            "allow-session" => PermissionDecision::AllowAlways,
+            "allow-once" => PermissionDecision::AllowOnce,
+            "select" => PermissionDecision::Select(options),
+            _ => return,
+        };
+        with_session(|store, session| store.respond_permission(session.id, decision));
+    }
+
+    /// Opens Settings on the Agents tab from the read-only card.
+    pub fn open_agents(_cx: &mut ModuleCx) {
+        store().open_settings_at(SettingsTab::Agents);
     }
 
     /// Opens the agent/model picker (slash `/model`).

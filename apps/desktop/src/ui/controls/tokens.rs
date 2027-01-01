@@ -9,7 +9,6 @@ pub(crate) fn feedback_ms() -> f32 {
 }
 
 pub(crate) const RADIUS_SM: f32 = 8.0;
-pub(crate) const RADIUS_LG: f32 = 10.0;
 
 pub(crate) const BUTTON_ACTIVE_OPACITY: f32 = 0.7;
 pub(crate) const BUTTON_HOVER_OPACITY: f32 = 0.88;

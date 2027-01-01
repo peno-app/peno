@@ -51,10 +51,6 @@ pub(crate) fn rail_foreground() -> AdaptiveColor {
     token_color("rail-foreground", IVORY)
 }
 
-pub(crate) fn surface_subtle() -> AdaptiveColor {
-    token_color("surface-subtle", theme().muted)
-}
-
 /// Open ring and orange signal dot from the Peno mark.
 pub(crate) fn signal_icon() -> &'static str {
     r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"><path d="M14.5 3.65A8.6 8.6 0 1 0 20.4 11" stroke="currentColor" stroke-linecap="round" stroke-width="2.3"/><circle cx="18.6" cy="6.24" r="2.4" fill="#FF8001"/></svg>"##

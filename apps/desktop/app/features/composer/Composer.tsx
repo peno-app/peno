@@ -4,9 +4,7 @@ import {
   Composer as ComposerBridge,
   ComposerAddMenu,
   ComposerInputArea,
-  ComposerPermissionBar,
   ComposerQueueAndVoice,
-  ComposerReadOnlyCard,
   ComposerStatusStrip,
   ComposerVoiceControls,
   SessionPicker,
@@ -15,6 +13,7 @@ import {
 } from "peno/native";
 import { live } from "../../lib/live";
 import { Icon, icons } from "../../ui";
+import { ComposerPermissionBar, ComposerReadOnlyCard } from "./ComposerPrompts";
 import { PermissionSelect } from "./PermissionSelect";
 import { SessionConfigPicker } from "./SessionConfigPicker";
 

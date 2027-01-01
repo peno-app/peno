@@ -4,7 +4,6 @@
 
 mod add_menu;
 mod attachments;
-mod prompts;
 mod queue;
 mod status;
 mod suggestions;
@@ -18,21 +17,19 @@ use status::status_strip;
 use crate::bridge::store;
 
 use std::path::PathBuf;
-use std::rc::Rc;
 use std::time::Duration;
 
 use nsh_base::theme;
 use nsh_base::tooltip;
 use nsh_base::{PopoverEvent, button, popover};
 use nsh_core::AccessibilityValue;
-use nsh_core::Checked;
 use nsh_core::LiveRegion;
 use nsh_core::element::{ImageSrc, input, svg};
 use nsh_core::keymap::{OverFocused, When};
 use nsh_core::picker::PickedStatus;
 use nsh_core::prelude::*;
 
-use crate::agent::events::{AttachmentKind, PermissionOption};
+use crate::agent::events::AttachmentKind;
 use crate::agent::provider::ProviderKind;
 use crate::i18n::{chinese, tr};
 use crate::state::composer::{
@@ -45,9 +42,8 @@ use crate::state::workspace_drop::{
 };
 use crate::state::{
     BranchBlocker, BranchChoices, BranchRow, BranchSwitchError, BranchTarget, FollowUpBehavior,
-    GitCheckout, GitOperation, PendingPermission, PermissionDecision, PermissionKind, SendMode,
-    SessionMeta, SessionModel, SessionStats, SessionStatus, Store, WorkspaceModel, WorktreeStatus,
-    branch_choices,
+    GitCheckout, GitOperation, SendMode, SessionMeta, SessionModel, SessionStats, SessionStatus,
+    Store, WorkspaceModel, WorktreeStatus, branch_choices,
 };
 use crate::ui::controls::{
     Button, ButtonTone, ControlSize, IconButton, IconButtonTone, RowButton, control_icon,
@@ -62,7 +58,6 @@ const COMMIT_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" 
 pub(super) const CHECK_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>"#;
 pub(super) const COPY_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>"#;
 const CHEVRON_DOWN_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>"#;
-const SHIELD_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M12 8v4"/><circle cx="12" cy="16" r="0.5" fill="currentColor"/></svg>"#;
 const PAPERCLIP_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>"#;
 const SKILL_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z"/><path d="M12 22V12"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="m7.5 4.27 9 5.15"/></svg>"#;
 const TERMINAL_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" x2="20" y1="19" y2="19"/></svg>"#;
@@ -114,20 +109,6 @@ fn read_only_state(store: Store, session: SessionModel) -> Memo<bool> {
     })
 }
 
-/// Permission approval bar, mounted by the TSX composer shell.
-pub fn composer_permission_bar() -> impl IntoElement {
-    let store = store();
-    view().child(dynamic(move || {
-        let Some(session) = store.active_session() else {
-            return view().into_element();
-        };
-        if session.permission.with(Option::is_none) {
-            return view().into_element();
-        }
-        permission_bar(store, session).into_element()
-    }))
-}
-
 /// Queue panel and voice notice banner, mounted by the TSX composer shell.
 pub fn composer_queue_and_voice() -> impl IntoElement {
     let store = store();
@@ -149,21 +130,6 @@ pub fn composer_queue_and_voice() -> impl IntoElement {
             move || store.voice_control().notice.with(Option::is_some),
             move || voice::voice_notice_banner(store.voice_control(), store),
         ))
-}
-
-/// Read-only card shown when the active agent is unavailable.
-pub fn composer_read_only_card() -> impl IntoElement {
-    let store = store();
-    view().child(dynamic(move || {
-        let Some(session) = store.active_session() else {
-            return view().into_element();
-        };
-        if read_only_state(store, session).get() {
-            read_only_card(store, session).into_element()
-        } else {
-            view().into_element()
-        }
-    }))
 }
 
 /// Add-attachment / skill / command menu, mounted by the TSX composer shell.
@@ -235,7 +201,6 @@ pub fn submit_mode_from_tsx(mode: Option<SendMode>) {
     );
 }
 
-use prompts::{permission_bar, read_only_card};
 use suggestions::{
     SKILL_RESULT_LIMIT, SUGGESTION_GROUP_HEIGHT, Suggestion, SuggestionGroup, apply_add_suggestion,
     apply_selected_suggestion, command_suggestions, composer_catalog_snapshot, skill_suggestions,

@@ -7,9 +7,7 @@ use nsh_base::theme;
 use nsh_core::prelude::*;
 
 use super::button::ControlSize;
-use super::tokens::{
-    BUTTON_DISABLED_OPACITY, RADIUS_LG, RADIUS_SM, SURFACE_HOVER_ALPHA, feedback_ms,
-};
+use super::tokens::{BUTTON_DISABLED_OPACITY, RADIUS_SM, SURFACE_HOVER_ALPHA, feedback_ms};
 
 type LabelFn = Rc<dyn Fn() -> String>;
 type BoolFn = Rc<dyn Fn() -> bool>;
@@ -91,12 +89,10 @@ impl RowButton {
             ControlSize::Xs => (24.0, 6.0),
             ControlSize::Sm => (28.0, 8.0),
             ControlSize::Md => (32.0, 8.0),
-            ControlSize::Lg => (36.0, 10.0),
         };
         let radius = match size {
             ControlSize::Xs | ControlSize::Sm => 6.0,
             ControlSize::Md => RADIUS_SM,
-            ControlSize::Lg => RADIUS_LG,
         };
         let label = self.label;
         let selected = self.selected.unwrap_or_else(|| Rc::new(|| false));

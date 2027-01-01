@@ -8,7 +8,7 @@ use nsh_core::prelude::*;
 
 use super::tokens::{
     BUTTON_ACTIVE_OPACITY, BUTTON_DISABLED_OPACITY, BUTTON_HOVER_OPACITY, ICON_ACTIVE_OPACITY,
-    ICON_DISABLED_OPACITY, ICON_HOVER_ALPHA, RADIUS_LG, RADIUS_SM, SURFACE_HOVER_ALPHA,
+    ICON_DISABLED_OPACITY, ICON_HOVER_ALPHA, RADIUS_SM, SURFACE_HOVER_ALPHA,
     SURFACE_HOVER_ALPHA_STRONG, feedback_ms,
 };
 use crate::i18n::tr;
@@ -18,7 +18,6 @@ pub(crate) enum ControlSize {
     Xs,
     Sm,
     Md,
-    Lg,
 }
 
 impl ControlSize {
@@ -27,7 +26,6 @@ impl ControlSize {
             ControlSize::Xs => 24.0,
             ControlSize::Sm => 28.0,
             ControlSize::Md => 32.0,
-            ControlSize::Lg => 36.0,
         }
     }
 
@@ -36,14 +34,12 @@ impl ControlSize {
             ControlSize::Xs => 8.0,
             ControlSize::Sm => 10.0,
             ControlSize::Md => 12.0,
-            ControlSize::Lg => 16.0,
         }
     }
 
     pub(crate) const fn radius(self) -> f32 {
         match self {
             ControlSize::Xs | ControlSize::Sm | ControlSize::Md => RADIUS_SM,
-            ControlSize::Lg => RADIUS_LG,
         }
     }
 
@@ -51,14 +47,6 @@ impl ControlSize {
         match self {
             ControlSize::Xs | ControlSize::Sm => 12.0,
             ControlSize::Md => 13.0,
-            ControlSize::Lg => 14.0,
-        }
-    }
-
-    pub(crate) const fn font_weight(self) -> FontWeight {
-        match self {
-            ControlSize::Lg => FontWeight::SEMIBOLD,
-            _ => FontWeight::MEDIUM,
         }
     }
 
@@ -67,17 +55,14 @@ impl ControlSize {
             ControlSize::Xs => 20.0,
             ControlSize::Sm => 24.0,
             ControlSize::Md => 28.0,
-            ControlSize::Lg => 34.0,
         }
     }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ButtonTone {
-    Primary,
     Secondary,
     Outline,
-    Danger,
     Ghost,
 }
 
@@ -88,7 +73,6 @@ type ActionFn = Rc<dyn Fn()>;
 
 pub(crate) struct Button {
     label: LabelFn,
-    accessibility: Option<LabelFn>,
     test_id: Option<String>,
     tone: ToneFn,
     size: ControlSize,
@@ -100,7 +84,6 @@ impl Button {
     pub(crate) fn new(label: impl Fn() -> String + 'static) -> Self {
         Self {
             label: Rc::new(label),
-            accessibility: None,
             test_id: None,
             tone: Rc::new(|| ButtonTone::Secondary),
             size: ControlSize::Md,
@@ -128,11 +111,6 @@ impl Button {
         self
     }
 
-    pub(crate) fn accessibility_label(mut self, label: impl Fn() -> String + 'static) -> Self {
-        self.accessibility = Some(Rc::new(label));
-        self
-    }
-
     #[allow(dead_code)]
     pub(crate) fn disabled(mut self, disabled: impl Fn() -> bool + 'static) -> Self {
         self.disabled = Some(Rc::new(disabled));
@@ -146,7 +124,7 @@ impl Button {
 
     pub(crate) fn into_element(self) -> impl IntoElement {
         let label = self.label;
-        let accessibility = self.accessibility.unwrap_or_else(|| label.clone());
+        let accessibility = label.clone();
         let disabled = self.disabled.unwrap_or_else(|| Rc::new(|| false));
         let on_press = self.on_press.unwrap_or_else(|| Rc::new(|| {}));
         let size = self.size;
@@ -154,7 +132,7 @@ impl Button {
         let padding_x = size.button_padding_x();
         let radius = size.radius();
         let font_size = size.font_size();
-        let font_weight = size.font_weight();
+        let font_weight = FontWeight::MEDIUM;
 
         let opacity_disabled = disabled.clone();
         let disabled_prop = disabled.clone();
@@ -181,22 +159,18 @@ impl Button {
                 _ => AdaptiveColor::TRANSPARENT,
             })
             .bg(move || match bg_tone() {
-                ButtonTone::Primary => theme().primary,
                 ButtonTone::Secondary => theme().foreground.opacity(SURFACE_HOVER_ALPHA),
                 ButtonTone::Outline => theme().card,
-                ButtonTone::Danger => super::super::theme::token_color("danger-bg", theme().muted),
                 ButtonTone::Ghost => AdaptiveColor::TRANSPARENT,
             })
             .hover(move |s| {
                 s.bg(move || match hover_tone() {
-                    ButtonTone::Primary => theme().primary,
                     ButtonTone::Secondary => theme().foreground.opacity(if hover_disabled_bg() {
                         SURFACE_HOVER_ALPHA
                     } else {
                         SURFACE_HOVER_ALPHA_STRONG
                     }),
                     ButtonTone::Outline => theme().muted,
-                    ButtonTone::Danger => theme().destructive.opacity(0.18),
                     ButtonTone::Ghost => {
                         if hover_disabled_bg() {
                             AdaptiveColor::TRANSPARENT
@@ -208,7 +182,10 @@ impl Button {
                 .opacity(move || {
                     if hover_opacity_disabled() {
                         BUTTON_DISABLED_OPACITY
-                    } else if matches!(hover_opacity_tone(), ButtonTone::Primary) {
+                    } else if matches!(
+                        hover_opacity_tone(),
+                        ButtonTone::Secondary | ButtonTone::Outline
+                    ) {
                         BUTTON_HOVER_OPACITY
                     } else {
                         1.0
@@ -228,12 +205,8 @@ impl Button {
             .focus_visible(|s| s.outline(px(2.0)).outline_color(move || theme().ring))
             .on_press(move || on_press())
             .text_color(move || match text_tone() {
-                ButtonTone::Primary => theme().primary_foreground,
                 ButtonTone::Secondary => theme().foreground,
                 ButtonTone::Outline => theme().foreground,
-                ButtonTone::Danger => {
-                    super::super::theme::token_color("danger-ink", theme().destructive)
-                }
                 ButtonTone::Ghost => theme().muted_foreground,
             });
         element = element.child(
