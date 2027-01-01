@@ -8,13 +8,12 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use crate::state::snapshot::StateSnapshot;
-use peno_protocol::app::Command as SessionCommand;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
 use tokio::sync::oneshot;
 
+pub use peno_daemon_api::local::ServerMessage as ServerMessageFrame;
 pub use peno_daemon_api::local::{
     DesktopMessage, DeviceInfo, DevicePhase, DeviceState, ENDPOINT_FILE, Endpoint, FailureKind,
     HostStatus, STALE_SINCE_LAST_CONNECT_MS, UNREACHABLE_ATTEMPTS, WARNING_ATTEMPTS,
@@ -25,53 +24,8 @@ pub use peno_daemon_api::local::{
 /// a stale daemon process during the local IPC handshake.
 pub const BUILD_ID: &str = env!("PENO_DAEMON_BUILD_ID");
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
-#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
-pub enum ServerMessage {
-    Welcome {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        saved_address: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        build: Option<String>,
-    },
-    Status {
-        status: HostStatus,
-    },
-    Invitation {
-        ticket: String,
-    },
-    Verify {
-        code: String,
-    },
-    Devices {
-        devices: Vec<DeviceInfo>,
-    },
-    AttachmentStart {
-        meta: peno_protocol::app::AttachmentMeta,
-        total: u32,
-    },
-    AttachmentChunk {
-        id: u64,
-        index: u32,
-        total: u32,
-        data: String,
-    },
-    Request {
-        id: u64,
-        command: SessionCommand,
-    },
-    State {
-        snapshot: StateSnapshot,
-    },
-    CallResult {
-        id: u64,
-        result: Result<Value, String>,
-        /// Omitted when the daemon knows this connection already has the exact
-        /// same snapshot (repeated no-op/read-only calls).
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        snapshot: Option<StateSnapshot>,
-    },
-}
+/// The daemon's typed outbound frame; its wire shape is `ServerMessageFrame<Value>`.
+pub type ServerMessage = ServerMessageFrame<StateSnapshot>;
 
 pub fn write_endpoint(dir: &Path, endpoint: &Endpoint) -> std::io::Result<()> {
     let bytes = serde_json::to_vec(endpoint)
@@ -466,6 +420,49 @@ mod tests {
         assert!(info.last_connected_at_ms.is_none());
         assert!(info.latency_ms.is_none());
         assert!(info.latency_at_ms.is_none());
+    }
+
+    #[test]
+    fn typed_server_message_matches_client_value_frame() {
+        let snapshot = crate::state::snapshot::StateSnapshot {
+            workspaces: Vec::new(),
+            active_workspace: None,
+            sessions: Vec::new(),
+            agents: Vec::new(),
+            default_agent: None,
+            default_models: Vec::new(),
+            default_permission_modes: Vec::new(),
+            remember_last_used: true,
+            agent_launch: Vec::new(),
+            agent_models: Vec::new(),
+            automations: Vec::new(),
+            automation_runs: Vec::new(),
+            bots: Vec::new(),
+            theme: "system".to_owned(),
+            language: "auto".to_owned(),
+            auto_title_summary: false,
+            prevent_sleep: false,
+            lan_access: false,
+            http_proxy: String::new(),
+            http_proxy_bypass: String::new(),
+            quotas: Vec::new(),
+            quota_refreshing: false,
+            quota_enabled_providers: Vec::new(),
+            persist_error: None,
+            sidebar_width: 260.,
+            follow_up_behavior: crate::state::FollowUpBehavior::Queue,
+        };
+        let typed = ServerMessage::State {
+            snapshot: snapshot.clone(),
+        };
+        let client: ServerMessageFrame<serde_json::Value> =
+            serde_json::from_str(&serde_json::to_string(&typed).unwrap()).unwrap();
+        assert_eq!(
+            client,
+            ServerMessageFrame::State {
+                snapshot: serde_json::to_value(&snapshot).unwrap(),
+            }
+        );
     }
 
     #[tokio::test]

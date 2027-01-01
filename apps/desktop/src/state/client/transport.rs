@@ -217,7 +217,7 @@ fn open_subscribed_reader(
                     .get_mut()
                     .set_read_timeout(Some(Duration::from_secs(2)))
                     .map_err(|error| error.to_string())?;
-                return Ok((reader, snapshot));
+                return Ok((reader, decode_snapshot(snapshot)?));
             }
             Some(_) => continue,
             None => return Err("daemon closed before initial snapshot".to_owned()),
@@ -234,11 +234,14 @@ fn read_subscription_frames(
             return None;
         }
         match read_frame(reader) {
-            Ok(Some(ServerMessage::State { snapshot })) => {
-                if !snapshots.publish(Box::new(snapshot)) {
-                    return None;
+            Ok(Some(ServerMessage::State { snapshot })) => match decode_snapshot(snapshot) {
+                Ok(snapshot) => {
+                    if !snapshots.publish(Box::new(snapshot)) {
+                        return None;
+                    }
                 }
-            }
+                Err(error) => return Some(error),
+            },
             Ok(Some(_)) => {}
             Ok(None) => return Some("daemon closed the subscription connection".to_owned()),
             Err(error)
@@ -412,6 +415,10 @@ pub(super) fn environment_delta(last: &mut Option<EnvStamp>, stamp: EnvStamp) ->
     true
 }
 
+fn decode_snapshot(value: Value) -> Result<DaemonStateSnapshot, String> {
+    serde_json::from_value(value).map_err(|error| format!("invalid daemon snapshot: {error}"))
+}
+
 fn read_call_result(
     reader: &mut BufReader<TcpStream>,
     id: u64,
@@ -428,6 +435,7 @@ fn read_call_result(
                 result,
                 snapshot,
             }) if reply_id == id => {
+                let snapshot = snapshot.map(decode_snapshot).transpose()?;
                 return Ok((result, snapshot));
             }
             // Skip unrelated replies and unprompted frames (Devices, State, etc.).

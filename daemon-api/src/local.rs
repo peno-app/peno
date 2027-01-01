@@ -223,6 +223,60 @@ pub enum DesktopMessage {
     Shutdown,
 }
 
+/// Outbound local IPC frame. `S` is the state snapshot type: the daemon uses
+/// its typed `StateSnapshot`, while clients can deserialize the same wire shape
+/// with `serde_json::Value` and decode snapshots at the store boundary.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(
+    tag = "type",
+    rename_all = "snake_case",
+    deny_unknown_fields,
+    bound(deserialize = "S: serde::Deserialize<'de>")
+)]
+pub enum ServerMessage<S = Value> {
+    Welcome {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        saved_address: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        build: Option<String>,
+    },
+    Status {
+        status: HostStatus,
+    },
+    Invitation {
+        ticket: String,
+    },
+    Verify {
+        code: String,
+    },
+    Devices {
+        devices: Vec<DeviceInfo>,
+    },
+    AttachmentStart {
+        meta: peno_protocol::app::AttachmentMeta,
+        total: u32,
+    },
+    AttachmentChunk {
+        id: u64,
+        index: u32,
+        total: u32,
+        data: String,
+    },
+    Request {
+        id: u64,
+        command: peno_protocol::app::Command,
+    },
+    State {
+        snapshot: S,
+    },
+    CallResult {
+        id: u64,
+        result: Result<Value, String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        snapshot: Option<S>,
+    },
+}
+
 pub fn state_dir() -> PathBuf {
     if let Some(dir) = std::env::var_os("NSH_PENO_DAEMON_DIR")
         && !dir.is_empty()
@@ -297,6 +351,40 @@ mod tests {
         assert_eq!(
             serde_json::from_value::<DesktopMessage>(value).unwrap(),
             message
+        );
+    }
+
+    #[test]
+    fn server_message_wire_frames_keep_snapshot_json() {
+        let snapshot = serde_json::json!({"theme": "system", "lan_access": true});
+        let state = ServerMessage::State {
+            snapshot: snapshot.clone(),
+        };
+        let line = serde_json::to_string(&state).unwrap();
+        assert_eq!(
+            line,
+            r#"{"type":"state","snapshot":{"lan_access":true,"theme":"system"}}"#
+        );
+        let decoded: ServerMessage = serde_json::from_str(&line).unwrap();
+        assert_eq!(decoded, state);
+
+        let call = ServerMessage::CallResult {
+            id: 7,
+            result: Ok(Value::Bool(true)),
+            snapshot: Some(snapshot),
+        };
+        let line = serde_json::to_string(&call).unwrap();
+        assert_eq!(serde_json::from_str::<ServerMessage>(&line).unwrap(), call);
+
+        let welcome = ServerMessage::Welcome {
+            saved_address: None,
+            build: Some("build-id".to_owned()),
+        };
+        let line = serde_json::to_string(&welcome).unwrap();
+        assert_eq!(line, r#"{"type":"welcome","build":"build-id"}"#);
+        assert_eq!(
+            serde_json::from_str::<ServerMessage>(&line).unwrap(),
+            welcome
         );
     }
 

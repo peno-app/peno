@@ -1,6 +1,8 @@
 use super::*;
 use peno_daemon::state::snapshot::StateSnapshot;
 
+type TestServerMessage = ServerMessage<Value>;
+
 fn empty_snapshot() -> StateSnapshot {
     StateSnapshot {
         workspaces: Vec::new(),
@@ -63,7 +65,7 @@ fn stale_daemon_is_replaced_during_debug_handshake() {
         assert!(matches!(hello, DesktopMessage::Hello { token } if token == "stale-token"));
         write_frame(
             &mut stream,
-            &ServerMessage::Welcome {
+            &TestServerMessage::Welcome {
                 saved_address: None,
                 build: Some("stale-build".to_owned()),
             },
@@ -111,7 +113,7 @@ async fn call_method_async_does_not_block_executor_thread() {
         assert!(matches!(hello, DesktopMessage::Hello { token } if token == "test-token"));
         write_frame(
             &mut stream,
-            &ServerMessage::Welcome {
+            &TestServerMessage::Welcome {
                 saved_address: None,
                 build: Some(peno_daemon::local::BUILD_ID.to_owned()),
             },
@@ -130,10 +132,10 @@ async fn call_method_async_does_not_block_executor_thread() {
         std::thread::sleep(Duration::from_millis(600));
         write_frame(
             &mut stream,
-            &ServerMessage::CallResult {
+            &TestServerMessage::CallResult {
                 id,
                 result: Ok(json!(true)),
-                snapshot: Some(empty_snapshot()),
+                snapshot: Some(json!(empty_snapshot())),
             },
         )
         .unwrap();
@@ -198,7 +200,7 @@ fn accept_subscribed_reader(
     ));
     write_frame(
         &mut stream,
-        &ServerMessage::Welcome {
+        &TestServerMessage::Welcome {
             saved_address: None,
             build: Some(peno_daemon::local::BUILD_ID.to_owned()),
         },
@@ -230,7 +232,7 @@ fn call_method_uses_unique_ids_skips_unrelated_replies_and_dedups_environment() 
         ));
         write_frame(
             &mut stream,
-            &ServerMessage::Welcome {
+            &TestServerMessage::Welcome {
                 saved_address: None,
                 build: Some(peno_daemon::local::BUILD_ID.to_owned()),
             },
@@ -251,19 +253,19 @@ fn call_method_uses_unique_ids_skips_unrelated_replies_and_dedups_environment() 
             ids.push(id);
             write_frame(
                 &mut stream,
-                &ServerMessage::CallResult {
+                &TestServerMessage::CallResult {
                     id: id.wrapping_add(10_000),
                     result: Ok(json!("unrelated")),
-                    snapshot: Some(empty_snapshot()),
+                    snapshot: Some(json!(empty_snapshot())),
                 },
             )
             .unwrap();
             write_frame(
                 &mut stream,
-                &ServerMessage::CallResult {
+                &TestServerMessage::CallResult {
                     id,
                     result: Ok(json!(index)),
-                    snapshot: Some(empty_snapshot()),
+                    snapshot: Some(json!(empty_snapshot())),
                 },
             )
             .unwrap();
@@ -337,7 +339,7 @@ fn subscription_reconnects_after_disconnect_and_reports_daemon_error() {
             http_proxy: "first-proxy".to_owned(),
             ..empty_snapshot()
         };
-        write_frame(&mut stream1, &ServerMessage::State { snapshot: first }).unwrap();
+        write_frame(&mut stream1, &TestServerMessage::State { snapshot: json!(first) }).unwrap();
         // Wait until the probe observed the first snapshot before disconnecting,
         // so the reconnect test cannot coalesce the two snapshots.
         drop_first_rx.recv().unwrap();
@@ -350,7 +352,7 @@ fn subscription_reconnects_after_disconnect_and_reports_daemon_error() {
             http_proxy: "second-proxy".to_owned(),
             ..empty_snapshot()
         };
-        write_frame(&mut stream2, &ServerMessage::State { snapshot: second }).unwrap();
+        write_frame(&mut stream2, &TestServerMessage::State { snapshot: json!(second) }).unwrap();
         hold_open_rx.recv().unwrap();
     });
 
@@ -685,7 +687,7 @@ fn spawn_fake_call_server(
                         }
                         if write_frame(
                             reader.get_mut(),
-                            &ServerMessage::Welcome {
+                            &TestServerMessage::Welcome {
                                 saved_address: None,
                                 build: Some(peno_daemon::local::BUILD_ID.to_owned()),
                             },
@@ -748,10 +750,10 @@ fn spawn_fake_call_server(
                                 let snapshot = shared.snapshot.lock().unwrap().clone();
                                 if write_frame(
                                     reader.get_mut(),
-                                    &ServerMessage::CallResult {
+                                    &TestServerMessage::CallResult {
                                         id,
                                         result,
-                                        snapshot: Some(snapshot),
+                                        snapshot: Some(json!(snapshot)),
                                     },
                                 )
                                 .is_err()

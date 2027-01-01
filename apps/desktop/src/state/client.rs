@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use nsh_core::prelude::*;
 use nsh_core::{DialogButton, DialogButtonStyle};
-use peno_daemon::local::ServerMessage;
+use peno_daemon_api::local::ServerMessage;
 use peno_daemon::quota::ProviderQuota;
 use peno_daemon::state::snapshot::{
     ItemSnapshot as DaemonItemSnapshot, SessionSnapshot as DaemonSessionSnapshot,
