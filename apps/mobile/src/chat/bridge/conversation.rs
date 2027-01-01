@@ -42,12 +42,6 @@ impl Conversation {
     }
 }
 
-/// Approval, permission, queue, attachment and voice notices.
-#[component]
-pub fn ConversationNotices() -> impl IntoElement {
-    chat().notices()
-}
-
 /// The attachment preview overlay.
 #[component]
 pub fn ConversationPreviews() -> impl IntoElement {
@@ -69,7 +63,6 @@ pub fn ConversationOptionsSheet() -> impl IntoElement {
 pub(crate) fn register(registry: &mut Registry) {
     registry
         .module::<Conversation>()
-        .register::<ConversationNotices>()
         .register::<ConversationPreviews>()
         .register::<ConversationAttachmentSheet>()
         .register::<ConversationOptionsSheet>();

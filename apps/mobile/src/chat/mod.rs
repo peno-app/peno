@@ -5,8 +5,10 @@ use crate::i18n::{
     resume_error, session_access,
 };
 #[cfg(test)]
+use crate::ui::ICON_CHEVRON_RIGHT;
+#[cfg(test)]
 use crate::ui::sessions::ICON_PLUS;
-use crate::ui::{ICON_CHEVRON_RIGHT, ICON_CLOSE, icon};
+use crate::ui::{ICON_CLOSE, icon};
 #[cfg(test)]
 use nsh_base::text_view::{MarkdownOptions, TextViewCodeAction};
 use nsh_base::{

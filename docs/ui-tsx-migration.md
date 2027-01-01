@@ -656,6 +656,12 @@ agent headings, user bubbles, Markdown `TextView` streaming with code panels/`Di
 and step disclosures, notices, model-switch dividers, copy actions and empty/loading states.
 Superseded Rust timeline rendering is gated `#[cfg(test)]` for the retained Rust layout tests.
 
+The **conversation notices** are now `apps/mobile/app/features/conversation/NoticesScreen.tsx` over
+`src/chat/bridge/notices.rs`: approval decisions, queued prompts and queue actions, permission
+notices, draft attachment strip and upload progress, file status, voice notices, error and
+read-only banners. Rust computes the localized DTOs and executes every command; the superseded Rust
+notice panels are gated `#[cfg(test)]` for retained Rust layout tests.
+
 ---
 
 ## 8. Testing and verification strategy

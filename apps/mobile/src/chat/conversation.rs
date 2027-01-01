@@ -3,12 +3,16 @@ use super::*;
 use crate::ui::feedback_ms as feedback;
 #[cfg(test)]
 use crate::ui::loading;
+#[cfg(test)]
 use crate::ui::{ICON_SHIELD_CHECK, process::chat_button};
 
+#[cfg(test)]
 const CLOCK: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 6v6l4 2"/></svg>"#;
+#[cfg(test)]
 const EYE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12Q12-4 22 12 12 28 2 12ZM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0"/></svg>"#;
 
 impl Chat {
+    #[cfg(test)]
     fn decision_button(self, decision: Decision) -> impl IntoElement {
         let (id, label, fill, ink) = match decision {
             Decision::AllowOnce => (
@@ -51,6 +55,7 @@ impl Chat {
             )
     }
 
+    #[cfg(test)]
     fn approval_panel(self) -> impl IntoElement {
         when(
             move || self.interaction.with(Option::is_some),
@@ -128,6 +133,7 @@ impl Chat {
         )
     }
 
+    #[cfg(test)]
     fn queued_action_button(
         self,
         id: String,
@@ -153,6 +159,7 @@ impl Chat {
             )
     }
 
+    #[cfg(test)]
     fn queued_panel(self) -> impl IntoElement {
         let manage = move || self.capabilities.with(|c| c.queue_actions);
         when(
@@ -337,6 +344,7 @@ impl Chat {
         )
     }
 
+    #[cfg(test)]
     fn read_only_panel(self) -> impl IntoElement {
         view()
             .test_id("chat-read-only")
@@ -366,6 +374,7 @@ impl Chat {
             )
     }
 
+    #[cfg(test)]
     fn permission_panel(self) -> impl IntoElement {
         let notice = computed(move || {
             self.controls.with(|c| {
@@ -863,6 +872,7 @@ impl Chat {
         )
     }
 
+    #[cfg(test)]
     fn file_status(self) -> impl IntoElement {
         when(
             move || {
@@ -891,6 +901,7 @@ impl Chat {
         )
     }
 
+    #[cfg(test)]
     pub(super) fn notices(self) -> impl IntoElement {
         // An unbounded approval command or queue must not push the editable field off screen.
         scroll()

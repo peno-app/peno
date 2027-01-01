@@ -126,6 +126,7 @@ fn tsx_timeline_renders_rows_disclosures_and_copy_actions() {
     app.press("Cached session").unwrap();
 
     app.wait_for("id:chat-timeline").unwrap();
+    app.wait_for("id:chat-notices").unwrap();
     app.wait_for("id:chat-offline-messages").unwrap();
     app.wait_for("id:chat-user-bubble").unwrap();
     app.wait_for("Project brief").unwrap();

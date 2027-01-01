@@ -241,6 +241,7 @@ impl Chat {
             ))
     }
 
+    #[cfg(test)]
     pub(super) fn attachment_strip(self) -> impl IntoElement {
         when(
             move || !self.attachments.with(Vec::is_empty),

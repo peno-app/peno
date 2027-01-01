@@ -55,14 +55,18 @@ pub struct TimelineIndex {
 
 #[derive(Debug, Clone, PartialEq, JsObject)]
 pub struct AttachmentCardView {
+    /// Stable attachment identifier.
+    pub id: String,
     /// File name.
     pub name: String,
     /// Formatted size.
     pub size: String,
     /// Image data URI, when there is a thumbnail.
     pub image: Option<String>,
-    /// Accessibility label.
+    /// Accessibility label of the preview card.
     pub label: String,
+    /// Accessibility label of the remove action, when a draft attachment.
+    pub remove_label: String,
 }
 
 #[derive(Debug, Clone, PartialEq, JsObject)]
@@ -520,10 +524,12 @@ fn row_view(chat: Chat, id: u64) -> TimelineRowView {
                     attachments: files
                         .iter()
                         .map(|file| AttachmentCardView {
+                            id: id.to_string(),
                             name: file.name.clone(),
                             size: file.size.clone(),
                             image: file.image.as_ref().map(|src| src.to_string()),
                             label: crate::i18n::attachment_action(&file.name, file.image.is_some()),
+                            remove_label: crate::i18n::remove_file(&file.name),
                         })
                         .collect(),
                     copy_text: text.clone(),

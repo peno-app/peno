@@ -374,6 +374,7 @@ impl Previews {
             }))
     }
 
+    #[cfg(test)]
     pub(super) fn card(self, file: AttachmentView, draft: bool) -> impl IntoElement {
         let label = crate::i18n::attachment_action(&file.name, file.image.is_some());
         let trigger = crate::ui::process::chat_button("chat-attachment-preview")

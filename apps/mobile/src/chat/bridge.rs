@@ -12,6 +12,7 @@ mod composer;
 mod conversation;
 mod devices;
 mod home;
+mod notices;
 mod pairing;
 mod timeline;
 
@@ -198,4 +199,5 @@ pub(crate) fn register(registry: &mut Registry) {
     conversation::register(registry);
     composer::register(registry);
     timeline::register(registry);
+    notices::register(registry);
 }

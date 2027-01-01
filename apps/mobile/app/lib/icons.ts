@@ -38,6 +38,8 @@ const PATHS = {
   file: "M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6",
   copy: "M8 8h12v12H8zM4 16V4h12",
   copyCheck: "M20 6 9 17l-5-5",
+  eye: "M2 12Q12-4 22 12 12 28 2 12ZM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0",
+  clock: "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 6v6l4 2",
 } as const;
 
 export type IconName = keyof typeof PATHS;
