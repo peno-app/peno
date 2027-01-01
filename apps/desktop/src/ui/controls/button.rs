@@ -15,7 +15,6 @@ use crate::i18n::tr;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ControlSize {
-    Xs,
     Sm,
     Md,
 }
@@ -23,7 +22,6 @@ pub(crate) enum ControlSize {
 impl ControlSize {
     pub(crate) const fn button_height(self) -> f32 {
         match self {
-            ControlSize::Xs => 24.0,
             ControlSize::Sm => 28.0,
             ControlSize::Md => 32.0,
         }
@@ -31,7 +29,6 @@ impl ControlSize {
 
     pub(crate) const fn button_padding_x(self) -> f32 {
         match self {
-            ControlSize::Xs => 8.0,
             ControlSize::Sm => 10.0,
             ControlSize::Md => 12.0,
         }
@@ -39,20 +36,19 @@ impl ControlSize {
 
     pub(crate) const fn radius(self) -> f32 {
         match self {
-            ControlSize::Xs | ControlSize::Sm | ControlSize::Md => RADIUS_SM,
+            ControlSize::Sm | ControlSize::Md => RADIUS_SM,
         }
     }
 
     pub(crate) const fn font_size(self) -> f32 {
         match self {
-            ControlSize::Xs | ControlSize::Sm => 12.0,
+            ControlSize::Sm => 12.0,
             ControlSize::Md => 13.0,
         }
     }
 
     pub(crate) const fn icon_side(self) -> f32 {
         match self {
-            ControlSize::Xs => 20.0,
             ControlSize::Sm => 24.0,
             ControlSize::Md => 28.0,
         }

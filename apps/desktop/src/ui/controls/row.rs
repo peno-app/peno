@@ -79,12 +79,11 @@ impl RowButton {
     pub(crate) fn into_element(mut self) -> impl IntoElement {
         let size = self.size;
         let (height, padding_x) = match size {
-            ControlSize::Xs => (24.0, 6.0),
             ControlSize::Sm => (28.0, 8.0),
             ControlSize::Md => (32.0, 8.0),
         };
         let radius = match size {
-            ControlSize::Xs | ControlSize::Sm => 6.0,
+            ControlSize::Sm => 6.0,
             ControlSize::Md => RADIUS_SM,
         };
         let label = self.label;

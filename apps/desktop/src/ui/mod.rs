@@ -183,27 +183,6 @@ fn with_active_session(
     }))
 }
 
-/// Controlled composer input area mounted by the TSX composer.
-#[component]
-pub fn ComposerInputArea(props: ComposerInputAreaProps) -> impl IntoElement {
-    let store = crate::bridge::store();
-    view().child(dynamic(move || {
-        let Some(session) = store.active_session() else {
-            return view().into_element();
-        };
-        untracked(|| {
-            composer::composer_input_area(store, session, props.children.into()).into_element()
-        })
-    }))
-}
-
-/// The props of [`ComposerInputArea`].
-#[derive(Debug, Clone, PartialEq, Props)]
-pub struct ComposerInputAreaProps {
-    /// The composer controls row inside the card, below the input.
-    pub children: Prop<Children>,
-}
-
 /// Workspace/branch/context status strip mounted by the TSX composer.
 #[component]
 pub fn ComposerStatusStrip() -> impl IntoElement {

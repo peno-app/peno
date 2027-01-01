@@ -7,9 +7,14 @@ use nsh_core::element::{computed, create_root, global};
 use nsh_core::prelude::*;
 
 use super::store;
+use crate::agent::events::AttachmentKind;
 use crate::i18n::{chinese, tr};
 use crate::state::composer as draft_model;
 use crate::state::skills;
+use crate::state::workspace_drop::{
+    FolderDropKind, FolderDropPreviewStyle, classify_folder_drop, folder_drop_preview_for,
+    handle_message_box_drop, message_box_drop_label,
+};
 use crate::state::{
     FollowUpBehavior, PendingPermission, PermissionDecision, PermissionKind, SendMode,
     SessionStatus, SettingsTab, Store,
@@ -127,6 +132,43 @@ pub struct AddMenuState {
     pub empty: Option<String>,
 }
 
+/// One attachment chip in the composer.
+#[derive(Debug, Clone, PartialEq, JsObject)]
+pub struct ComposerAttachment {
+    /// Attachment id.
+    pub id: u64,
+    /// File name.
+    pub name: String,
+    /// Localized size label.
+    pub size: String,
+    /// Image attachments can show a thumbnail.
+    pub image: bool,
+    /// Local preview path.
+    pub preview: Option<String>,
+}
+
+/// The inline `/` or `@` suggestion menu above the input.
+#[derive(Debug, Clone, PartialEq, JsObject)]
+pub struct TriggerMenuView {
+    /// Rows in order.
+    pub items: Vec<AddMenuItem>,
+    /// Empty-state message when a picker has no matches.
+    pub empty: Option<String>,
+    /// Highlighted row.
+    pub highlight: u32,
+}
+
+/// A file payload dropped or pasted into the composer.
+#[derive(Debug, Clone, PartialEq, JsObject)]
+pub struct DroppedFile {
+    /// File name.
+    pub name: String,
+    /// Media type.
+    pub mime: String,
+    /// Contents.
+    pub data: Vec<u8>,
+}
+
 #[derive(Debug, Clone, PartialEq, JsObject)]
 pub struct ComposerState {
     /// A session is active.
@@ -171,6 +213,18 @@ pub struct ComposerState {
     pub voice_notice: Option<String>,
     /// Microphone permission was denied.
     pub voice_permission_denied: bool,
+    /// Attached files and pasted images.
+    pub attachments: Vec<ComposerAttachment>,
+    /// Inline trigger suggestion menu.
+    pub trigger: Option<TriggerMenuView>,
+    /// Increments when the input should take focus and select `focus_caret`.
+    pub focus_generation: u32,
+    /// Caret (UTF-16) for the latest focus request.
+    pub focus_caret: u32,
+    /// Files are being dragged over the message box.
+    pub drop_active: bool,
+    /// Folder drop preview label on the message box.
+    pub drop_label: Option<String>,
 }
 
 impl ComposerState {
@@ -197,6 +251,12 @@ impl ComposerState {
             voice_listening: false,
             voice_notice: None,
             voice_permission_denied: false,
+            attachments: Vec::new(),
+            trigger: None,
+            focus_generation: 0,
+            focus_caret: 0,
+            drop_active: false,
+            drop_label: None,
         }
     }
 }
@@ -207,7 +267,7 @@ struct ComposerSignals {
     picker_open: Signal<bool>,
     highlight: Signal<usize>,
     dismissed: Signal<bool>,
-    input_ref: ElementRef,
+    drag_active: Signal<bool>,
     add_open: Signal<bool>,
     add_page: Signal<String>,
     add_query: Signal<String>,
@@ -223,7 +283,7 @@ fn signals() -> ComposerSignals {
         picker_open: signal(false),
         highlight: signal(0),
         dismissed: signal(false),
-        input_ref: element_ref(),
+        drag_active: signal(false),
         add_open: signal(false),
         add_page: signal(String::from("root")),
         add_query: signal(String::new()),
@@ -246,10 +306,6 @@ pub fn highlight_signal() -> Signal<usize> {
 
 pub fn dismissed_signal() -> Signal<bool> {
     signals().dismissed
-}
-
-pub fn input_ref() -> ElementRef {
-    signals().input_ref
 }
 
 fn send_action(store: Store) -> &'static str {
@@ -651,6 +707,156 @@ fn pick_add_attachments(store: Store) {
     });
 }
 
+fn message_box_folder_kind(store: Store) -> Option<FolderDropKind> {
+    store
+        .folder_drop_preview_signal()
+        .get()
+        .and_then(|preview| {
+            if preview.style == FolderDropPreviewStyle::MessageBox {
+                Some(preview.kind)
+            } else {
+                None
+            }
+        })
+}
+
+fn attachment_views(session: crate::state::SessionModel) -> Vec<ComposerAttachment> {
+    session.draft.with(|draft| {
+        draft
+            .attachments
+            .iter()
+            .map(|attachment| ComposerAttachment {
+                id: attachment.id,
+                name: attachment.name.clone(),
+                size: draft_model::format_size(attachment.size),
+                image: attachment.kind == AttachmentKind::Image,
+                preview: attachment.preview_uri(),
+            })
+            .collect()
+    })
+}
+
+fn trigger_menu_state(
+    store: Store,
+    session: crate::state::SessionModel,
+    signals: &ComposerSignals,
+) -> Option<TriggerMenuView> {
+    use crate::ui::composer::suggestions::{Suggestion, suggestion_items};
+    if signals.dismissed.get() {
+        return None;
+    }
+    let draft = session.draft.get();
+    let trigger = draft_model::detect_trigger(&draft.text, draft.caret)?;
+    let provider = session.meta.with(|meta| meta.provider);
+    let items = suggestion_items(store, session, &trigger);
+    if items.is_empty() {
+        let show_empty = match trigger.kind {
+            draft_model::TriggerKind::Slash => !trigger.query.is_empty(),
+            draft_model::TriggerKind::Skill => {
+                provider == crate::agent::provider::ProviderKind::Codex && !trigger.query.is_empty()
+            }
+            draft_model::TriggerKind::Mention => false,
+        };
+        if !show_empty {
+            return None;
+        }
+        let message = if trigger.kind == draft_model::TriggerKind::Skill {
+            tr("No matching skills", "没有匹配的技能")
+        } else {
+            tr("No matching commands", "没有匹配的命令")
+        };
+        return Some(TriggerMenuView {
+            items: Vec::new(),
+            empty: Some(message.to_owned()),
+            highlight: 0,
+        });
+    }
+    let grouped = trigger.kind != draft_model::TriggerKind::Mention;
+    let mut last_group: Option<String> = None;
+    let mut rows = Vec::new();
+    for item in &items {
+        let (label, detail) = match item {
+            Suggestion::Mention(path) => (draft_model::format_mention(path), String::new()),
+            Suggestion::Command {
+                name,
+                description,
+                local,
+            } => (
+                format!("/{name}"),
+                if *local {
+                    format!("{description} · {}", tr("local", "本地"))
+                } else {
+                    description.clone()
+                },
+            ),
+            Suggestion::Skill { name, description } => {
+                (skills::skill_token(provider, name), description.clone())
+            }
+        };
+        let (group, group_label) = if grouped {
+            match item.group() {
+                Some(group) => {
+                    let key = group.key().to_owned();
+                    let group_label = if last_group.as_deref() == Some(key.as_str()) {
+                        None
+                    } else {
+                        let (en, zh) = group.label();
+                        last_group = Some(key.clone());
+                        Some(tr(en, zh).to_owned())
+                    };
+                    (Some(key), group_label)
+                }
+                None => (None, None),
+            }
+        } else {
+            (None, None)
+        };
+        rows.push(AddMenuItem {
+            label,
+            detail,
+            group,
+            group_label,
+            skill: matches!(item, Suggestion::Skill { .. }),
+        });
+    }
+    let highlight = signals.highlight.get().min(rows.len() - 1) as u32;
+    Some(TriggerMenuView {
+        items: rows,
+        empty: None,
+        highlight,
+    })
+}
+
+fn apply_draft_text(store: Store, session: crate::state::SessionModel, text: String) {
+    let voice = store.voice_control();
+    if voice.active.get_untracked() && text != session.draft.get_untracked().text {
+        let caret = text.encode_utf16().count() as u32;
+        voice.on_manual_edit(&text, caret);
+    }
+    session.draft.update(|draft| {
+        let old_len = draft.text.encode_utf16().count() as u32;
+        let new_len = text.encode_utf16().count() as u32;
+        let was_at_end = draft.caret >= old_len;
+        draft.text = text.clone();
+        if was_at_end && new_len >= old_len {
+            draft.caret = new_len;
+        } else {
+            draft.caret = draft.caret.min(new_len);
+        }
+        let leading = crate::state::composer::leading_token(&draft.text).to_owned();
+        if draft
+            .picked_skill
+            .as_deref()
+            .is_some_and(|token| token != leading)
+        {
+            draft.picked_skill = None;
+        }
+    });
+    signals().dismissed.set(false);
+    signals().highlight.set(0);
+    signals().notice.set(None);
+}
+
 /// Composer shell state and commands.
 #[module]
 pub struct Composer;
@@ -743,39 +949,34 @@ impl Composer {
                 voice_listening: store.voice_control().listening.get(),
                 voice_notice: store.voice_control().notice.get(),
                 voice_permission_denied: store.voice_control().permission_denied.get(),
+                attachments: attachment_views(session),
+                trigger: trigger_menu_state(store, session, &signals),
+                focus_generation: store
+                    .composer_focus_request_signal()
+                    .get()
+                    .map(|(generation, _)| generation as u32)
+                    .unwrap_or(0),
+                focus_caret: store
+                    .composer_focus_request_signal()
+                    .get()
+                    .map(|(_, caret)| caret)
+                    .unwrap_or(0),
+                drop_active: signals.drag_active.get(),
+                drop_label: message_box_folder_kind(store)
+                    .map(|kind| message_box_drop_label(&kind)),
             }
         })
     }
 
     /// Replaces the draft text and caret, preserving suggestion state.
     pub fn set_draft(text: String, _cx: &mut ModuleCx) {
-        with_session(|store, session| {
-            let voice = store.voice_control();
-            if voice.active.get_untracked() && text != session.draft.get_untracked().text {
-                let caret = text.encode_utf16().count() as u32;
-                voice.on_manual_edit(&text, caret);
-            }
-            session.draft.update(|draft| {
-                let old_len = draft.text.encode_utf16().count() as u32;
-                let new_len = text.encode_utf16().count() as u32;
-                let was_at_end = draft.caret >= old_len;
-                draft.text = text.clone();
-                if was_at_end && new_len >= old_len {
-                    draft.caret = new_len;
-                } else {
-                    draft.caret = draft.caret.min(new_len);
-                }
-                let leading = crate::state::composer::leading_token(&draft.text).to_owned();
-                if draft
-                    .picked_skill
-                    .as_deref()
-                    .is_some_and(|token| token != leading)
-                {
-                    draft.picked_skill = None;
-                }
-            });
-            signals().notice.set(None);
-        });
+        with_session(|store, session| apply_draft_text(store, session, text));
+    }
+
+    /// Replaces the draft text and submits it in one step.
+    pub fn submit_text(text: String, _cx: &mut ModuleCx) {
+        with_session(|store, session| apply_draft_text(store, session, text));
+        crate::ui::composer::submit_from_tsx();
     }
 
     /// Updates the caret position after a selection change.
@@ -785,6 +986,7 @@ impl Composer {
                 let len = draft.text.encode_utf16().count() as u32;
                 draft.caret = caret.min(len);
             });
+            signals().highlight.set(0);
         });
     }
 
@@ -926,20 +1128,272 @@ impl Composer {
             return;
         };
         let provider = session.meta.with(|meta| meta.provider);
-        crate::ui::composer::suggestions::apply_add_suggestion(
-            session.draft,
-            provider,
-            item,
-            signals.input_ref,
-        );
+        crate::ui::composer::suggestions::apply_add_suggestion(session.draft, provider, item);
         signals.add_open.set(false);
-        let input_ref = signals.input_ref;
         store.owner_handle().run(|| {
             spawn(async move {
                 next_frame().await;
-                input_ref.focus();
+                store.request_composer_focus(session.draft.with(|draft| draft.caret));
             });
         });
+    }
+
+    /// Moves the inline trigger suggestion highlight up or down.
+    pub fn move_trigger(down: bool, _cx: &mut ModuleCx) {
+        let store = store();
+        let signals = signals();
+        let Some(session) = store.active_session() else {
+            return;
+        };
+        let Some(menu) = trigger_menu_state(store, session, &signals) else {
+            return;
+        };
+        let count = menu.items.len();
+        if count == 0 {
+            return;
+        }
+        signals.highlight.update(|index| {
+            let current = (*index).min(count - 1);
+            *index = if down {
+                (current + 1) % count
+            } else if current == 0 {
+                count - 1
+            } else {
+                current - 1
+            };
+        });
+    }
+
+    /// Applies the indexed inline trigger suggestion to the draft.
+    pub fn pick_trigger(index: u32, _cx: &mut ModuleCx) {
+        let store = store();
+        let signals = signals();
+        let Some(session) = store.active_session() else {
+            return;
+        };
+        let draft = session.draft.get_untracked();
+        let Some(trigger) = draft_model::detect_trigger(&draft.text, draft.caret) else {
+            return;
+        };
+        let items = crate::ui::composer::suggestions::suggestion_items(store, session, &trigger);
+        let Some(item) = items.get(index as usize).cloned() else {
+            return;
+        };
+        let provider = session.meta.with(|meta| meta.provider);
+        crate::ui::composer::suggestions::apply_selected_suggestion(
+            session.draft,
+            provider,
+            &item,
+            &trigger,
+        );
+        signals.dismissed.set(false);
+    }
+
+    /// Hides the inline suggestion menu until the draft changes.
+    pub fn dismiss_trigger(_cx: &mut ModuleCx) {
+        signals().dismissed.set(true);
+    }
+
+    /// Submits the draft with the follow-up mode opposite the preference.
+    pub fn submit_opposite_mode(_cx: &mut ModuleCx) {
+        let store = store();
+        let Some(session) = store.active_session() else {
+            return;
+        };
+        if session.meta.with(|meta| meta.status) == SessionStatus::Idle
+            || session.draft.with(draft_model::ComposerDraft::is_empty)
+        {
+            return;
+        }
+        let mode = match store.follow_up_behavior_signal().get_untracked() {
+            FollowUpBehavior::Queue => SendMode::Steer,
+            FollowUpBehavior::Steer => SendMode::Queue,
+        };
+        crate::ui::composer::submit_mode_from_tsx(Some(mode));
+    }
+
+    /// Promotes the first queued follow-up to steer the running turn.
+    pub fn promote_first_queued(_cx: &mut ModuleCx) {
+        let store = store();
+        let Some(session) = store.active_session() else {
+            return;
+        };
+        if !session.draft.with(draft_model::ComposerDraft::is_empty)
+            || session.meta.with(|meta| meta.status) == SessionStatus::Idle
+            || !session.can_steer.get_untracked()
+        {
+            return;
+        }
+        let Some(id) = session
+            .queue
+            .with(|items| items.first().map(|item| item.id))
+        else {
+            return;
+        };
+        let notice = signals().notice;
+        store.owner_handle().run(|| {
+            spawn(async move {
+                let outcome = store.promote_queued(session.id, id).await;
+                notice.try_set(outcome_notice(&outcome));
+            });
+        });
+    }
+
+    /// Removes one attachment from the draft.
+    pub fn remove_attachment(id: u64, _cx: &mut ModuleCx) {
+        with_session(|_store, session| {
+            session.draft.update(|draft| draft.remove_attachment(id));
+        });
+    }
+
+    /// Opens an image attachment in the full-window viewer.
+    pub fn preview_attachment(id: u64, _cx: &mut ModuleCx) {
+        let store = store();
+        let Some(session) = store.active_session() else {
+            return;
+        };
+        let draft = session.draft.get_untracked();
+        if let Some(attachment) = draft.attachments.iter().find(|item| item.id == id)
+            && let Some(uri) = attachment.preview_uri()
+        {
+            store.open_image_preview(uri, attachment.name.clone());
+        }
+    }
+
+    /// Handles files dragged over the message box.
+    pub fn drag_enter(uris: Vec<String>, links: Vec<String>, _cx: &mut ModuleCx) {
+        let store = store();
+        let signals = signals();
+        let kind = classify_folder_drop(&uris, &links, false);
+        if store.folder_drop_blocked() {
+            signals.drag_active.set(false);
+            store.clear_folder_drop_preview();
+        } else if matches!(
+            kind,
+            FolderDropKind::Workspace(_) | FolderDropKind::MultipleDirs | FolderDropKind::Mixed
+        ) {
+            signals.drag_active.set(false);
+            store.set_folder_drop_preview(folder_drop_preview_for(
+                kind,
+                FolderDropPreviewStyle::MessageBox,
+            ));
+        } else {
+            store.set_folder_drop_preview(None);
+            signals.drag_active.set(true);
+        }
+    }
+
+    /// Handles the drag leaving the message box.
+    pub fn drag_leave(_cx: &mut ModuleCx) {
+        signals().drag_active.set(false);
+        store().schedule_folder_drop_leave();
+    }
+
+    /// Handles files dropped on the message box.
+    pub fn drop_files(
+        uris: Vec<String>,
+        links: Vec<String>,
+        has_files: bool,
+        files: Vec<DroppedFile>,
+        too_large: Vec<String>,
+        _cx: &mut ModuleCx,
+    ) {
+        let store = store();
+        let signals = signals();
+        signals.drag_active.set(false);
+        store.clear_folder_drop_preview();
+        if store.folder_drop_blocked() {
+            return;
+        }
+        let kind = classify_folder_drop(&uris, &links, has_files || !files.is_empty());
+        if matches!(
+            kind,
+            FolderDropKind::Workspace(_) | FolderDropKind::MultipleDirs | FolderDropKind::Mixed
+        ) {
+            handle_message_box_drop(store, kind);
+            return;
+        }
+        let Some(session) = store.active_session() else {
+            return;
+        };
+        let workspace = store
+            .active_workspace()
+            .map(|workspace| PathBuf::from(workspace.path.get_untracked().as_ref()))
+            .unwrap_or_default();
+        let mut errors = Vec::new();
+        session.draft.update(|draft| {
+            for uri in &uris {
+                if let Err(error) = draft_model::add_uri(draft, &workspace, uri) {
+                    errors.push(error);
+                }
+            }
+            for file in &files {
+                if let Err(error) =
+                    draft_model::add_bytes(draft, &file.name, &file.mime, file.data.clone())
+                {
+                    errors.push(error);
+                }
+            }
+            for name in &too_large {
+                errors.push(if chinese() {
+                    format!("{name} 过大，无法附加。")
+                } else {
+                    format!("{name} is too large to attach.")
+                });
+            }
+            if !links.is_empty() {
+                errors.push(tr(
+                    "Links can't be attached; drop local files instead.",
+                    "无法附加链接，请改为拖入本地文件。",
+                ));
+            }
+        });
+        if !errors.is_empty() {
+            signals.notice.set(Some(errors.join(" ")));
+        }
+    }
+
+    /// Adds pasted files and paths to the draft.
+    pub fn paste_files(
+        uris: Vec<String>,
+        too_large: Vec<String>,
+        files: Vec<DroppedFile>,
+        _cx: &mut ModuleCx,
+    ) {
+        let store = store();
+        let signals = signals();
+        let Some(session) = store.active_session() else {
+            return;
+        };
+        let workspace = store
+            .active_workspace()
+            .map(|workspace| PathBuf::from(workspace.path.get_untracked().as_ref()))
+            .unwrap_or_default();
+        let mut errors = Vec::new();
+        session.draft.update(|draft| {
+            for uri in &uris {
+                if let Err(error) = draft_model::add_uri(draft, &workspace, uri) {
+                    errors.push(error);
+                }
+            }
+            for file in &files {
+                if let Err(error) =
+                    draft_model::add_bytes(draft, &file.name, &file.mime, file.data.clone())
+                {
+                    errors.push(error);
+                }
+            }
+            for name in &too_large {
+                errors.push(if chinese() {
+                    format!("{name} 过大，无法附加。")
+                } else {
+                    format!("{name} is too large to attach.")
+                });
+            }
+        });
+        if !errors.is_empty() {
+            signals.notice.set(Some(errors.join(" ")));
+        }
     }
 
     /// Opens Settings on the Agents tab from the read-only card.
@@ -975,10 +1429,12 @@ impl Composer {
 
     /// Starts or finishes desktop voice input.
     pub fn toggle_voice(_cx: &mut ModuleCx) {
-        with_session(|store, session| {
-            let input_ref = signals().input_ref;
-            store.voice_control().toggle(store, session, input_ref);
-        });
+        with_session(|store, session| store.voice_control().toggle(store, session));
+    }
+
+    /// Cancels active voice input and restores the pre-recording draft.
+    pub fn cancel_voice(_cx: &mut ModuleCx) {
+        with_session(|store, session| store.voice_control().cancel(store, session));
     }
 
     /// Dismisses the voice notice banner.

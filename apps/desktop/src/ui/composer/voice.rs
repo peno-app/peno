@@ -43,7 +43,7 @@ impl VoiceControl {
         }
     }
 
-    pub fn toggle(self, store: Store, session: SessionModel, input_ref: ElementRef) {
+    pub fn toggle(self, store: Store, session: SessionModel) {
         if self.active.get_untracked() {
             self.finish();
             return;
@@ -66,7 +66,7 @@ impl VoiceControl {
         };
         self.active.set(true);
         self.listening.set(false);
-        input_ref.focus();
+        store.request_composer_focus(byte_caret);
 
         let draft_sig = session.draft;
         let mut request = SpeechRequest::default();
@@ -114,7 +114,7 @@ impl VoiceControl {
                                 draft.text = full;
                                 draft.caret = caret;
                             });
-                            input_ref.set_selection(caret, caret);
+                            store.request_composer_focus(caret);
                         }
                         SpeechEvent::End { error } => {
                             let had_session_text = !draft_sig.get_untracked().text.is_empty();
@@ -125,7 +125,7 @@ impl VoiceControl {
                                     let original = self.original.with(|v| v.clone());
                                     let caret = self.caret.with(|v| *v);
                                     draft_sig.set(original);
-                                    input_ref.set_selection(caret, caret);
+                                    store.request_composer_focus(caret);
                                 }
                                 if kind != "no-speech" || !had_session_text {
                                     self.permission_denied.set(kind == "not-allowed");
@@ -185,7 +185,7 @@ impl VoiceControl {
         }
     }
 
-    pub fn cancel(self, session: SessionModel, input_ref: ElementRef) {
+    pub fn cancel(self, store: Store, session: SessionModel) {
         if !self.active.get_untracked() {
             return;
         }
@@ -193,8 +193,7 @@ impl VoiceControl {
         let caret = original.caret;
         self.stop_internal();
         session.draft.set(original);
-        input_ref.set_selection(caret, caret);
-        input_ref.focus();
+        store.request_composer_focus(caret);
     }
 
     pub fn stop_internal(&self) {

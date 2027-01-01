@@ -39,27 +39,6 @@ impl SuggestionGroup {
     }
 }
 
-pub(crate) const SUGGESTION_GROUP_HEIGHT: f32 = 20.0;
-
-pub(crate) fn suggestion_group_heading(
-    group: SuggestionGroup,
-    prefix: &'static str,
-) -> impl IntoElement {
-    let (label_en, label_zh) = group.label();
-    let label = tr(label_en, label_zh);
-    view()
-        .test_id(&format!("{prefix}-group-{}", group.key()))
-        .h(px(SUGGESTION_GROUP_HEIGHT))
-        .items_center()
-        .px(px(8.0))
-        .child(
-            text(label)
-                .text_size(px(10.5))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(move || theme().muted_foreground),
-        )
-}
-
 impl Suggestion {
     pub(crate) fn group(&self) -> Option<SuggestionGroup> {
         match self {
@@ -275,7 +254,6 @@ fn apply_suggestion(
     trigger: &Trigger,
     replacement: &str,
     picked_skill: Option<&str>,
-    input_ref: ElementRef,
 ) {
     let draft = draft_sig.get();
     let (text, caret) = draft_model::apply_trigger(&draft.text, trigger, replacement);
@@ -289,8 +267,7 @@ fn apply_suggestion(
             None => previous.filter(|token| token == &leading),
         };
     });
-    input_ref.set_selection(caret, caret);
-    input_ref.focus();
+    crate::bridge::store().request_composer_focus(caret);
 }
 
 pub(crate) fn apply_selected_suggestion(
@@ -298,25 +275,17 @@ pub(crate) fn apply_selected_suggestion(
     provider: ProviderKind,
     selected: &Suggestion,
     trigger: &Trigger,
-    input_ref: ElementRef,
 ) {
     let draft = draft_sig.get();
     let replacement = selected.replacement(provider);
     let picked = picked_skill_token(selected, provider, &draft.text, trigger);
-    apply_suggestion(
-        draft_sig,
-        trigger,
-        &replacement,
-        picked.as_deref(),
-        input_ref,
-    );
+    apply_suggestion(draft_sig, trigger, &replacement, picked.as_deref());
 }
 
 pub(crate) fn apply_add_suggestion(
     draft_sig: Signal<ComposerDraft>,
     provider: ProviderKind,
     selected: &Suggestion,
-    input_ref: ElementRef,
 ) {
     if matches!(selected, Suggestion::Mention(_)) {
         return;
@@ -333,6 +302,5 @@ pub(crate) fn apply_add_suggestion(
         draft.caret = caret;
         draft.picked_skill = picked;
     });
-    input_ref.set_selection(caret, caret);
-    input_ref.focus();
+    crate::bridge::store().request_composer_focus(caret);
 }

@@ -2,44 +2,32 @@
 //! selectors, send/stop controls and the workspace status strip (workspace
 //! name and Git branch on the left, context usage on the right).
 
-mod attachments;
 mod status;
 pub(crate) mod suggestions;
 pub(crate) mod voice;
 
-use attachments::{attachment_strip, trigger_menu};
 use status::status_strip;
 
 use crate::bridge::store;
 
-use std::path::PathBuf;
 use std::time::Duration;
 
 use nsh_base::theme;
 use nsh_base::tooltip;
 use nsh_base::{PopoverEvent, button, popover};
-use nsh_core::AccessibilityValue;
-use nsh_core::LiveRegion;
 use nsh_core::element::{ImageSrc, input, svg};
-use nsh_core::keymap::{OverFocused, When};
-use nsh_core::picker::PickedStatus;
 use nsh_core::prelude::*;
 
-use crate::agent::events::AttachmentKind;
 use crate::agent::provider::ProviderKind;
 use crate::i18n::{chinese, tr};
 use crate::state::composer::{
-    self as draft_model, Attachment, ComposerDraft, LOCAL_COMMANDS, Trigger, TriggerKind,
+    self as draft_model, ComposerDraft, LOCAL_COMMANDS, Trigger, TriggerKind,
 };
 use crate::state::skills;
-use crate::state::workspace_drop::{
-    FolderDropKind, FolderDropPreviewStyle, classify_folder_drop, folder_drop_preview_for,
-    handle_message_box_drop, message_box_drop_label,
-};
 use crate::state::{
-    BranchBlocker, BranchChoices, BranchRow, BranchSwitchError, BranchTarget, FollowUpBehavior,
-    GitCheckout, GitOperation, SendMode, SessionMeta, SessionModel, SessionStats, SessionStatus,
-    Store, WorkspaceModel, WorktreeStatus, branch_choices,
+    BranchBlocker, BranchChoices, BranchRow, BranchSwitchError, BranchTarget, GitCheckout,
+    GitOperation, SendMode, SessionMeta, SessionModel, SessionStats, Store, WorkspaceModel,
+    WorktreeStatus, branch_choices,
 };
 use crate::ui::controls::{
     Button, ControlSize, IconButton, IconButtonTone, RowButton, control_icon,
@@ -54,22 +42,10 @@ const COMMIT_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" 
 pub(super) const CHECK_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>"#;
 pub(super) const COPY_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>"#;
 const CHEVRON_DOWN_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>"#;
-const SKILL_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z"/><path d="M12 22V12"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="m7.5 4.27 9 5.15"/></svg>"#;
 pub(super) const PLUS_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M12 5v14"/></svg>"#;
-pub(super) const FILE_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/></svg>"#;
 
 const BOLT_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M14 2 4 14h7l-1 8 10-12h-7Z"/></svg>"#;
 const SEARCH_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5"/></svg>"#;
-const INPUT_PAD_X: f32 = 21.0;
-const INPUT_PAD_TOP: f32 = 18.0;
-const INPUT_PAD_BOTTOM: f32 = 20.0;
-
-fn icon(markup: &str) -> impl IntoElement {
-    svg(ImageSrc::svg_markup(markup))
-        .flex_none()
-        .w(px(14.0))
-        .h(px(14.0))
-}
 
 /// Workspace/branch/context status strip, mounted by the TSX composer shell.
 pub fn composer_status_strip() -> impl IntoElement {
@@ -97,7 +73,6 @@ pub fn submit_from_tsx() {
         crate::bridge::composer::picker_open_signal(),
         crate::bridge::composer::highlight_signal(),
         crate::bridge::composer::dismissed_signal(),
-        crate::bridge::composer::input_ref(),
         crate::bridge::composer::notice_signal(),
     );
 }
@@ -115,22 +90,11 @@ pub fn submit_mode_from_tsx(mode: Option<SendMode>) {
         crate::bridge::composer::picker_open_signal(),
         crate::bridge::composer::highlight_signal(),
         crate::bridge::composer::dismissed_signal(),
-        crate::bridge::composer::input_ref(),
         crate::bridge::composer::notice_signal(),
     );
 }
 
-use suggestions::{
-    SUGGESTION_GROUP_HEIGHT, Suggestion, SuggestionGroup, apply_selected_suggestion,
-    suggestion_group_heading, suggestion_items,
-};
-fn active_workspace_path(store: Store) -> PathBuf {
-    store
-        .active_workspace()
-        .map(|workspace| PathBuf::from(workspace.path.get_untracked().as_ref()))
-        .unwrap_or_default()
-}
-
+use suggestions::{Suggestion, apply_selected_suggestion, suggestion_items};
 #[allow(clippy::too_many_arguments)]
 fn submit_with_signals(
     store: Store,
@@ -139,7 +103,6 @@ fn submit_with_signals(
     config_open: Signal<bool>,
     highlight: Signal<usize>,
     dismissed: Signal<bool>,
-    input_ref: ElementRef,
     notice: Signal<Option<String>>,
 ) {
     let draft_sig = session.draft;
@@ -178,13 +141,13 @@ fn submit_with_signals(
                     });
                     store.ensure_models_loaded(session.id);
                     config_open.set(true);
-                    input_ref.focus();
+                    store.request_composer_focus(0);
                     return;
                 }
                 submit_draft_with_mode(store, session, notice, mode);
                 return;
             }
-            apply_selected_suggestion(session.draft, provider, selected, &trigger, input_ref);
+            apply_selected_suggestion(session.draft, provider, selected, &trigger);
             return;
         }
     }
@@ -204,7 +167,7 @@ fn submit_with_signals(
         });
         store.ensure_models_loaded(session.id);
         config_open.set(true);
-        input_ref.focus();
+        store.request_composer_focus(0);
         return;
     }
     submit_draft_with_mode(store, session, notice, mode);
@@ -228,420 +191,4 @@ fn submit_draft_with_mode(
             notice.try_set(crate::bridge::composer::outcome_notice(&outcome));
         });
     });
-}
-
-fn message_box_folder_kind(store: Store) -> Option<FolderDropKind> {
-    store
-        .folder_drop_preview_signal()
-        .get()
-        .and_then(|preview| {
-            if preview.style == FolderDropPreviewStyle::MessageBox {
-                Some(preview.kind)
-            } else {
-                None
-            }
-        })
-}
-
-/// Input area with attachments, the controlled input, suggestion menu and
-/// file drop handling, mounted inside the TSX composer card.
-pub fn composer_input_area(
-    store: Store,
-    session: SessionModel,
-    children: Children,
-) -> impl IntoElement {
-    cleanup(move || store.flush_draft_sync(session.id));
-    effect(move || {
-        let _ = session.draft.get();
-        store.sync_draft_title(session.id);
-    });
-    let notice = crate::bridge::composer::notice_signal();
-    let draft_sig = session.draft;
-    let height = signal(px(0.0));
-    let highlight = crate::bridge::composer::highlight_signal();
-    let dismissed = crate::bridge::composer::dismissed_signal();
-    let drag_active = signal(false);
-    let input_ref = crate::bridge::composer::input_ref();
-    let last_focus_request = std::rc::Rc::new(std::cell::Cell::new(0_u64));
-    effect(move || {
-        if let Some((generation, caret)) = store.composer_focus_request_signal().get()
-            && last_focus_request.get() != generation
-        {
-            last_focus_request.set(generation);
-            input_ref.set_selection(caret, caret);
-            input_ref.focus();
-        }
-    });
-    let card_ref = element_ref();
-    let voice = store.voice_control();
-    cleanup(move || voice.stop_internal());
-    effect(move || {
-        if voice.active.get() {
-            on_key_with(
-                "escape",
-                KeyOptions {
-                    when: When::Always,
-                    repeat: false,
-                    for_focus: true,
-                    ..Default::default()
-                },
-                move |_| voice.cancel(session, input_ref),
-            );
-        }
-    });
-    on_key_with(
-        "mod+enter",
-        KeyOptions {
-            when: When::Always,
-            for_focus: true,
-            over_focused: OverFocused::Always,
-            ..Default::default()
-        },
-        move |_| {
-            if session.meta.with(|meta| meta.status) == SessionStatus::Idle
-                || session.draft.with(ComposerDraft::is_empty)
-            {
-                return;
-            }
-            let mode = match store.follow_up_behavior_signal().get_untracked() {
-                FollowUpBehavior::Queue => SendMode::Steer,
-                FollowUpBehavior::Steer => SendMode::Queue,
-            };
-            submit_draft_with_mode(store, session, notice, Some(mode));
-        },
-    );
-    on_key_with(
-        "mod+shift+enter",
-        KeyOptions {
-            when: When::Always,
-            for_focus: true,
-            over_focused: OverFocused::Always,
-            ..Default::default()
-        },
-        move |_| {
-            if !session.draft.with(ComposerDraft::is_empty)
-                || session.meta.with(|meta| meta.status == SessionStatus::Idle)
-                || !session.can_steer.get_untracked()
-            {
-                return;
-            }
-            let Some(id) = session
-                .queue
-                .with(|items| items.first().map(|item| item.id))
-            else {
-                return;
-            };
-            spawn(async move {
-                let outcome = store.promote_queued(session.id, id).await;
-                notice.try_set(crate::bridge::composer::outcome_notice(&outcome));
-            });
-        },
-    );
-    view()
-        .test_id("composer-card")
-        .element_ref(&card_ref)
-        .w_full()
-        .rounded(px(20.0))
-        .border_curve(BorderCurve::Continuous)
-        .border_1()
-        .transition_colors()
-        .duration(move || if reduce_motion() { 0.0_f32 } else { 180.0_f32 })
-        .ease_out()
-        .border_color(move || {
-            if drag_active.get() || message_box_folder_kind(store).is_some() {
-                crate::ui::theme::brand_accent()
-            } else if voice.active.get() {
-                crate::ui::theme::brand_accent().opacity(0.55)
-            } else {
-                theme().input.opacity(0.85)
-            }
-        })
-        .focus_within(|s| {
-            s.outline(px(1.5))
-                .outline_offset(px(2.0))
-                .outline_color(move || theme().ring)
-        })
-        .bg(move || theme().card)
-        .flex_col()
-        .on_file_drag_enter(move |event: &FileDragEvent| {
-            let kind = classify_folder_drop(&event.uris, &event.links, false);
-            if store.folder_drop_blocked() {
-                drag_active.set(false);
-                store.clear_folder_drop_preview();
-            } else if matches!(
-                kind,
-                FolderDropKind::Workspace(_) | FolderDropKind::MultipleDirs | FolderDropKind::Mixed
-            ) {
-                drag_active.set(false);
-                store.set_folder_drop_preview(folder_drop_preview_for(
-                    kind,
-                    FolderDropPreviewStyle::MessageBox,
-                ));
-            } else {
-                store.set_folder_drop_preview(None);
-                drag_active.set(true);
-            }
-        })
-        .on_file_drag_leave(move || {
-            drag_active.set(false);
-            store.schedule_folder_drop_leave();
-        })
-        .on_file_drop(move |event: &FileDropEvent| {
-            drag_active.set(false);
-            store.clear_folder_drop_preview();
-            if store.folder_drop_blocked() {
-                return;
-            }
-            let kind = classify_folder_drop(&event.uris, &event.links, !event.files.is_empty());
-            if matches!(
-                kind,
-                FolderDropKind::Workspace(_) | FolderDropKind::MultipleDirs | FolderDropKind::Mixed
-            ) {
-                handle_message_box_drop(store, kind);
-                return;
-            }
-            let workspace = active_workspace_path(store);
-            let mut errors = Vec::new();
-            draft_sig.update(|draft| {
-                for uri in &event.uris {
-                    if let Err(error) = draft_model::add_uri(draft, &workspace, uri) {
-                        errors.push(error);
-                    }
-                }
-                for file in &event.files {
-                    if file.status == PickedStatus::TooLarge
-                        || (file.data.bytes().is_empty() && file.len > 0)
-                    {
-                        errors.push(format!("{} is too large to attach.", file.name));
-                        continue;
-                    }
-                    if let Err(error) = draft_model::add_bytes(
-                        draft,
-                        &file.name,
-                        &file.mime,
-                        file.data.bytes().to_vec(),
-                    ) {
-                        errors.push(error);
-                    }
-                }
-                if !event.links.is_empty() {
-                    errors.push(tr(
-                        "Links can't be attached; drop local files instead.",
-                        "无法附加链接，请改为拖入本地文件。",
-                    ));
-                }
-            });
-            if !errors.is_empty() {
-                notice.set(Some(errors.join(" ")));
-            }
-        })
-        // Input area + menus + attachments. The card's horizontal and top
-        // padding belongs to the input itself so clicks there enter editing.
-        .child(
-            view()
-                .w_full()
-                .flex_col()
-                .child(when(
-                    move || drag_active.get() || message_box_folder_kind(store).is_some(),
-                    move || {
-                        view().w_full().px(px(16.0)).pt(px(8.0)).child(
-                            view()
-                                .w_full()
-                                .px(px(10.0))
-                                .py(px(8.0))
-                                .rounded(px(8.0))
-                                .border_1()
-                                .border_color(move || crate::ui::theme::brand_accent().opacity(0.6))
-                                .bg(move || theme().accent)
-                                .child(
-                                    text(move || match message_box_folder_kind(store) {
-                                        Some(kind) => message_box_drop_label(&kind),
-                                        None => tr(
-                                            "Drop files here to attach them",
-                                            "将文件拖到此处以添加附件",
-                                        ),
-                                    })
-                                    .text_size(px(12.0))
-                                    .text_color(move || theme().foreground),
-                                ),
-                        )
-                    },
-                ))
-                .child(attachment_strip(store, draft_sig))
-                .child(when(
-                    move || notice.get().is_some(),
-                    move || {
-                        view().w_full().px(px(16.0)).pt(px(8.0)).child(
-                            text(move || notice.get().unwrap_or_default())
-                                .w_full()
-                                .role(AccessibilityRole::Alert)
-                                .accessibility_live_region(|| LiveRegion::Assertive)
-                                .text_size(px(11.0))
-                                .text_color(move || theme().destructive),
-                        )
-                    },
-                ))
-                .child(
-                    view()
-                        .test_id("composer-input-area")
-                        .accessible(false)
-                        .w_full()
-                        .px(px(INPUT_PAD_X))
-                        .pt(px(INPUT_PAD_TOP))
-                        .pb(px(INPUT_PAD_BOTTOM))
-                        .cursor(Cursor::Text)
-                        .on_press(move || input_ref.focus())
-                        .child(
-                            input()
-                                .test_id("composer-input")
-                                .value(move || draft_sig.with(|draft| draft.text.clone()))
-                                .accessibility_value(move || {
-                                    Some(AccessibilityValue {
-                                        text: Some(
-                                            draft_sig.with(|draft| draft.text.clone()).into(),
-                                        ),
-                                        ..Default::default()
-                                    })
-                                })
-                                .on_change(move |text: &str| {
-                                    let next = text.to_owned();
-                                    if voice.active.get_untracked()
-                                        && next != draft_sig.get_untracked().text
-                                    {
-                                        let new_caret = next.encode_utf16().count() as u32;
-                                        voice.on_manual_edit(&next, new_caret);
-                                    }
-                                    draft_sig.update(|draft| {
-                                        let old_len = draft.text.encode_utf16().count() as u32;
-                                        let new_len = next.encode_utf16().count() as u32;
-                                        let was_at_end = draft.caret >= old_len;
-                                        draft.text = next;
-                                        if was_at_end && new_len >= old_len {
-                                            draft.caret = new_len;
-                                        } else {
-                                            draft.caret = draft.caret.min(new_len);
-                                        }
-                                        let leading =
-                                            draft_model::leading_token(&draft.text).to_owned();
-                                        if draft
-                                            .picked_skill
-                                            .as_deref()
-                                            .is_some_and(|token| token != leading)
-                                        {
-                                            draft.picked_skill = None;
-                                        }
-                                    });
-                                    dismissed.set(false);
-                                    highlight.set(0);
-                                    notice.set(None);
-                                })
-                                .on_selection_change(move |selection: &Selection| {
-                                    let end = selection.end;
-                                    draft_sig.update(|draft| {
-                                        let len = draft.text.encode_utf16().count() as u32;
-                                        draft.caret = end.min(len);
-                                    });
-                                    highlight.set(0);
-                                })
-                                .on_key_press(move |key: &str| {
-                                    if key == "Escape" && voice.active.get_untracked() {
-                                        voice.cancel(session, input_ref);
-                                        return;
-                                    }
-                                    if key == "Escape"
-                                        && !dismissed.get()
-                                        && draft_sig.with(|draft| {
-                                            draft_model::detect_trigger(&draft.text, draft.caret)
-                                                .is_some()
-                                        })
-                                    {
-                                        dismissed.set(true);
-                                    }
-                                })
-                                .on_paste(move |paste: &PasteEvent| {
-                                    let mut errors = Vec::new();
-                                    draft_sig.update(|draft| {
-                                        let workspace = active_workspace_path(store);
-                                        for uri in &paste.uris {
-                                            if let Err(error) =
-                                                draft_model::add_uri(draft, &workspace, uri)
-                                            {
-                                                errors.push(error);
-                                            }
-                                        }
-                                        for file in &paste.files {
-                                            if let Err(error) = draft_model::add_bytes(
-                                                draft,
-                                                &file.name,
-                                                &file.mime,
-                                                file.data.clone(),
-                                            ) {
-                                                errors.push(error);
-                                            }
-                                        }
-                                        for file in &paste.too_large {
-                                            errors.push(if chinese() {
-                                                format!("{} 过大，无法附加。", file.name)
-                                            } else {
-                                                format!("{} is too large to attach.", file.name)
-                                            });
-                                        }
-                                    });
-                                    if !errors.is_empty() {
-                                        notice.set(Some(errors.join(" ")));
-                                    }
-                                })
-                                .placeholder(move || crate::bridge::composer::placeholder(store))
-                                .hint(move || {
-                                    tr(
-                                        "Enter to send, Shift+Enter for a new line",
-                                        "Enter 发送，Shift+Enter 换行",
-                                    )
-                                })
-                                .label(move || {
-                                    let name =
-                                        session.meta.with(|meta| meta.provider.display_name());
-                                    SharedString::from(if chinese() {
-                                        format!("向 {name} 发送消息")
-                                    } else {
-                                        format!("Message {name}")
-                                    })
-                                })
-                                .role(AccessibilityRole::Textbox)
-                                .multiline(true)
-                                .submit_behavior(SubmitBehavior::Submit)
-                                .auto_capitalize(AutoCapitalize::None)
-                                .auto_correct(false)
-                                .text_base()
-                                .caret_color(move || nsh_core::element::color(theme().ring))
-                                .text_color(move || theme().foreground)
-                                .placeholder_color(move || {
-                                    nsh_core::element::color(theme().muted_foreground)
-                                })
-                                .bg(AdaptiveColor::TRANSPARENT)
-                                .w_full()
-                                .h(move || height.get().min(px(180.0)).max(px(22.0)))
-                                .element_ref(&input_ref)
-                                .on_content_size_change(move |size: &Size<Points>| {
-                                    height.set(size.height);
-                                })
-                                .on_submit(move |_: &str| {
-                                    submit_with_signals(
-                                        store,
-                                        session,
-                                        None,
-                                        crate::bridge::composer::picker_open_signal(),
-                                        highlight,
-                                        dismissed,
-                                        input_ref,
-                                        notice,
-                                    );
-                                }),
-                        ),
-                ),
-        )
-        .child(children)
-        .child(trigger_menu(
-            store, session, draft_sig, highlight, dismissed, input_ref, card_ref,
-        ))
 }
