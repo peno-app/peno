@@ -1,32 +1,21 @@
 //! The secondary preferences window. The sidebar and form header stay put; only
 //! the active pane owns scrollable content, local drafts and transient dialogs.
 
-mod agents;
+mod default_config;
 
-use nsh_base::{SelectItem, theme, tooltip};
+use nsh_base::theme;
 use nsh_core::element::{Input, input};
 use nsh_core::prelude::*;
 
-use super::controls::{
-    Button, ButtonTone, ControlSize, FIELD_HEIGHT, FIELD_RADIUS, IconButton, IconButtonTone,
-    OptionRow, SHIELD_ICON, SelectSize, SelectTriggerTone, app_select, control_icon, feedback_ms,
-    provider_icon_view, select_trigger, spinning_refresh_icon, switch_control,
-};
-use super::labels::{effort_label, permission_mode_description, permission_mode_label};
-use super::theme as palette;
-use crate::agent::events::ModelInfo;
-use crate::agent::provider::ProviderKind;
+use super::controls::{FIELD_HEIGHT, FIELD_RADIUS, control_icon, feedback_ms};
 use crate::i18n::tr;
-use crate::state::{AgentStatus, Store};
 
 pub(super) const CARD_RADIUS: f32 = 16.0;
 
-use super::controls::CLOSE_ICON;
-
-/// The Agents settings tab (not yet ported to TSX).
+/// The Agents tab's default configuration picker (not yet ported to TSX).
 #[component]
-pub fn AgentsTab() -> impl IntoElement {
-    agents::agents_tab(crate::bridge::store())
+pub fn DefaultConfigPicker() -> impl IntoElement {
+    default_config::default_config_picker(crate::bridge::store())
 }
 
 pub(super) fn section_title(en: &'static str, zh: &'static str) -> impl IntoElement {

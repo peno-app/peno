@@ -1,12 +1,12 @@
 import { effect, Image, platform, Scroll, Text, View, type ScrollRef } from "nsh";
 import { Tab, Tabs } from "nsh/base";
 import { titleBar, Window, type TitleBarOptions } from "nsh/desktop";
-import { AgentsTab } from "peno/native";
 import logo from "../../../assets/logo.png";
 import { tr } from "../../lib/i18n";
 import { Icon, IconButton, icons } from "../../ui";
 import { AboutTab } from "./AboutTab";
 import { AdvancedTab } from "./AdvancedTab";
+import { AgentsTab } from "./AgentsTab";
 import { AppearanceTab } from "./AppearanceTab";
 import { GeneralTab } from "./GeneralTab";
 import { Settings, settings, type SettingsState } from "./store";

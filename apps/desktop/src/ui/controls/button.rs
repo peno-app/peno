@@ -89,7 +89,6 @@ type ActionFn = Rc<dyn Fn()>;
 pub(crate) struct Button {
     label: LabelFn,
     accessibility: Option<LabelFn>,
-    leading: Option<AnyElement>,
     test_id: Option<String>,
     tone: ToneFn,
     size: ControlSize,
@@ -102,7 +101,6 @@ impl Button {
         Self {
             label: Rc::new(label),
             accessibility: None,
-            leading: None,
             test_id: None,
             tone: Rc::new(|| ButtonTone::Secondary),
             size: ControlSize::Md,
@@ -120,18 +118,8 @@ impl Button {
         self
     }
 
-    pub(crate) fn tone_fn(mut self, tone: impl Fn() -> ButtonTone + 'static) -> Self {
-        self.tone = Rc::new(tone);
-        self
-    }
-
     pub(crate) fn size(mut self, size: ControlSize) -> Self {
         self.size = size;
-        self
-    }
-
-    pub(crate) fn leading(mut self, element: impl IntoElement) -> Self {
-        self.leading = Some(element.into_element());
         self
     }
 
@@ -247,9 +235,6 @@ impl Button {
                 }
                 ButtonTone::Ghost => theme().muted_foreground,
             });
-        if let Some(leading) = self.leading {
-            element = element.gap(px(6.0)).child(leading);
-        }
         element = element.child(
             text(move || label())
                 .text_size(px(font_size))

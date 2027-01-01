@@ -4,6 +4,7 @@
 //! commands that change it. Rust owns every value; TSX never keeps a copy.
 
 mod about;
+mod agents;
 mod rename;
 mod settings;
 mod workspace_settings;
@@ -16,6 +17,7 @@ use crate::state::Store;
 pub(crate) fn register(registry: &mut Registry) {
     registry
         .module::<about::About>()
+        .module::<agents::Agents>()
         .module::<rename::Rename>()
         .module::<settings::Settings>()
         .module::<workspace_settings::WorkspaceSettings>();

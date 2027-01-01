@@ -14,7 +14,7 @@ mod remote;
 mod settings;
 pub(crate) mod sidebar;
 pub(crate) mod theme;
-pub use settings::AgentsTab;
+pub use settings::DefaultConfigPicker;
 pub use theme::brand_tokens;
 mod usage;
 

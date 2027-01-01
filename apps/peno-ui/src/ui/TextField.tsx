@@ -8,7 +8,7 @@ export function TextField(props: {
   placeholder: string;
   invalid?: boolean;
   onChange: (value: string) => void;
-  onCommit: () => void;
+  onCommit?: () => void;
 }) {
   return (
     <Input
@@ -20,8 +20,8 @@ export function TextField(props: {
       autoCorrect={false}
       autoCapitalize="none"
       onChange={({ value }) => props.onChange(value)}
-      onSubmit={() => props.onCommit()}
-      onFocusOut={() => props.onCommit()}
+      onSubmit={() => props.onCommit?.()}
+      onFocusOut={() => props.onCommit?.()}
       class={`h-[42px] w-full min-w-0 rounded-[9px] border bg-card px-3 font-mono text-[13px] text-foreground focus:outline-2 focus:outline-ring ${
         props.invalid ? "border-destructive" : "border-input"
       }`}

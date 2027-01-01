@@ -20,7 +20,9 @@ use nsh_core::prelude::*;
 #[native_module("peno/native")]
 fn native(registry: &mut Registry) {
     registry.tokens_from(ui::theme::tokens_source);
-    registry.register::<Shell>().register::<ui::AgentsTab>();
+    registry
+        .register::<Shell>()
+        .register::<ui::DefaultConfigPicker>();
     bridge::register(registry);
     registry.assets(assets!());
 }

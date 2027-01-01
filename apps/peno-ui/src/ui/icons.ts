@@ -13,6 +13,10 @@ export const icons = {
   close: stroke('<path d="M6 6l12 12M18 6 6 18"/>', 2),
   chevronDown: stroke('<path d="m6 9 6 6 6-6"/>', 2),
   chevronUp: stroke('<path d="m18 15-6-6-6 6"/>', 2),
+  chevronRight: stroke('<path d="m9 6 6 6-6 6"/>'),
+  refresh: stroke('<path d="M21 10a9 9 0 0 0-15-5L3 8m0-5v5h5m-5 6a9 9 0 0 0 15 5l3-3m0 5v-5h-5"/>'),
+  download: stroke('<path d="M12 3v12m-5-5 5 5 5-5M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/>'),
+  shield: stroke('<path d="M12 3 5 6v6c0 4.3 2.9 7.7 7 9 4.1-1.3 7-4.7 7-9V6z"/><path d="m9 12 2 2 4-4"/>', 2),
   queue: stroke('<path d="M3 6h12"/><path d="M3 12h9"/><path d="M3 18h12"/><path d="M18 9v6"/><path d="M15 12h6"/>', 2),
   steer: stroke('<polyline points="15 14 20 9 15 4"/><path d="M4 20v-7a4 4 0 0 1 4-4h12"/>', 2),
 };
