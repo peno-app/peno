@@ -2,7 +2,6 @@ import { Text, View } from "nsh";
 import {
   Conversation,
   ConversationAttachmentSheet,
-  ConversationComposer,
   ConversationNotices,
   ConversationOptionsSheet,
   ConversationPreviews,
@@ -10,6 +9,7 @@ import {
   type ConversationState,
 } from "peno-mobile/native";
 import { live } from "../../lib/live";
+import { ComposerScreen } from "./ComposerScreen";
 
 const state = live<ConversationState>(() => Conversation.state());
 
@@ -38,7 +38,7 @@ export function ConversationScreen() {
         <View class="w-full gap-3 px-[14px]">
           <ConversationNotices />
           <If when={current()?.writable === true}>
-            {() => <ConversationComposer />}
+            {() => <ComposerScreen />}
           </If>
         </View>
         <ConversationAttachmentSheet />

@@ -4,7 +4,9 @@ use crate::i18n::{
     delete_session_message, link_error, reconnect_progress, reconnect_reason, request_error,
     resume_error, session_access,
 };
-use crate::ui::{ICON_CHEVRON_RIGHT, ICON_CLOSE, icon, sessions::ICON_PLUS};
+#[cfg(test)]
+use crate::ui::sessions::ICON_PLUS;
+use crate::ui::{ICON_CHEVRON_RIGHT, ICON_CLOSE, icon};
 use nsh_base::text_view::{MarkdownOptions, TextViewCodeAction};
 use nsh_base::{
     AlertDialogInput, MenuPresentation, SheetEvent, alert_dialog, collapsible, dialog, menu,
@@ -271,9 +273,9 @@ pub(super) struct Chat {
     attach_sheet_open: Signal<bool>,
     composer_height: Signal<Points>,
     voice: voice::VoiceInput,
+    picker: Stored<Option<skills::Picker>>,
     voice_lang: Signal<peno_chat_presentation::speech::SpeechLanguage>,
     voice_lang_sheet_open: Signal<bool>,
-    voice_input_ref: Stored<Option<ElementRef>>,
     timeline: ElementRef,
     opening_disclosure: Signal<bool>,
     follow_animated: Signal<bool>,
@@ -448,9 +450,9 @@ impl Chat {
             attach_sheet_open: signal(false),
             composer_height: signal(px(44.)),
             voice: voice::VoiceInput::new(Owner::current()),
+            picker: stored(None),
             voice_lang: signal(crate::speech_prefs::load()),
             voice_lang_sheet_open: signal(false),
-            voice_input_ref: stored(None),
             timeline: element_ref(),
             opening_disclosure: signal(false),
             follow_animated: signal(false),
@@ -891,8 +893,11 @@ fn format_attachment_size(bytes: usize) -> String {
     }
 }
 
+#[cfg(test)]
 const ICON_ARROW_UP: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>"#;
+#[cfg(test)]
 const ICON_LIST_PLUS: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M3 12h10"/><path d="M3 18h18"/><path d="M18 10v4"/><path d="M16 12h4"/></svg>"#;
+#[cfg(test)]
 const ICON_STOP: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2.5" fill="currentColor"/></svg>"#;
 const ICON_MORE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="19" cy="12" r="1.9"/></svg>"#;
 const ICON_IMAGE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>"#;

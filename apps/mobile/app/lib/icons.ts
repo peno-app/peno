@@ -29,6 +29,9 @@ const PATHS = {
   folder: "M4 20a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2z",
   folderOpen: "M2 17V6a2 2 0 0 1 2-2h5l2 3h8a2 2 0 0 1 2 2v2M2 17.5 5 11h17l-3 7a3 3 0 0 1-2.8 2H4a2 2 0 0 1-2-2.5Z",
   chat: "M4 18V6a3 3 0 0 1 3-3h11a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3H9l-5 3zM8 8h9m-9 5h5",
+  arrowUp: "M12 19V5m-7 7 7-7 7 7",
+  listPlus: "M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01M16 20v-6m-3 3h6",
+  stop: "M6 6h12v12H6z",
 } as const;
 
 export type IconName = keyof typeof PATHS;
@@ -37,6 +40,7 @@ export const INK_TONE = { light: "#312f2c", dark: "#fff9ef" };
 export const MUTED_TONE = { light: "#68645d", dark: "#c3bdb3" };
 export const ACCENT_TONE = { light: "#8c4306", dark: "#ffb369" };
 export const DANGER_TONE = { light: "#ad3733", dark: "#ffada5" };
+export const BUTTON_TONE = { light: "#ffffff", dark: "#ffffff" };
 
 export type IconTone = { light: string; dark: string };
 

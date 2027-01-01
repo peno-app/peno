@@ -174,7 +174,14 @@ pub(crate) struct VoiceInput {
     pub active: Signal<bool>,
     pub listening: Signal<bool>,
     pub transcript: Signal<String>,
-    pub input_ref: Stored<Option<ElementRef>>,
+    /// Incremented when the composer input should blur (TSX watches it).
+    pub blur_generation: Signal<u64>,
+    /// Incremented when the composer input should focus at `focus_caret`.
+    pub focus_generation: Signal<u64>,
+    pub focus_caret: Signal<Option<u32>>,
+    /// Incremented when the composer input should set its caret at `selection_caret`.
+    pub selection_generation: Signal<u64>,
+    pub selection_caret: Signal<Option<u32>>,
     pub notice: Signal<Option<String>>,
     pub permission_denied: Signal<bool>,
     prompting: Signal<bool>,
@@ -194,7 +201,11 @@ impl VoiceInput {
             active: signal(false),
             listening: signal(false),
             transcript: signal(String::new()),
-            input_ref: stored(None),
+            blur_generation: signal(0),
+            focus_generation: signal(0),
+            focus_caret: signal(None),
+            selection_generation: signal(0),
+            selection_caret: signal(None),
             notice: signal(None),
             permission_denied: signal(false),
             prompting: signal(false),
@@ -304,9 +315,7 @@ impl VoiceInput {
                                     if denied {
                                         // Dismiss the software keyboard so the
                                         // alert and any inline banner are unobstructed.
-                                        if let Some(input) = self.input_ref.with(|slot| *slot) {
-                                            input.blur();
-                                        }
+                                        self.blur_generation.update(|g| *g += 1);
                                         dismiss_keyboard();
                                         self.prompt_open_settings();
                                     }

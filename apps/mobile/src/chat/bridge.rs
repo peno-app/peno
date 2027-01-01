@@ -8,6 +8,7 @@
 use super::*;
 use nsh_core::element::{Registry, computed, create_root, global};
 
+mod composer;
 mod conversation;
 mod devices;
 mod home;
@@ -26,6 +27,7 @@ pub(crate) fn chat() -> Chat {
         let routes = signal(vec![Route::Home]);
         home::init_home_ui();
         let chat = Chat::new(routes);
+        chat.picker.replace(Some(skills::Picker::new(chat)));
         chat.start();
         listen_for_links(Owner::current(), chat);
         // The opt-in integration test launches the simulator app with a one-use invitation.
@@ -193,4 +195,5 @@ pub(crate) fn register(registry: &mut Registry) {
         .register::<devices::VoiceLanguageSheet>()
         .register::<ScanHost>();
     conversation::register(registry);
+    composer::register(registry);
 }

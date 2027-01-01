@@ -54,16 +54,6 @@ pub fn ConversationNotices() -> impl IntoElement {
     chat().notices()
 }
 
-/// The draft input, inline trigger picker and composer toolbar.
-#[component]
-pub fn ConversationComposer() -> impl IntoElement {
-    let chat = chat();
-    let picker = skills::Picker::new(chat);
-    chat.voice_input_ref.replace(Some(picker.input));
-    chat.voice.input_ref.replace(Some(picker.input));
-    chat.composer(picker)
-}
-
 /// The attachment preview overlay.
 #[component]
 pub fn ConversationPreviews() -> impl IntoElement {
@@ -87,7 +77,6 @@ pub(crate) fn register(registry: &mut Registry) {
         .module::<Conversation>()
         .register::<ConversationTimeline>()
         .register::<ConversationNotices>()
-        .register::<ConversationComposer>()
         .register::<ConversationPreviews>()
         .register::<ConversationAttachmentSheet>()
         .register::<ConversationOptionsSheet>();

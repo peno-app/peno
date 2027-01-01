@@ -112,7 +112,6 @@ fn suggestions(catalog: &Catalog, query: &str) -> Vec<CommandItem> {
 #[derive(Clone, Copy)]
 pub(super) struct Picker {
     chat: Chat,
-    pub input: ElementRef,
     pub focused: Signal<bool>,
     pub composing: Signal<bool>,
     pub caret: Signal<Option<u32>>,
@@ -167,7 +166,6 @@ impl Picker {
         });
         Self {
             chat,
-            input: element_ref(),
             focused,
             composing,
             caret,
@@ -206,8 +204,7 @@ impl Picker {
         self.chat.set_draft(draft);
         self.chat.picked_skill.set(picked_skill);
         self.caret.set(Some(caret));
-        self.input.set_selection(caret, caret);
-        self.input.focus();
+        self.chat.focus_composer(Some(caret));
     }
 
     pub fn has_matches(self) -> bool {

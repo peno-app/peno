@@ -640,6 +640,13 @@ thin native slots (`ConversationTimeline`, `ConversationNotices`, `ConversationC
 `conversation()` view is retained under `#[cfg(test)]` for Rust layout tests. Desktop Link v2 e2e
 settings tests and the cached-offline conversation flow exercise the TSX page.
 
+The **composer** is now `apps/mobile/app/features/conversation/ComposerScreen.tsx` over
+`src/chat/bridge/composer.rs`. Rust owns the draft, voice dictation, slash-command completion and
+send/stop state; focus, blur and caret requests are published as generation signals instead of
+`ElementRef` so TSX can own the `<Input>` while Rust layout tests keep working. Inline trigger
+suggestions, the model/effort pill and voice recording status/actions stay thin native slots.
+`skills::Picker` is created in the `chat()` reactive root so its signals outlive memo recomputes.
+
 ---
 
 ## 8. Testing and verification strategy
