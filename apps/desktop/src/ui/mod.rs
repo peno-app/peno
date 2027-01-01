@@ -10,7 +10,6 @@ mod format;
 mod labels;
 mod menu;
 mod pickers;
-mod remote;
 mod settings;
 pub(crate) mod sidebar;
 pub(crate) mod theme;
@@ -18,7 +17,6 @@ pub use automations::AutomationEditor;
 pub(crate) use automations::{confirm_delete_automation, describe_cron, format_local_ms};
 pub use settings::DefaultConfigPicker;
 pub use theme::brand_tokens;
-mod panel;
 
 use nsh_base::button;
 use nsh_base::theme;
@@ -45,7 +43,7 @@ const DROP_CLOSE_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="
 #[derive(Clone, Copy)]
 struct Chrome {
     navigation: Navigation,
-    share: remote::Share,
+    share: crate::remote::Share,
 }
 
 /// The automation picked in the sidebar; `None` shows all.
@@ -53,6 +51,11 @@ pub(crate) fn automation_filter(
     store: Store,
 ) -> nsh_core::element::LinkedSignal<Option<crate::state::AutomationId>> {
     chrome(store).navigation.automation
+}
+
+/// The phone pairing state, shared with the Remote page.
+pub(crate) fn remote_share(store: Store) -> crate::remote::Share {
+    chrome(store).share
 }
 
 /// The usage provider picked in the sidebar; `None` shows all.
@@ -68,7 +71,7 @@ fn chrome(store: Store) -> Chrome {
         return chrome;
     }
     let (_, chrome) = create_root(|| {
-        let share = remote::Share::new(store);
+        let share = crate::remote::Share::new(store);
         share.auto_resume(store);
         Chrome {
             navigation: Navigation::new(store),
@@ -172,13 +175,6 @@ pub fn SidebarPane() -> impl IntoElement {
 #[component]
 pub fn ChatPane() -> impl IntoElement {
     chat_content(crate::bridge::store())
-}
-
-/// The remote devices page (not yet ported to TSX).
-#[component]
-pub fn RemotePane() -> impl IntoElement {
-    let store = crate::bridge::store();
-    remote::page(store, chrome(store).share)
 }
 
 /// The drop target shown over the page while a folder is dragged.

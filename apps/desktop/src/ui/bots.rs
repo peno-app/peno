@@ -5,10 +5,9 @@ use nsh_base::{radio, radio_group, theme};
 use nsh_core::prelude::*;
 use nsh_core::{DialogButton, DialogButtonStyle};
 
-use super::automations::{TRASH_ICON, editor};
+use super::automations::editor;
 use super::bot_avatars::avatar_view;
-use super::controls::{control_icon, feedback_ms, modal_dialog, modal_header};
-use super::panel;
+use super::controls::{Button, ButtonTone, ControlSize, feedback_ms, modal_dialog, modal_header};
 use crate::i18n::tr;
 use crate::state::{
     BOT_DOC_MAX_CHARS, BotId, BotInput, BotSettingsTarget, Store, default_bot_memory,
@@ -161,18 +160,13 @@ pub(crate) fn bot_settings(store: Store, target: BotSettingsTarget) -> impl Into
         .child(editor::enabled_switch("bot-enabled", enabled))
         .when_some(id, |row, id| {
             row.child(
-                panel::action(
-                    "bot-delete",
-                    control_icon(TRASH_ICON, 16.0),
-                    move || tr("Delete…", "删除…"),
-                    move || window().width.0 < 500.0 * font_scale(),
-                )
-                .accessibility_label(move || Some(tr("Delete bot", "删除 Bot").into()))
-                .border_color(AdaptiveColor::TRANSPARENT)
-                .bg(move || super::theme::token_color("danger-bg", theme().muted))
-                .text_color(move || theme().destructive)
-                .hover(|s| s.bg(move || theme().destructive.opacity(0.18)))
-                .on_press(move || confirm_delete_bot(store, id)),
+                Button::tr("Delete…", "删除…")
+                    .test_id("bot-delete")
+                    .accessibility_label(move || tr("Delete bot", "删除 Bot"))
+                    .tone(ButtonTone::Danger)
+                    .size(ControlSize::Lg)
+                    .on_press(move || confirm_delete_bot(store, id))
+                    .into_element(),
             )
         })
         .child(editor::buttons("bot", id.is_none(), close, save));

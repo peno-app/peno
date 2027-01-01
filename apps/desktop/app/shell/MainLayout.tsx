@@ -7,7 +7,6 @@ import {
   FolderDropNotice,
   ImageViewer,
   MainShell,
-  RemotePane,
   SidebarPane,
   SnapshotAnchor,
   WorkspaceDropZone,
@@ -17,6 +16,7 @@ import { tr } from "../lib/i18n";
 import { live } from "../lib/live";
 import { BotsWelcome } from "../features/bots/BotsWelcome";
 import { AutomationsPage } from "../features/automations/AutomationsPage";
+import { RemotePage } from "../features/remote/RemotePage";
 import { UsagePage } from "../features/usage/UsagePage";
 import { Button } from "../ui";
 
@@ -61,7 +61,7 @@ export function MainLayout() {
             <AutomationsPage />
           </If>
           <If when={page() === "remote"}>
-            <RemotePane />
+            <RemotePage />
           </If>
           <DropPreview />
         </View>

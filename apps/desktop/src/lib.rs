@@ -7,6 +7,7 @@ pub mod host_info;
 pub mod i18n;
 #[cfg(target_os = "macos")]
 mod macos_window_drag;
+mod remote;
 pub mod state;
 #[cfg(test)]
 pub(crate) mod test_support;
@@ -26,7 +27,6 @@ fn native(registry: &mut Registry) {
         .register::<ui::SidebarPane>()
         .register::<ui::ChatPane>()
         .register::<ui::AutomationEditor>()
-        .register::<ui::RemotePane>()
         .register::<ui::DropPreview>()
         .register::<ui::BotSettingsHost>()
         .register::<ui::ImageViewer>()

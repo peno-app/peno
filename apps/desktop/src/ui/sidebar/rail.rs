@@ -11,6 +11,7 @@ use nsh_core::element::desktop::title_bar;
 use nsh_core::prelude::*;
 
 pub(super) const WIDTH: f32 = 76.0;
+const PHONE_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="5" y="2" width="14" height="20" rx="3"/><path d="M11 18h2"/></svg>"#;
 const SESSIONS: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M4 18V6a3 3 0 0 1 3-3h11a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3H9l-5 3zM8 8h9m-9 5h5"/></svg>"#;
 const SCHEDULE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8a9 9 0 1 1 0 8M4 3v5h5m3-1v5l3 2"/></svg>"#;
 
@@ -41,12 +42,7 @@ pub(super) fn navigation(
             Main(Schedule) => ("automations-open", "Schedule", "定时任务", SCHEDULE),
             Main(Bots) => ("bots-open", "Bots", "Bot", crate::ui::BOT_ICON),
             Main(Usage) => ("usage-open", "Usage", "用量", super::USAGE_ICON),
-            Destination::Remote => (
-                "remote-open",
-                "Remote",
-                "远程连接",
-                crate::ui::remote::PHONE_ICON,
-            ),
+            Destination::Remote => ("remote-open", "Remote", "远程连接", PHONE_ICON),
             Destination::Settings => ("settings-open", "Settings", "设置", SETTINGS_ICON),
         };
         let label = move || match target {

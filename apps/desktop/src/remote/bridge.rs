@@ -41,7 +41,7 @@ impl Share {
         });
     }
 
-    pub(in crate::ui) fn selected_address(self) -> String {
+    pub(crate) fn selected_address(self) -> String {
         match self
             .selected_relay
             .with_untracked(|selection| selection.clone())
@@ -59,7 +59,7 @@ impl Share {
         }
     }
 
-    pub(in crate::ui) fn select_relay(self, selection: RelaySelection) {
+    pub(crate) fn select_relay(self, selection: RelaySelection) {
         if self.busy() {
             return;
         }
@@ -80,7 +80,7 @@ impl Share {
         self.persist_settings();
     }
 
-    pub(in crate::ui) fn save_relay_line(
+    pub(crate) fn save_relay_line(
         self,
         editing_id: Option<String>,
         name: &str,
@@ -117,7 +117,7 @@ impl Share {
         Ok(id)
     }
 
-    pub(in crate::ui) fn remove_relay_line(self, id: &str) {
+    pub(crate) fn remove_relay_line(self, id: &str) {
         if self.busy() {
             return;
         }
@@ -131,20 +131,20 @@ impl Share {
         self.persist_settings();
     }
 
-    pub(in crate::ui) fn default_device_name(self) -> String {
+    pub(crate) fn default_device_name(self) -> String {
         self.host_info
             .with(|info| info.computer_name.clone())
             .unwrap_or_else(|| tr("This computer", "这台电脑"))
     }
 
-    pub(in crate::ui) fn display_device_name(self) -> String {
+    pub(crate) fn display_device_name(self) -> String {
         self.device_name
             .with(|name| name.clone())
             .filter(|name| !name.trim().is_empty())
             .unwrap_or_else(|| self.default_device_name())
     }
 
-    pub(in crate::ui) fn set_device_name(self, raw: &str) {
+    pub(crate) fn set_device_name(self, raw: &str) {
         let default_name = self
             .host_info
             .with_untracked(|info| info.computer_name.clone());
@@ -162,7 +162,7 @@ impl Share {
         }
     }
 
-    pub(in crate::ui) fn device_status_label(self) -> String {
+    pub(crate) fn device_status_label(self) -> String {
         self.devices.with(|devices| {
             if !devices.is_empty() {
                 return aggregate_device_status(devices);
@@ -175,7 +175,7 @@ impl Share {
         })
     }
 
-    pub(in crate::ui) fn busy(self) -> bool {
+    pub(crate) fn busy(self) -> bool {
         !matches!(self.phase.get(), Phase::Off | Phase::Failed(_))
     }
 
@@ -212,7 +212,7 @@ impl Share {
         self.ensure_bridge(store);
     }
 
-    pub(in crate::ui) fn start(self, store: Store) {
+    pub(crate) fn start(self, store: Store) {
         if self.busy() {
             return;
         }
@@ -231,7 +231,7 @@ impl Share {
         });
     }
 
-    pub(in crate::ui) fn confirm(self) {
+    pub(crate) fn confirm(self) {
         if !matches!(self.phase.get(), Phase::Verify(_)) {
             return;
         }
@@ -245,7 +245,7 @@ impl Share {
         }
     }
 
-    pub(in crate::ui) fn stop(self) {
+    pub(crate) fn stop(self) {
         let sent = self.bridge.with(|sender| {
             sender
                 .as_ref()
@@ -257,7 +257,7 @@ impl Share {
         }
     }
 
-    pub(in crate::ui) fn disconnect_device(self, link_id: u64) {
+    pub(crate) fn disconnect_device(self, link_id: u64) {
         let _ = self.bridge.with(|sender| {
             sender
                 .as_ref()
@@ -265,12 +265,7 @@ impl Share {
         });
     }
 
-    pub(in crate::ui) fn confirm_disconnect_device(
-        self,
-        link_id: u64,
-        pairing_id: String,
-        name: String,
-    ) {
+    pub(crate) fn confirm_disconnect_device(self, link_id: u64, pairing_id: String, name: String) {
         let title = tr("Unpair {name}?", "解除与{name}的配对？").replace("{name}", &name);
         spawn(async move {
             let answer = nsh_base::alert_dialog()
@@ -296,7 +291,7 @@ impl Share {
         });
     }
 
-    pub(in crate::ui) fn set_alias(self, link_id: u64, raw: &str) {
+    pub(crate) fn set_alias(self, link_id: u64, raw: &str) {
         let alias = crate::state::normalize_device_name_text(raw);
         let _ = self.bridge.with(|sender| {
             sender.as_ref().is_some_and(|sender| {
@@ -307,7 +302,7 @@ impl Share {
         });
     }
 
-    pub(in crate::ui) fn retry_device(self, link_id: u64) {
+    pub(crate) fn retry_device(self, link_id: u64) {
         let _ = self.bridge.with(|sender| {
             sender
                 .as_ref()
@@ -483,7 +478,7 @@ impl Share {
         }
     }
 
-    pub(in crate::ui) fn status(self, store: Store) -> String {
+    pub(crate) fn status(self, store: Store) -> String {
         match self.phase.get() {
             Phase::Off if self.devices.with(|devices| !devices.is_empty()) => tr(
                 "Paired phones reconnect automatically. Generate another pairing code to add a device.",
@@ -559,14 +554,14 @@ impl Share {
         }
     }
 
-    pub(in crate::ui) fn scan_phase(self) -> bool {
+    pub(crate) fn scan_phase(self) -> bool {
         matches!(
             self.phase.get(),
             Phase::Invite | Phase::Copied | Phase::CopyFailed
         )
     }
 
-    pub(in crate::ui) fn copy_invitation(self) {
+    pub(crate) fn copy_invitation(self) {
         let ticket = self.ticket.get();
         if ticket.is_empty() {
             return;

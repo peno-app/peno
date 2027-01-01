@@ -101,10 +101,6 @@ pub(crate) fn brand_accent() -> AdaptiveColor {
     token_color("brand-accent", ORANGE)
 }
 
-pub(crate) fn settings_nav_bg() -> AdaptiveColor {
-    token_color("settings-nav-bg", theme().muted)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

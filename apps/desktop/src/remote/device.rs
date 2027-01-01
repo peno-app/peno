@@ -1,6 +1,6 @@
 use super::*;
 
-pub(super) fn is_generic_phone_name(name: &str) -> bool {
+pub(crate) fn is_generic_phone_name(name: &str) -> bool {
     matches!(
         name.trim().to_ascii_lowercase().as_str(),
         "手机"
@@ -15,7 +15,7 @@ pub(super) fn is_generic_phone_name(name: &str) -> bool {
     )
 }
 
-pub(super) fn phone_display_name(device: &DeviceInfo, index: usize) -> String {
+pub(crate) fn phone_display_name(device: &DeviceInfo, index: usize) -> String {
     if let Some(alias) = device
         .alias
         .as_deref()
@@ -60,7 +60,7 @@ pub(super) fn phone_display_name(device: &DeviceInfo, index: usize) -> String {
     }
 }
 
-pub(super) fn relative_last_seen(last_connected_at_ms: Option<i64>, now_ms: i64) -> Option<String> {
+pub(crate) fn relative_last_seen(last_connected_at_ms: Option<i64>, now_ms: i64) -> Option<String> {
     let ts = last_connected_at_ms?;
     let elapsed = now_ms.saturating_sub(ts).max(0);
     if elapsed < 60_000 {
@@ -74,7 +74,7 @@ pub(super) fn relative_last_seen(last_connected_at_ms: Option<i64>, now_ms: i64)
     }
 }
 
-pub(super) fn device_phase(device: &DeviceInfo) -> DevicePhase {
+pub(crate) fn device_phase(device: &DeviceInfo) -> DevicePhase {
     if device.state == DeviceState::Online {
         DevicePhase::Connected
     } else {
@@ -82,7 +82,7 @@ pub(super) fn device_phase(device: &DeviceInfo) -> DevicePhase {
     }
 }
 
-pub(super) fn device_status_text(device: &DeviceInfo, now_ms: i64) -> String {
+pub(crate) fn device_status_text(device: &DeviceInfo, now_ms: i64) -> String {
     match device_phase(device) {
         DevicePhase::Connected => tr("Connected", "已连接"),
         DevicePhase::Connecting => tr("Connecting…", "正在连接…"),
@@ -109,17 +109,18 @@ pub(super) fn device_status_text(device: &DeviceInfo, now_ms: i64) -> String {
     }
 }
 
-pub(super) fn device_status_color(device: &DeviceInfo) -> AdaptiveColor {
+/// The theme token of a device's status.
+pub(crate) fn device_status_tone(device: &DeviceInfo) -> &'static str {
     match device_phase(device) {
-        DevicePhase::Connected => crate::ui::theme::success_color(),
-        DevicePhase::Connecting => crate::ui::theme::brand_accent(),
-        DevicePhase::Retrying => crate::ui::theme::warning_color(),
-        DevicePhase::Unreachable => theme().muted_foreground,
-        DevicePhase::AuthFailed => theme().destructive,
+        DevicePhase::Connected => "success",
+        DevicePhase::Connecting => "brand-accent",
+        DevicePhase::Retrying => "warning",
+        DevicePhase::Unreachable => "muted-foreground",
+        DevicePhase::AuthFailed => "destructive",
     }
 }
 
-pub(super) fn device_latency(device: &DeviceInfo, now_ms: i64) -> Option<u32> {
+pub(crate) fn device_latency(device: &DeviceInfo, now_ms: i64) -> Option<u32> {
     use peno_chat_presentation::latency::LATENCY_STALE_MS;
     if device_phase(device) != DevicePhase::Connected {
         return None;
@@ -129,11 +130,11 @@ pub(super) fn device_latency(device: &DeviceInfo, now_ms: i64) -> Option<u32> {
     (now_ms.saturating_sub(at) <= LATENCY_STALE_MS).then_some(latency)
 }
 
-pub(super) fn device_latency_text(device: &DeviceInfo, now_ms: i64) -> Option<String> {
+pub(crate) fn device_latency_text(device: &DeviceInfo, now_ms: i64) -> Option<String> {
     device_latency(device, now_ms).map(|ms| format!("{ms} ms"))
 }
 
-pub(super) fn device_latency_quality(
+pub(crate) fn device_latency_quality(
     device: &DeviceInfo,
     now_ms: i64,
 ) -> Option<peno_chat_presentation::latency::LatencyQuality> {
@@ -141,16 +142,17 @@ pub(super) fn device_latency_quality(
     Some(latency_quality(device_latency(device, now_ms)?))
 }
 
-pub(super) fn device_latency_color(device: &DeviceInfo, now_ms: i64) -> Option<AdaptiveColor> {
+/// The theme token of a fresh latency reading.
+pub(crate) fn device_latency_tone(device: &DeviceInfo, now_ms: i64) -> Option<&'static str> {
     use peno_chat_presentation::latency::LatencyQuality;
     Some(match device_latency_quality(device, now_ms)? {
-        LatencyQuality::Good => crate::ui::theme::success_color(),
-        LatencyQuality::Fair => crate::ui::theme::warning_color(),
-        LatencyQuality::Poor => theme().destructive,
+        LatencyQuality::Good => "success",
+        LatencyQuality::Fair => "warning",
+        LatencyQuality::Poor => "destructive",
     })
 }
 
-pub(super) fn aggregate_device_status(devices: &[DeviceInfo]) -> String {
+pub(crate) fn aggregate_device_status(devices: &[DeviceInfo]) -> String {
     let connected = devices
         .iter()
         .filter(|device| device_phase(device) == DevicePhase::Connected)
@@ -186,7 +188,7 @@ pub(super) fn aggregate_device_status(devices: &[DeviceInfo]) -> String {
     parts.join(" · ")
 }
 
-pub(super) fn device_detail_line(device: &DeviceInfo, title: &str, now_ms: i64) -> String {
+pub(crate) fn device_detail_line(device: &DeviceInfo, title: &str, now_ms: i64) -> String {
     let title_lower = title.to_ascii_lowercase();
     let mut parts = Vec::new();
     if let Some(model) = device

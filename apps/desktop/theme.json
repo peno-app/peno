@@ -48,7 +48,9 @@
       "switch-off": "#A8A49D",
       "radius": "10px",
       "white": "#FFFFFF",
-      "scrim": "#11100F"
+      "scrim": "#11100F",
+      "qr-paper": "#FFFFFF",
+      "qr-ink": "#312F2C"
     },
     "dark": {
       "background": "#232220",
@@ -98,7 +100,9 @@
       "switch-off": "#6A655C",
       "radius": "10px",
       "white": "#FFFFFF",
-      "scrim": "#11100F"
+      "scrim": "#11100F",
+      "qr-paper": "#FFFFFF",
+      "qr-ink": "#312F2C"
     }
   }
 }
