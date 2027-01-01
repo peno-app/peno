@@ -304,6 +304,7 @@ fn speech_language_row(chat: Chat) -> impl IntoElement {
 }
 
 // Keep the sheet outside the settings scroll view, just like the Add desktop dialog.
+#[cfg(test)]
 pub(in crate::chat) fn speech_language_sheet(chat: Chat) -> impl IntoElement {
     use peno_chat_presentation::speech::{SPEECH_LANGUAGE_OPTIONS, SpeechLanguage};
     let open = chat.voice_lang_sheet_open;
@@ -693,6 +694,7 @@ fn about_rows() -> impl IntoElement {
         }))
 }
 
+#[cfg(test)]
 fn lang_test_id(lang: peno_chat_presentation::speech::SpeechLanguage) -> &'static str {
     use peno_chat_presentation::speech::SpeechLanguage::*;
     match lang {

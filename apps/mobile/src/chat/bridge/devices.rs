@@ -109,6 +109,8 @@ pub struct DevicesState {
     pub voice_language_accessibility: String,
     /// Speech language sheet is open.
     pub voice_language_sheet_open: bool,
+    /// Localized close label for the speech language sheet.
+    pub voice_language_close_label: String,
     /// Speech language radio options.
     pub voice_language_options: Vec<VoiceLanguageOption>,
     /// Android-only update check row.
@@ -248,6 +250,7 @@ pub(in super::super) fn state() -> DevicesState {
         voice_language_label: voice_language_label.clone(),
         voice_language_accessibility: format!("{voice_language_title} · {voice_language_label}"),
         voice_language_sheet_open: chat.voice_lang_sheet_open.get(),
+        voice_language_close_label: tr("Close", "关闭").to_owned(),
         voice_language_options: SPEECH_LANGUAGE_OPTIONS
             .iter()
             .copied()
@@ -396,10 +399,4 @@ impl Devices {
 #[component]
 pub fn AddDesktopSheet() -> impl IntoElement {
     chat().add_desktop_sheet()
-}
-
-/// The Rust speech-language sheet, mounted beside the TSX devices screen.
-#[component]
-pub fn VoiceLanguageSheet() -> impl IntoElement {
-    crate::chat::devices::speech_language_sheet(chat())
 }

@@ -2,11 +2,11 @@ import { Image, Scroll, Text, View, type Accessor, type JSX } from "nsh";
 import {
   AddDesktopSheet,
   Devices,
-  VoiceLanguageSheet,
   type DesktopCardView,
   type DevicesState,
 } from "peno-mobile/native";
 import { live } from "../../lib/live";
+import { VoiceLanguageSheetScreen } from "./VoiceLanguageSheet";
 import {
   ACCENT_TONE,
   DANGER_TONE,
@@ -348,7 +348,7 @@ export function DevicesScreen() {
         {() => <UnpairFooter current={current as Accessor<DevicesState>} />}
       </If>
       <AddDesktopSheet />
-      <VoiceLanguageSheet />
+      <VoiceLanguageSheetScreen />
     </View>
   );
 }

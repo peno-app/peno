@@ -196,7 +196,6 @@ pub(crate) fn register(registry: &mut Registry) {
         .register::<ConversationHeaderTitle>()
         .register::<ConversationHeaderRight>()
         .register::<devices::AddDesktopSheet>()
-        .register::<devices::VoiceLanguageSheet>()
         .register::<ScanHost>();
     conversation::register(registry);
     composer::register(registry);

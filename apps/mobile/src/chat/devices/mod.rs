@@ -31,6 +31,7 @@ pub(super) struct Device {
     pub(in crate::chat) credentials: Credentials,
 }
 
+#[cfg(test)]
 use crate::ui;
 #[cfg(test)]
 use crate::ui::{ActionStyle, action_button, row_control};
@@ -257,7 +258,7 @@ impl Devices {
 
 mod actions;
 mod page;
-pub(in crate::chat) use page::{mobile_version, speech_language_sheet};
+pub(in crate::chat) use page::mobile_version;
 
 #[cfg(test)]
 mod tests;

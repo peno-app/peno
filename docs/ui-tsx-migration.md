@@ -609,9 +609,11 @@ contrast audit run against the TSX entry (`tests/common/tsx_app.rs`) and pass.
 
 The **My desktops / settings** route is now `apps/mobile/app/features/devices/DevicesScreen.tsx` over
 `src/chat/bridge/devices.rs` (`Devices.state()` + commands for selection, alias/device-name dialogs,
-notifications, speech language, unpair and update checks). The Rust Add desktop and speech-language
-sheets stay mounted as native components; superseded Rust list/row UI is `#[cfg(test)]` for the existing
-Rust layout tests. Keyed `Each` desktop cards take `Accessor<DesktopCardView>` props so host-name and
+notifications, speech language, unpair and update checks). The speech-language sheet is now
+`apps/mobile/app/features/devices/VoiceLanguageSheet.tsx` over the existing `Devices` bridge
+(`voiceLanguageOptions`, `setVoiceLanguage`, `setVoiceLanguageSheetOpen`); only the Rust Add
+desktop sheet stays mounted as a native component, and superseded Rust list/row/sheet UI is
+`#[cfg(test)]` for the existing Rust layout tests. Keyed `Each` desktop cards take `Accessor<DesktopCardView>` props so host-name and
 status updates re-render instead of freezing the recycled row.
 
 The **Home sessions directory** is now `apps/mobile/app/features/home/HomeScreen.tsx` over
