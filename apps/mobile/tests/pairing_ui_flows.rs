@@ -744,5 +744,9 @@ fn cold_start_restores_cached_directory_and_messages_offline() {
     app.wait_for("Cached hello").unwrap();
     app.wait_for("Cached reply").unwrap();
     app.wait_for("id:chat-offline-messages").unwrap();
+    app.wait_for("id:chat-timeline").unwrap();
     app.wait_for("id:chat-input").unwrap();
+    app.back().unwrap();
+    app.wait_for("id:chat-sessions").unwrap();
+    app.wait_for("Cached session").unwrap();
 }

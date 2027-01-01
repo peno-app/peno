@@ -631,6 +631,15 @@ native slots. The superseded Rust pairing header/form is deleted. TSX bridge-dri
 `classList` (not precomputed `class` strings) so reactive state transitions keep foreground/background
 colors in sync; the WCAG contrast audit covers both light and dark appearances.
 
+The **conversation page** is now `apps/mobile/app/features/conversation/ConversationScreen.tsx` over
+`src/chat/bridge/conversation.rs` (`Conversation.state()` for the truncation/offline banners and
+composer availability). TSX owns the page layout, safe-area/keyboard padding and banners, while Rust
+keeps the virtualized timeline, notices, composer, preview overlay and attachment/options sheets as
+thin native slots (`ConversationTimeline`, `ConversationNotices`, `ConversationComposer`,
+`ConversationPreviews`, `ConversationAttachmentSheet`, `ConversationOptionsSheet`). The pre-TSX Rust
+`conversation()` view is retained under `#[cfg(test)]` for Rust layout tests. Desktop Link v2 e2e
+settings tests and the cached-offline conversation flow exercise the TSX page.
+
 ---
 
 ## 8. Testing and verification strategy

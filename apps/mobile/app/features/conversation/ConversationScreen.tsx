@@ -1,0 +1,49 @@
+import { Text, View } from "nsh";
+import {
+  Conversation,
+  ConversationAttachmentSheet,
+  ConversationComposer,
+  ConversationNotices,
+  ConversationOptionsSheet,
+  ConversationPreviews,
+  ConversationTimeline,
+  type ConversationState,
+} from "peno-mobile/native";
+import { live } from "../../lib/live";
+
+const state = live<ConversationState>(() => Conversation.state());
+
+/** The conversation page over thin Rust slots; each slot moves to TSX in turn. */
+export function ConversationScreen() {
+  const current = () => state();
+  return (
+    <View class="flex-1 w-full items-center bg-background pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] pb-[calc(env(keyboard-inset-height)+10px)]">
+      <View class="w-full flex-1 max-w-[620px] min-h-0">
+        <If when={current()?.truncated === true}>
+          {() => (
+            <View class="w-full items-center pt-2">
+              <Text class="text-sm text-muted-foreground">{current()?.truncatedLabel}</Text>
+            </View>
+          )}
+        </If>
+        <If when={current()?.offlineMessages === true}>
+          {() => (
+            <View testID="chat-offline-messages" class="w-full items-center bg-muted px-4 py-2">
+              <Text class="text-sm text-muted-foreground">{current()?.offlineLabel}</Text>
+            </View>
+          )}
+        </If>
+        <ConversationTimeline />
+        <ConversationPreviews />
+        <View class="w-full gap-3 px-[14px]">
+          <ConversationNotices />
+          <If when={current()?.writable === true}>
+            {() => <ConversationComposer />}
+          </If>
+        </View>
+        <ConversationAttachmentSheet />
+        <ConversationOptionsSheet />
+      </View>
+    </View>
+  );
+}

@@ -793,7 +793,8 @@ impl Chat {
         )
     }
 
-    /// The conversation screen's content, shared by the Rust page and the TSX shell.
+    /// The conversation screen's content, retained for the Rust layout tests.
+    #[cfg(test)]
     pub(super) fn conversation_content(self) -> impl IntoElement {
         view()
             .flex_1()
@@ -815,6 +816,7 @@ impl Chat {
     }
 }
 
+#[cfg(test)]
 fn composer_bottom_padding() -> Points {
     px(10.0)
         + if keyboard_height() > px(0.0) {

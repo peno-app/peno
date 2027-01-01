@@ -2,7 +2,6 @@ import { effect } from "nsh";
 import { NavPage, NavStack, createNavStack } from "nsh/base";
 import { Window } from "nsh/desktop";
 import {
-  ConversationContent,
   ConversationHeaderRight,
   ConversationHeaderTitle,
   MobileShell,
@@ -10,6 +9,7 @@ import {
   Shell,
   type ShellState,
 } from "peno-mobile/native";
+import { ConversationScreen } from "../features/conversation/ConversationScreen";
 import { DevicesScreen } from "../features/devices/DevicesScreen";
 import { HomeScreen } from "../features/home/HomeScreen";
 import { PairingScreen } from "../features/pairing/PairingScreen";
@@ -73,7 +73,7 @@ export function AppShell() {
                 headerRight={<ConversationHeaderRight />}
                 onDismiss={dismiss}
               >
-                <ConversationContent />
+                <ConversationScreen />
               </NavPage>
             );
           }

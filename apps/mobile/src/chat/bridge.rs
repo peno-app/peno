@@ -8,6 +8,7 @@
 use super::*;
 use nsh_core::element::{Registry, computed, create_root, global};
 
+mod conversation;
 mod devices;
 mod home;
 mod pairing;
@@ -153,12 +154,6 @@ pub fn HomeContent() -> impl IntoElement {
     chat().home_content()
 }
 
-/// The conversation screen's content, rendered inside the TSX page.
-#[component]
-pub fn ConversationContent() -> impl IntoElement {
-    chat().conversation_content()
-}
-
 /// The conversation header's title and status view.
 #[component]
 pub fn ConversationHeaderTitle() -> impl IntoElement {
@@ -192,10 +187,10 @@ pub(crate) fn register(registry: &mut Registry) {
         .register::<pairing::PairingArt>()
         .register::<pairing::PairingGuide>()
         .register::<pairing::PairingProgress>()
-        .register::<ConversationContent>()
         .register::<ConversationHeaderTitle>()
         .register::<ConversationHeaderRight>()
         .register::<devices::AddDesktopSheet>()
         .register::<devices::VoiceLanguageSheet>()
         .register::<ScanHost>();
+    conversation::register(registry);
 }

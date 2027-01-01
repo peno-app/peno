@@ -408,7 +408,7 @@ impl Chat {
         )
     }
 
-    fn writable(self) -> bool {
+    pub(super) fn writable(self) -> bool {
         self.current
             .with(|s| s.as_ref().is_some_and(|s| s.writable))
     }
@@ -439,7 +439,7 @@ impl Chat {
                 }))
     }
 
-    fn loading_conversation(self) -> bool {
+    pub(super) fn loading_conversation(self) -> bool {
         self.current.with(|s| {
             s.as_ref()
                 .is_some_and(|s| s.status == Status::Loading || s.title.is_empty())
@@ -507,7 +507,7 @@ impl Chat {
         })
     }
 
-    fn timeline(self) -> impl IntoElement {
+    pub(super) fn timeline(self) -> impl IntoElement {
         list(
             move || self.timeline_rows.with(Vec::len),
             move |at| {
@@ -799,10 +799,7 @@ impl Chat {
         )
     }
 
-    fn composer(self) -> impl IntoElement {
-        let picker = skills::Picker::new(self);
-        self.voice_input_ref.replace(Some(picker.input));
-        self.voice.input_ref.replace(Some(picker.input));
+    pub(super) fn composer(self, picker: skills::Picker) -> impl IntoElement {
         let active = self.voice.active;
         view().w_full().gap_3().child(picker.panel()).child(
             view()
@@ -885,7 +882,7 @@ impl Chat {
         )
     }
 
-    fn notices(self) -> impl IntoElement {
+    pub(super) fn notices(self) -> impl IntoElement {
         // An unbounded approval command or queue must not push the editable field off screen.
         scroll()
             .test_id("chat-notices")
@@ -927,6 +924,35 @@ impl Chat {
             )
     }
 
+    pub(super) fn attachment_sheet_host(self) -> impl IntoElement {
+        crate::ui::sheet::surface()
+            .open(move || Some(self.attach_sheet_open.get()))
+            .on_open_change(move |event: &SheetEvent| {
+                if let SheetEvent::OpenChange(open, _) = event {
+                    self.attach_sheet_open.set(*open);
+                }
+            })
+            .on_close(move || self.open_pending_picker())
+            .accessibility_label(tr("Add an attachment", "添加附件"))
+            .child(self.attachment_sheet())
+    }
+
+    pub(super) fn options_sheet_host(self) -> impl IntoElement {
+        crate::ui::sheet::surface()
+            .open(move || Some(self.sheet_open.get()))
+            .on_open_change(move |event: &SheetEvent| {
+                if let SheetEvent::OpenChange(open, _) = event {
+                    self.sheet_open.set(*open);
+                    if !*open {
+                        self.options_page.set(OptionsPage::Home);
+                    }
+                }
+            })
+            .accessibility_label(tr("Chat options", "聊天选项"))
+            .child(self.session_sheet())
+    }
+
+    #[cfg(test)]
     pub(super) fn conversation(self) -> impl IntoElement {
         view()
             .w_full()
@@ -973,34 +999,18 @@ impl Chat {
                     .px(px(14.))
                     .gap_3()
                     .child(self.notices())
-                    .child(when(move || self.writable(), move || self.composer())),
+                    .child(when(
+                        move || self.writable(),
+                        move || {
+                            let picker = skills::Picker::new(self);
+                            self.voice_input_ref.replace(Some(picker.input));
+                            self.voice.input_ref.replace(Some(picker.input));
+                            self.composer(picker)
+                        },
+                    )),
             )
-            .child(
-                crate::ui::sheet::surface()
-                    .open(move || Some(self.attach_sheet_open.get()))
-                    .on_open_change(move |event: &SheetEvent| {
-                        if let SheetEvent::OpenChange(open, _) = event {
-                            self.attach_sheet_open.set(*open);
-                        }
-                    })
-                    .on_close(move || self.open_pending_picker())
-                    .accessibility_label(tr("Add an attachment", "添加附件"))
-                    .child(self.attachment_sheet()),
-            )
-            .child(
-                crate::ui::sheet::surface()
-                    .open(move || Some(self.sheet_open.get()))
-                    .on_open_change(move |event: &SheetEvent| {
-                        if let SheetEvent::OpenChange(open, _) = event {
-                            self.sheet_open.set(*open);
-                            if !*open {
-                                self.options_page.set(OptionsPage::Home);
-                            }
-                        }
-                    })
-                    .accessibility_label(tr("Chat options", "聊天选项"))
-                    .child(self.session_sheet()),
-            )
+            .child(self.attachment_sheet_host())
+            .child(self.options_sheet_host())
     }
 }
 
