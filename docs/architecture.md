@@ -59,6 +59,11 @@ Design principles:
 
 ## Stack and language decisions
 
+> **UI migration proposal (2027-01-01):** both UI apps are planned to move to NSH mixed mode
+> (TSX screens with app-owned Rust nshm crates in `ext/`), keeping the daemon, protocol and relay
+> unchanged. The Rust UI rows below describe the current implementation until the one-shot cutover
+> release; see [UI migration to TSX](ui-tsx-migration.md).
+
 | Component | Choice | Why |
 |---|---|---|
 | Local daemon | **Rust** (not Go) | Reuse `src/agent/` (10 providers + shared ACP + reducer + history loaders) and the process/approval/persistence logic in `src/state/`. Only 1 of 25 files in `src/agent/` touches `nsh_`, so the extraction is mostly pure Rust; `tokio` is already a dependency; existing `tests/fixtures` fake CLIs and golden JSONL become daemon contract tests. A Go daemon would mean rewriting the agent layer and maintaining Go/Rust/TS type copies. |
@@ -1258,5 +1263,5 @@ protocol and relay are unaffected.
 - Daemon long-term event-log store format/schema (currently compact `state.json` + in-memory timelines), event-log retention and long-term attachment retention. Link v2 upload limits are defined in [the wire spec](../protocol/frames.md#attachment-uploads).
 - Whether remote clients may resolve "allow for session/always" approvals (default: remote may
   allow once/deny only, configurable policy).
-- Whether local IPC later migrates from token-authenticated loopback TCP JSONL to UDS + peer-uid credentials; whether desktop UI ever moves to TSX (not planned).
+- Whether local IPC later migrates from token-authenticated loopback TCP JSONL to UDS + peer-uid credentials (the proposed TSX migration keeps this transport behind the Rust native module). Whether the desktop and mobile UIs move to mixed TSX + Rust nshm is proposed in [UI migration to TSX](ui-tsx-migration.md); the Rust UI remains current until that plan is approved and cut over.
 - Relay scale-out beyond a single SQLite instance if the hosted service grows.
