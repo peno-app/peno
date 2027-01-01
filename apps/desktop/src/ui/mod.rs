@@ -183,12 +183,6 @@ fn with_active_session(
     }))
 }
 
-/// Voice notice mounted by the TSX composer.
-#[component]
-pub fn ComposerVoiceNotice() -> impl IntoElement {
-    with_active_session(|_store, _session| composer::composer_voice_notice().into_element())
-}
-
 /// Controlled composer input area mounted by the TSX composer.
 #[component]
 pub fn ComposerInputArea(props: ComposerInputAreaProps) -> impl IntoElement {
@@ -214,14 +208,6 @@ pub struct ComposerInputAreaProps {
 #[component]
 pub fn ComposerAddMenu() -> impl IntoElement {
     with_active_session(|store, session| composer::composer_add_menu(store, session).into_element())
-}
-
-/// Voice controls mounted by the TSX composer.
-#[component]
-pub fn ComposerVoiceControls() -> impl IntoElement {
-    with_active_session(|store, session| {
-        composer::composer_voice_controls(store, session).into_element()
-    })
 }
 
 /// Workspace/branch/context status strip mounted by the TSX composer.

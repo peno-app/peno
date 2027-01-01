@@ -24,10 +24,8 @@ fn native(registry: &mut Registry) {
     registry.tokens_from(ui::theme::tokens_source);
     registry
         .register::<ui::WorkspaceDropZone>()
-        .register::<ui::ComposerVoiceNotice>()
         .register::<ui::ComposerInputArea>()
         .register::<ui::ComposerAddMenu>()
-        .register::<ui::ComposerVoiceControls>()
         .register::<ui::ComposerStatusStrip>()
         .register::<ui::SnapshotAnchor>();
     bridge::register(registry);

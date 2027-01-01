@@ -61,14 +61,6 @@ pub(crate) fn accent_ink() -> AdaptiveColor {
     token_color("accent-ink", theme().primary)
 }
 
-pub(crate) fn warning_bg() -> AdaptiveColor {
-    token_color("warning-bg", theme().muted)
-}
-
-pub(crate) fn accent_line() -> AdaptiveColor {
-    token_color("accent-line", theme().primary)
-}
-
 /// Pure logo orange for non-text accents (dots, rings, progress tracks).
 pub(crate) fn brand_accent() -> AdaptiveColor {
     token_color("brand-accent", ORANGE)

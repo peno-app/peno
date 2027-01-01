@@ -92,31 +92,12 @@ fn tooltip_bubble(label: impl Fn() -> String + 'static) -> impl IntoElement {
         )
 }
 
-/// Voice notice banner, mounted by the TSX composer shell.
-pub fn composer_voice_notice() -> impl IntoElement {
-    let store = store();
-    view().child(when(
-        move || store.voice_control().notice.with(Option::is_some),
-        move || voice::voice_notice_banner(store.voice_control(), store),
-    ))
-}
-
 /// Add-attachment / skill / command menu, mounted by the TSX composer shell.
 pub fn composer_add_menu(store: Store, session: SessionModel) -> impl IntoElement {
     add_menu(
         store,
         session,
         crate::bridge::composer::notice_signal(),
-        crate::bridge::composer::input_ref(),
-    )
-}
-
-/// Voice input controls, mounted by the TSX composer shell.
-pub fn composer_voice_controls(store: Store, session: SessionModel) -> impl IntoElement {
-    voice::voice_controls(
-        store,
-        session,
-        store.voice_control(),
         crate::bridge::composer::input_ref(),
     )
 }
@@ -326,6 +307,20 @@ pub fn composer_input_area(
     let card_ref = element_ref();
     let voice = store.voice_control();
     cleanup(move || voice.stop_internal());
+    effect(move || {
+        if voice.active.get() {
+            on_key_with(
+                "escape",
+                KeyOptions {
+                    when: When::Always,
+                    repeat: false,
+                    for_focus: true,
+                    ..Default::default()
+                },
+                move |_| voice.cancel(session, input_ref),
+            );
+        }
+    });
     on_key_with(
         "mod+enter",
         KeyOptions {

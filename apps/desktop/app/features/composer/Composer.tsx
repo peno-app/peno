@@ -4,9 +4,7 @@ import {
   Composer as ComposerBridge,
   ComposerAddMenu,
   ComposerInputArea,
-  ComposerVoiceNotice,
   ComposerStatusStrip,
-  ComposerVoiceControls,
   SessionPicker,
   type ComposerState,
   type SessionPickerState,
@@ -15,6 +13,7 @@ import { live } from "../../lib/live";
 import { Icon, icons } from "../../ui";
 import { ComposerPermissionBar, ComposerReadOnlyCard } from "./ComposerPrompts";
 import { ComposerQueue } from "./ComposerQueue";
+import { ComposerVoiceControls, ComposerVoiceNotice } from "./ComposerVoice";
 import { PermissionSelect } from "./PermissionSelect";
 import { SessionConfigPicker } from "./SessionConfigPicker";
 

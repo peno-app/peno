@@ -128,6 +128,14 @@ pub struct ComposerState {
     pub permission: Option<PermissionPrompt>,
     /// Queued follow-ups, when any are waiting.
     pub queue: Option<QueueView>,
+    /// Voice input is active.
+    pub voice_active: bool,
+    /// The microphone is listening.
+    pub voice_listening: bool,
+    /// Voice input needs attention.
+    pub voice_notice: Option<String>,
+    /// Microphone permission was denied.
+    pub voice_permission_denied: bool,
 }
 
 impl ComposerState {
@@ -150,6 +158,10 @@ impl ComposerState {
             read_only_name: String::new(),
             permission: None,
             queue: None,
+            voice_active: false,
+            voice_listening: false,
+            voice_notice: None,
+            voice_permission_denied: false,
         }
     }
 }
@@ -553,6 +565,10 @@ impl Composer {
                     .permission
                     .with(|pending| pending.as_ref().map(|p| permission_prompt(store, p))),
                 queue: queue_view(session, read_only),
+                voice_active: store.voice_control().active.get(),
+                voice_listening: store.voice_control().listening.get(),
+                voice_notice: store.voice_control().notice.get(),
+                voice_permission_denied: store.voice_control().permission_denied.get(),
             }
         })
     }
@@ -674,6 +690,25 @@ impl Composer {
                 notice.try_set(outcome_notice(&outcome));
             });
         });
+    }
+
+    /// Starts or finishes desktop voice input.
+    pub fn toggle_voice(_cx: &mut ModuleCx) {
+        with_session(|store, session| {
+            let input_ref = signals().input_ref;
+            store.voice_control().toggle(store, session, input_ref);
+        });
+    }
+
+    /// Dismisses the voice notice banner.
+    pub fn dismiss_voice_notice(_cx: &mut ModuleCx) {
+        store().voice_control().notice.set(None);
+    }
+
+    /// Opens the OS microphone privacy settings.
+    pub fn open_voice_settings(_cx: &mut ModuleCx) {
+        let store = store();
+        store.voice_control().open_system_settings(store);
     }
 
     /// Withdraws one queued entry back into the composer draft.
