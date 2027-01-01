@@ -965,6 +965,9 @@ where
     S: AgentModelSource,
     G: Fn() -> ModelInfo + Copy + 'static,
 {
+    // A memo, so catalog updates that leave the levels alone keep the rows: a
+    // press landing on a replaced row would be lost.
+    let state = computed(move || source.effort_menu_state(kind, &model()));
     view()
         .test_id(&format!("model-effort-menu-{key}"))
         .w(px(214.0))
@@ -1001,49 +1004,46 @@ where
                         .truncate(),
                 ),
         )
-        .child(dynamic(move || {
-            let current = model();
-            match source.effort_menu_state(kind, &current) {
-                EffortMenuState::Loading => view()
-                    .w_full()
-                    .px(px(8.0))
-                    .py(px(8.0))
-                    .child(
-                        text(move || tr("Loading thinking levels…", "正在加载思考程度…"))
-                            .text_size(px(12.0))
-                            .text_color(move || theme().muted_foreground),
-                    )
-                    .into_element(),
-                EffortMenuState::Unavailable => view()
-                    .w_full()
-                    .px(px(8.0))
-                    .py(px(8.0))
-                    .child(
-                        text(move || {
-                            tr(
-                                "No thinking levels for this model",
-                                "当前模型没有思考程度选项",
-                            )
-                        })
+        .child(dynamic(move || match state.get() {
+            EffortMenuState::Loading => view()
+                .w_full()
+                .px(px(8.0))
+                .py(px(8.0))
+                .child(
+                    text(move || tr("Loading thinking levels…", "正在加载思考程度…"))
                         .text_size(px(12.0))
                         .text_color(move || theme().muted_foreground),
-                    )
-                    .into_element(),
-                EffortMenuState::Ready {
-                    options,
-                    allow_default,
-                } => view()
-                    .w_full()
-                    .flex_col()
-                    .child(each(
-                        move || effort_choices(options.clone(), allow_default),
-                        |choice: &EffortChoice| choice.value.clone(),
-                        move |choice, _| {
-                            model_effort_option(source, kind, model, choice, open, hovered_model)
-                        },
-                    ))
-                    .into_element(),
-            }
+                )
+                .into_element(),
+            EffortMenuState::Unavailable => view()
+                .w_full()
+                .px(px(8.0))
+                .py(px(8.0))
+                .child(
+                    text(move || {
+                        tr(
+                            "No thinking levels for this model",
+                            "当前模型没有思考程度选项",
+                        )
+                    })
+                    .text_size(px(12.0))
+                    .text_color(move || theme().muted_foreground),
+                )
+                .into_element(),
+            EffortMenuState::Ready {
+                options,
+                allow_default,
+            } => view()
+                .w_full()
+                .flex_col()
+                .child(each(
+                    move || effort_choices(options.clone(), allow_default),
+                    |choice: &EffortChoice| choice.value.clone(),
+                    move |choice, _| {
+                        model_effort_option(source, kind, model, choice, open, hovered_model)
+                    },
+                ))
+                .into_element(),
         }))
 }
 

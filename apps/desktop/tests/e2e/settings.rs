@@ -1256,6 +1256,59 @@ fn default_config_selects_model_and_thinking_together() {
     wait_for_picker(&mut app, "Thinking: High");
 }
 
+/// Refreshes a provider's model catalog from a second daemon client, as a
+/// background load finishing while the picker is open would.
+fn refresh_models_from_another_client(provider: &str) {
+    use nsh_app_peno::agent::provider::ProviderKind;
+    use peno_daemon::local::{DesktopMessage, connect_or_spawn_blocking};
+    use std::io::{BufRead, BufReader, Write};
+
+    let dir = std::path::PathBuf::from(std::env::var_os("NSH_PENO_DAEMON_DIR").unwrap());
+    let (mut stream, token) = connect_or_spawn_blocking(&dir).unwrap();
+    let call = DesktopMessage::Call {
+        id: 1,
+        method: "refresh_agent_models".to_owned(),
+        args: serde_json::json!({ "provider": ProviderKind::from_name(provider).unwrap() }),
+    };
+    for message in [DesktopMessage::Hello { token }, call] {
+        writeln!(stream, "{}", serde_json::to_string(&message).unwrap()).unwrap();
+    }
+    let mut lines = BufReader::new(stream).lines();
+    assert!(lines.any(|line| line.unwrap().contains("\"call_result\"")));
+}
+
+/// A catalog update that leaves the models alone must not close the open
+/// thinking-level flyout or replace its rows: a press on either is lost.
+#[test]
+fn thinking_level_flyout_survives_a_model_catalog_update() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _project, _log) = start_app("effort-rows-stable");
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+
+    app.press("id:settings-open").unwrap();
+    app.press("id:settings-nav-agents").unwrap();
+    app.wait_for("text:Default configuration").unwrap();
+    app.press("id:default-config-select").unwrap();
+    app.wait_for("3 models").unwrap();
+    app.press("id:model-effort-trigger-sonnet").unwrap();
+    app.wait_for("id:effort-option-high").unwrap();
+    let row = app.screen().press_target("id:effort-option-high").unwrap();
+
+    refresh_models_from_another_client("claude");
+    app.wait(std::time::Duration::from_secs(2)).unwrap();
+
+    assert_eq!(
+        app.screen()
+            .press_target("id:effort-option-high")
+            .expect("the flyout stays open"),
+        row
+    );
+    app.press("id:effort-option-high").unwrap();
+    app.wait_for("Claude Code · Sonnet · High").unwrap();
+}
+
 #[test]
 fn settings_model_refresh_forces_probe_and_updates_default_models() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
