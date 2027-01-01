@@ -21,16 +21,18 @@ use nsh_core::prelude::*;
 fn native(registry: &mut Registry) {
     registry.tokens_from(ui::theme::tokens_source);
     registry
-        .register::<Shell>()
-        .register::<ui::DefaultConfigPicker>();
+        .register::<ui::DefaultConfigPicker>()
+        .register::<ui::WorkspaceDropZone>()
+        .register::<ui::SidebarPane>()
+        .register::<ui::ChatPane>()
+        .register::<ui::UsagePane>()
+        .register::<ui::SchedulePane>()
+        .register::<ui::RemotePane>()
+        .register::<ui::DropPreview>()
+        .register::<ui::BotSettingsHost>()
+        .register::<ui::ImageViewer>()
+        .register::<ui::FolderDropNotice>()
+        .register::<ui::SnapshotAnchor>();
     bridge::register(registry);
     registry.assets(assets!());
-}
-
-/// The window content not yet ported to TSX. Owns the client store.
-#[component]
-pub fn Shell() -> impl IntoElement {
-    let store = bridge::store();
-    provide_context(store);
-    ui::shell(store)
 }

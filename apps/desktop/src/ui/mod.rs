@@ -22,6 +22,7 @@ use nsh_base::button;
 use nsh_base::theme;
 use nsh_core::LiveRegion;
 use nsh_core::element::desktop::{current_window, title_bar};
+use nsh_core::element::{create_root, global};
 use nsh_core::prelude::*;
 
 use crate::i18n::tr;
@@ -36,12 +37,33 @@ use sidebar::{Directory, Navigation};
 const FOLDER_PLUS_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/><path d="M12 10v6"/><path d="M9 13h6"/></svg>"#;
 const DROP_CLOSE_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>"#;
 
-/// Root layout. Called from `app_window().content(..)` where `current_window()` is the main window.
-pub fn shell(store: Store) -> impl IntoElement {
-    let navigation = Navigation::new(store);
-    menu::install(store, navigation.directory);
-    let share = remote::Share::new(store);
-    share.auto_resume(store);
+/// State the sidebar and the panes share. It lives in its own root, like the
+/// store, so no single component owns it.
+#[derive(Clone, Copy)]
+struct Chrome {
+    navigation: Navigation,
+    share: remote::Share,
+}
+
+fn chrome(store: Store) -> Chrome {
+    let slot = global::<Option<Chrome>>();
+    if let Some(chrome) = slot.get_untracked() {
+        return chrome;
+    }
+    let (_, chrome) = create_root(|| {
+        let share = remote::Share::new(store);
+        share.auto_resume(store);
+        Chrome {
+            navigation: Navigation::new(store),
+            share,
+        }
+    });
+    slot.set(Some(chrome));
+    chrome
+}
+
+fn install_window_hooks(store: Store) {
+    menu::install(store, chrome(store).navigation.directory);
     #[cfg(target_os = "macos")]
     {
         let settings_open = store.settings_open_signal();
@@ -80,7 +102,13 @@ pub fn shell(store: Store) -> impl IntoElement {
             }));
         }
     });
+}
 
+/// The window root: installs the window's hooks and takes dropped folders.
+#[component]
+pub fn WorkspaceDropZone(props: WorkspaceDropZoneProps) -> impl IntoElement {
+    let store = crate::bridge::store();
+    install_window_hooks(store);
     view()
         .test_id("workspace-drop-root")
         .flex_1()
@@ -106,72 +134,91 @@ pub fn shell(store: Store) -> impl IntoElement {
             let kind = classify_folder_drop(&event.uris, &event.links, !event.files.is_empty());
             handle_main_pane_drop(store, kind);
         })
-        .child(daemon_error_banner(store))
-        .child(
-            view()
-                .flex_1()
-                .w_full()
-                .flex_row()
-                .overflow_hidden()
-                .child(sidebar::sidebar(store, navigation))
-                .child(main_pane(store, navigation, share)),
-        )
-        // Keep a zero-height reactive anchor so daemon snapshot arrivals
-        // produce a commit even when only non-visual session state changed.
-        .child(view().h(px(0.0)).w(move || {
-            px(if store.revision_signal().get().is_multiple_of(2) {
-                0.0
-            } else {
-                0.01
-            })
-        }))
-        .child(dynamic(move || {
-            let Some(target) = store.bot_settings_signal().get() else {
-                return view().into_element();
-            };
-            untracked(|| bots::bot_settings(store, target)).into_element()
-        }))
-        .child(image_viewer(store))
-        .child(folder_drop_notice(store))
+        .child(props.children)
 }
 
-fn daemon_error_banner(store: Store) -> impl IntoElement {
+/// The props of [`WorkspaceDropZone`].
+#[derive(Debug, Clone, PartialEq, Props)]
+pub struct WorkspaceDropZoneProps {
+    /// The window's content.
+    pub children: Prop<Children>,
+}
+
+/// The navigation rail and the directory list (not yet ported to TSX).
+#[component]
+pub fn SidebarPane() -> impl IntoElement {
+    let store = crate::bridge::store();
+    sidebar::sidebar(store, chrome(store).navigation)
+}
+
+/// The conversation page (not yet ported to TSX).
+#[component]
+pub fn ChatPane() -> impl IntoElement {
+    chat_content(crate::bridge::store())
+}
+
+/// The usage page (not yet ported to TSX).
+#[component]
+pub fn UsagePane() -> impl IntoElement {
+    let store = crate::bridge::store();
+    usage::usage_window(store, chrome(store).navigation.provider)
+}
+
+/// The automations page (not yet ported to TSX).
+#[component]
+pub fn SchedulePane() -> impl IntoElement {
+    let store = crate::bridge::store();
+    automations::automations_window(store, chrome(store).navigation.automation)
+}
+
+/// The remote devices page (not yet ported to TSX).
+#[component]
+pub fn RemotePane() -> impl IntoElement {
+    let store = crate::bridge::store();
+    remote::page(store, chrome(store).share)
+}
+
+/// The drop target shown over the page while a folder is dragged.
+#[component]
+pub fn DropPreview() -> impl IntoElement {
+    right_pane_drop_preview_layer(crate::bridge::store())
+}
+
+/// The bot settings dialog (not yet ported to TSX).
+#[component]
+pub fn BotSettingsHost() -> impl IntoElement {
+    let store = crate::bridge::store();
     dynamic(move || {
-        let Some(message) = store.daemon_error_signal().get() else {
+        let Some(target) = store.bot_settings_signal().get() else {
             return view().into_element();
         };
-        view()
-            .test_id("daemon-error-banner")
-            .w_full()
-            .flex_none()
-            .role(AccessibilityRole::Alert)
-            .flex_row()
-            .items_center()
-            .gap(px(12.0))
-            .pl(px(16.0))
-            .pr(|| px(16.0) + title_bar().right)
-            .py(px(8.0))
-            .bg(move || theme().card)
-            .border_b_1()
-            .border_b_color(move || theme().destructive.opacity(0.35))
-            .child(
-                view().flex_1().min_w(px(0.0)).child(
-                    text(move || message.clone())
-                        .w_full()
-                        .text_size(px(12.0))
-                        .line_height(px(18.0))
-                        .text_color(move || theme().foreground),
-                ),
-            )
-            .child(
-                Button::tr("Restart", "重启")
-                    .size(ControlSize::Sm)
-                    .tone(ButtonTone::Outline)
-                    .test_id("daemon-error-restart")
-                    .on_press(move || store.restart_desktop())
-                    .into_element(),
-            )
-            .into_element()
+        untracked(|| bots::bot_settings(store, target)).into_element()
+    })
+}
+
+/// The full-window image preview (not yet ported to TSX).
+#[component]
+pub fn ImageViewer() -> impl IntoElement {
+    image_viewer_overlay(crate::bridge::store())
+}
+
+/// The notice after a folder drop (not yet ported to TSX).
+#[component]
+pub fn FolderDropNotice() -> impl IntoElement {
+    folder_notice(crate::bridge::store())
+}
+
+/// A zero-height reactive anchor, so daemon snapshot arrivals produce a commit
+/// even when only non-visual session state changed.
+#[component]
+pub fn SnapshotAnchor() -> impl IntoElement {
+    let store = crate::bridge::store();
+    view().h(px(0.0)).w(move || {
+        px(if store.revision_signal().get().is_multiple_of(2) {
+            0.0
+        } else {
+            0.01
+        })
     })
 }
 
@@ -275,7 +322,7 @@ fn workspace_drop_overlay_card(store: Store, style: FolderDropPreviewStyle) -> i
         ))
 }
 
-fn folder_drop_notice(store: Store) -> impl IntoElement {
+fn folder_notice(store: Store) -> impl IntoElement {
     view()
         .absolute()
         .bottom(px(20.0))
@@ -337,7 +384,7 @@ const MINUS_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0
 /// composer chip to show it large. Wheel or the toolbar zooms (25%-800%),
 /// dragging pans a zoomed image, and backdrop press, Escape, double-click
 /// or the close button dismiss it.
-fn image_viewer(store: Store) -> impl IntoElement {
+fn image_viewer_overlay(store: Store) -> impl IntoElement {
     let preview = store.image_preview_signal();
     // Zoom, pan and the drag anchor belong to the current image, not the window.
     use nsh_core::element::linked_signal;
@@ -534,31 +581,7 @@ fn image_viewer(store: Store) -> impl IntoElement {
     })
 }
 
-fn main_pane(store: Store, navigation: Navigation, share: remote::Share) -> impl IntoElement {
-    let pane = store.main_pane_signal();
-    view()
-        .test_id("main-pane")
-        .relative()
-        .flex_1()
-        .h_full()
-        .min_w(px(0.0))
-        .flex_col()
-        .bg(move || theme().background)
-        .child(dynamic(move || {
-            let active = pane.get();
-            untracked(|| match active {
-                MainPane::Chat => chat_pane(store).into_element(),
-                MainPane::Usage => usage::usage_window(store, navigation.provider).into_element(),
-                MainPane::Schedule => {
-                    automations::automations_window(store, navigation.automation).into_element()
-                }
-                MainPane::Remote => remote::page(store, share).into_element(),
-            })
-        }))
-        .child(right_pane_drop_preview_layer(store))
-}
-
-fn chat_pane(store: Store) -> impl IntoElement {
+fn chat_content(store: Store) -> impl IntoElement {
     let session = computed(move || store.active_session());
     view()
         .flex_1()
@@ -923,4 +946,4 @@ const ALERT_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0
 const BOT_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 7h14q2 0 2 2v9q0 2-2 2H5q-2 0-2-2V9q0-2 2-2ZM12 7V3H9M8 12v3m8-3v3M1 12v4m22-4v4"/></svg>"#;
 const PEN_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 16-1 5 5-1L21 7l-4-4ZM14 6l4 4"/></svg>"#;
 
-use controls::{Button, ButtonTone, ControlSize, IconButton, IconButtonTone};
+use controls::{ControlSize, IconButton, IconButtonTone};

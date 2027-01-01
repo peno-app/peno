@@ -7,6 +7,7 @@ mod about;
 mod agents;
 mod rename;
 mod settings;
+mod shell;
 mod workspace_settings;
 
 use nsh_core::element::{Registry, create_root, global};
@@ -20,6 +21,7 @@ pub(crate) fn register(registry: &mut Registry) {
         .module::<agents::Agents>()
         .module::<rename::Rename>()
         .module::<settings::Settings>()
+        .module::<shell::MainShell>()
         .module::<workspace_settings::WorkspaceSettings>();
 }
 

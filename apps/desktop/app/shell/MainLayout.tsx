@@ -1,0 +1,71 @@
+import { Text, View } from "nsh";
+import { titleBar } from "nsh/desktop";
+import {
+  BotSettingsHost,
+  ChatPane,
+  DropPreview,
+  FolderDropNotice,
+  ImageViewer,
+  MainShell,
+  RemotePane,
+  SchedulePane,
+  SidebarPane,
+  SnapshotAnchor,
+  UsagePane,
+  WorkspaceDropZone,
+  type ShellState,
+} from "peno/native";
+import { tr } from "../lib/i18n";
+import { live } from "../lib/live";
+import { Button } from "../ui";
+
+const shell = live<ShellState>(() => MainShell.state());
+
+function DaemonErrorBanner(props: { message: string }) {
+  return (
+    <View
+      testID="daemon-error-banner"
+      role="alert"
+      class="w-full shrink-0 flex-row items-center gap-3 border-b border-destructive/35 bg-card py-2 pl-4"
+      style={{ paddingRight: 16 + titleBar().right }}
+    >
+      <View class="min-w-0 flex-1">
+        <Text class="w-full text-xs leading-[18px] text-foreground">{props.message}</Text>
+      </View>
+      <Button testID="daemon-error-restart" variant="outline" size="sm" onPress={() => MainShell.restart()}>
+        {tr("Restart", "重启")}
+      </Button>
+    </View>
+  );
+}
+
+export function MainLayout() {
+  const page = () => shell()?.page ?? "chat";
+  return (
+    <WorkspaceDropZone class="flex-1">
+      <If when={shell()?.daemonError}>{(message) => <DaemonErrorBanner message={message()} />}</If>
+      <View class="w-full flex-1 flex-row overflow-hidden">
+        <SidebarPane />
+        <View testID="main-pane" class="relative h-full min-w-0 flex-1 flex-col bg-background">
+          <If when={page() === "chat"}>
+            <ChatPane />
+          </If>
+          <If when={page() === "usage"}>
+            <UsagePane />
+          </If>
+          <If when={page() === "schedule"}>
+            <SchedulePane />
+          </If>
+          <If when={page() === "remote"}>
+            <RemotePane />
+          </If>
+          <DropPreview />
+        </View>
+      </View>
+      <SnapshotAnchor />
+      <BotSettingsHost />
+      <ImageViewer />
+      <FolderDropNotice />
+    </WorkspaceDropZone>
+  );
+}

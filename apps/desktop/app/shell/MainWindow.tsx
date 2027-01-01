@@ -1,6 +1,6 @@
 import { platform, signal } from "nsh";
 import { Application, Window, type TitleBarOptions } from "nsh/desktop";
-import { Shell } from "peno/native";
+import { MainLayout } from "./MainLayout";
 import { SettingsWindow } from "../features/settings/SettingsWindow";
 import { WorkspaceSettingsDialog } from "../features/workspace/WorkspaceSettingsDialog";
 import { RenameDialog } from "../features/workspace/RenameDialog";
@@ -28,7 +28,7 @@ export function MainWindow() {
       // Transparent Win32 windows lose their frame, shadow and caption buttons.
       transparent={platform.os !== "windows"}
     >
-      <Shell class="flex-1" />
+      <MainLayout />
       <SettingsWindow />
       <WorkspaceSettingsDialog />
       <RenameDialog />
