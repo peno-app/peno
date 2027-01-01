@@ -483,9 +483,22 @@ These are internal implementation slices on the migration branch, not a producti
 
 ### 7.1 Split daemon contract from daemon implementation
 
-Today `apps/desktop/Cargo.toml` depends on `peno-daemon = { path = "../../daemon" }` (for IPC types,
-snapshots, env overrides, provider metadata, in-process test daemon). Move shared DTO/frame definitions to
-a small crate, e.g. `daemon-api/` or inside `protocol/rust` as a `peno-daemon-api` crate:
+**Stage 1 done (2027-01-01):** `daemon-api/` (`peno-daemon-api`) now owns the local IPC contract:
+`Endpoint`, `ENDPOINT_FILE`, `FailureKind`, `DeviceState`, `DevicePhase`, `DeviceInfo`, `HostStatus`,
+`DesktopMessage`, `classify_device_phase`, `state_dir`/`endpoint_path`/`read_endpoint`, and re-exports
+`Command`/`View`/`AttachmentMeta` from `peno-protocol`. `peno-daemon` re-exports these types so no daemon
+path changed; `apps/desktop` imports its DTOs (`DesktopMessage`, `DeviceInfo`, `DevicePhase`, `DeviceState`,
+`HostStatus`, `Endpoint`) from `peno-daemon-api`, and CI tests/clippy/format the new crate. Wire-shape
+tests cover `Endpoint`, `DesktopMessage` and device-phase escalation.
+
+**Remaining (Stage 2):** `ServerMessage` and `StateSnapshot` still live in `peno-daemon` because the
+snapshot embeds DTOs from daemon's agent/provider/reducer/quota/automations/bots/git/types modules;
+`apps/desktop` still depends on `peno-daemon` for local transport spawn/connect, `private_file`, `proxy`,
+`quota`, `host_name`, `windows`, `process_tree` and `state.json` constants. Moving the snapshot DTO closure
+(and then the standalone client helpers) into `peno-daemon-api` will let the desktop nshm drop the full
+daemon dependency.
+
+Original plan:
 
 - `Endpoint`, `DesktopMessage`, `ServerMessage`, `StateSnapshot` and nested session/workspace/item DTOs,
   `Command`/`View` re-exports from `peno-protocol`.

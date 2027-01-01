@@ -2,7 +2,7 @@
 
 use nsh_core::element::computed;
 use nsh_core::prelude::*;
-use peno_daemon::local::{DeviceInfo, DevicePhase};
+use peno_daemon_api::local::{DeviceInfo, DevicePhase};
 use peno_link::Failure;
 
 use super::store;

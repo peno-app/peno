@@ -1,0 +1,10 @@
+//! Wire contract between `peno-daemon` and its local desktop client.
+//!
+//! This crate holds only protocol/endpoint/pairing DTOs and pure helpers so
+//! clients can depend on the contract without pulling in the daemon's agent
+//! adapters, tokio runtime, database or process management. Serialized shapes
+//! are unchanged from the original `peno_daemon::local` definitions.
+
+pub mod local;
+
+pub use peno_protocol::app::{AttachmentMeta, Command, View};

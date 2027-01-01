@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 pub const IDENTITY_FILE: &str = "identity.json";
 pub const LINKS_FILE: &str = "links.json";
-pub const ENDPOINT_FILE: &str = "endpoint.json";
+pub use peno_daemon_api::local::ENDPOINT_FILE;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct HostIdentityState {

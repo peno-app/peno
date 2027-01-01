@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use nsh_core::prelude::*;
 use nsh_core::{DialogButton, DialogButtonStyle};
-use peno_daemon::local::{DesktopMessage, ServerMessage};
+use peno_daemon::local::ServerMessage;
 use peno_daemon::quota::ProviderQuota;
 use peno_daemon::state::snapshot::{
     ItemSnapshot as DaemonItemSnapshot, SessionSnapshot as DaemonSessionSnapshot,
@@ -20,6 +20,7 @@ use peno_daemon::state::snapshot::{
     WorkspaceSnapshot as DaemonWorkspaceSnapshot,
 };
 use peno_daemon::state::{FollowUpBehavior, SendMode, SendOutcome};
+use peno_daemon_api::local::DesktopMessage;
 use serde_json::{Value, json};
 
 use crate::agent::events::{EffortOption, ModelInfo, PermissionMode};

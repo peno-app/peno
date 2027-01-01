@@ -2726,6 +2726,7 @@ dependencies = [
  "nsh-updater",
  "peno-chat-presentation",
  "peno-daemon",
+ "peno-daemon-api",
  "peno-link",
  "peno-provider-icons",
  "qrcode",
@@ -3665,6 +3666,7 @@ dependencies = [
  "image",
  "log",
  "peno-chat-presentation",
+ "peno-daemon-api",
  "peno-link",
  "peno-protocol",
  "rusqlite",
@@ -3676,6 +3678,16 @@ dependencies = [
  "ureq",
  "windows-sys 0.61.2",
  "zstd",
+]
+
+[[package]]
+name = "peno-daemon-api"
+version = "0.1.0"
+dependencies = [
+ "peno-link",
+ "peno-protocol",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

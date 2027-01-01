@@ -86,6 +86,8 @@ jobs:
             cargo_args: --locked
           - crate: apps/peno-link
             cargo_args: --locked
+          - crate: daemon-api
+            cargo_args: --locked
           - crate: daemon
             cargo_args: --locked
           - crate: apps/mobile
@@ -379,6 +381,7 @@ jobs:
             protocol/rust/Cargo.toml \
             apps/peno-chat-presentation/Cargo.toml \
             apps/peno-link/Cargo.toml \
+            daemon-api/Cargo.toml \
             daemon/Cargo.toml \
             apps/mobile/Cargo.toml \
             apps/desktop/Cargo.toml; do
