@@ -1,4 +1,4 @@
-import theme from "../../../theme.json";
+import theme from "../../../../peno-ui/theme.json";
 
 export type ThemeChoice = "system" | "light" | "dark";
 

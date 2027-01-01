@@ -552,7 +552,7 @@ border and subtle fill on hover, and the open state keeps the border with an acc
 wrappers instead of restyling raw NSH selects, switches or segmented radios, and custom popovers
 reuse `OptionRow` so option rows stay visually consistent with native selects.
 
-Brand theme tokens live in `apps/desktop/theme.json`, named by `nsh.json` `"theme"`; TSX classes
+Brand theme tokens live in `apps/peno-ui/theme.json`, named by each app's `nsh.json` `"theme"`; TSX classes
 and the remaining Rust `theme()` reads share it. The fixed 76 pt
 charcoal navigation rail (`rail-*`) is separate from the resizable directory and Settings
 (`sidebar`); `sidebar_width` continues to store only the resizable region. Hiding it is local to
@@ -922,8 +922,9 @@ device socket. Direct-only pairings have no relay rows.
 
 `App.tsx` is the entry and imports `peno-mobile/native` from the app's crate. Rust owns the
 pairing, protocol, Keychain, offline cache and push state. The screens are still Rust, mounted as
-the `Shell` component; they move to `app/` one feature at a time. `theme.json` holds the palette
-for both sides, and a unit test keeps the Rust constants equal to it. UI tests build the TSX
+the `Shell` component; they move to `app/` one feature at a time. The shared
+`apps/peno-ui/theme.json` holds the palette for both sides, and a unit test keeps the Rust constants
+equal to it. UI tests build the TSX
 entry with `nsh build`, so they need the `nsh` CLI.
 
 The [NSH mobile client](../README.md#mobile-app) saves multiple desktops and connects to the desktop's

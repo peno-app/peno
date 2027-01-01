@@ -50,7 +50,17 @@
       "white": "#FFFFFF",
       "scrim": "#11100F",
       "qr-paper": "#FFFFFF",
-      "qr-ink": "#312F2C"
+      "qr-ink": "#312F2C",
+      "side": "#F6F4EE",
+      "soft": "#F9F8F4",
+      "subtle": "#716B62",
+      "brand": "#FF8001",
+      "ivory": "#FFF9EF",
+      "fog": "#C9C3B9",
+      "inverse-amber": "#FFAE58",
+      "hero-dark": "#312F2C",
+      "viewer": "#201F1D",
+      "code-surface": "#FAF9F6"
     },
     "dark": {
       "background": "#232220",
@@ -102,7 +112,17 @@
       "white": "#FFFFFF",
       "scrim": "#11100F",
       "qr-paper": "#FFFFFF",
-      "qr-ink": "#312F2C"
+      "qr-ink": "#312F2C",
+      "side": "#292825",
+      "soft": "#2C2A27",
+      "subtle": "#B4AEA4",
+      "brand": "#FF8001",
+      "ivory": "#FFF9EF",
+      "fog": "#C9C3B9",
+      "inverse-amber": "#FFAE58",
+      "hero-dark": "#312F2C",
+      "viewer": "#201F1D",
+      "code-surface": "#2C2A27"
     }
   }
 }

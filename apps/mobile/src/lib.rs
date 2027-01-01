@@ -27,7 +27,7 @@ fn native(registry: &mut Registry) {
 
 /// The palette `App.tsx` draws with (`nsh.json` `"theme"`). The constants below
 /// mirror it for the screens still drawn by Rust.
-const THEME: &str = include_str!("../theme.json");
+const THEME: &str = include_str!("../../peno-ui/theme.json");
 
 fn theme_tokens(json: Option<&str>) -> Result<(Tokens, Vec<String>), String> {
     let tokens = nsh_base::tokens_of(Some(json.unwrap_or(THEME))).map_err(|e| e.to_string())?;
@@ -159,7 +159,7 @@ mod theme_tests {
             ("side", SIDE),
             ("soft", SOFT),
             ("subtle", SUBTLE),
-            ("code-bg", CODE_BG),
+            ("code-surface", CODE_BG),
             ("success-bg", SUCCESS_BG),
             ("inverse-amber", INVERSE_AMBER),
             ("muted", QUIET),

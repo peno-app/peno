@@ -11,7 +11,7 @@ use nsh_core::element::{AdaptiveColor, Tokens};
 use nsh_core::prelude::*;
 
 /// The brand palette, shared with the TSX screens (`nsh.json` `"theme"`).
-const BRAND_THEME: &str = include_str!("../../theme.json");
+const BRAND_THEME: &str = include_str!("../../../peno-ui/theme.json");
 
 /// `Registry::tokens_from` entry point: the app's theme file, else the brand one.
 pub fn tokens_source(json: Option<&str>) -> Result<(Tokens, Vec<String>), String> {

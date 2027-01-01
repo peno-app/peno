@@ -33,5 +33,5 @@
       ]
     }
   },
-  "theme": "theme.json"
+  "theme": "../peno-ui/theme.json"
 }

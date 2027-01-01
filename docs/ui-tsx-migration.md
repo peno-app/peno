@@ -72,15 +72,15 @@ the TSX shell.
 
 | Item | Current state on `refactor/tsx-ui` |
 |---|---|
-| `apps/desktop/nsh.json` | `"rust": "."`, no `"root"`, `"theme": "theme.json"`, no `capabilities` key, updater `github` config, `nsh-extra` `speech` dependency |
-| `apps/mobile/nsh.json` | `"rust": "."`, no `"root"`, `"theme": "theme.json"`, `schemes: ["peno"]`, Android updater `url`, `nsh-scanner 0.3.0`, `nsh-extra` `push` + `speech` |
+| `apps/desktop/nsh.json` | `"rust": "."`, no `"root"`, `"theme": "../peno-ui/theme.json"`, no `capabilities` key, updater `github` config, `nsh-extra` `speech` dependency |
+| `apps/mobile/nsh.json` | `"rust": "."`, no `"root"`, `"theme": "../peno-ui/theme.json"`, `schemes: ["peno"]`, Android updater `url`, `nsh-scanner 0.3.0`, `nsh-extra` `push` + `speech` |
 | Desktop TSX baseline | `App.tsx` → `app/shell/MainWindow.tsx` hosts `<Window>` with `app/shell/MainLayout.tsx` plus `<SettingsWindow/>`. The TSX layout places the chat timeline (`app/features/chat/` over `src/bridge/chat.rs`), composer shell (`app/features/composer/` over `src/bridge/{composer,session_picker}.rs`) and shared agent/model picker (`app/features/picker/`); Rust wrappers still own the composer input card, suggestions, attachments, queue, voice controls, approval bar, read-only card and status strip mounted inside that shell. `src/bridge/shell.rs` selects the page. All settings tabs (including the default-configuration picker) are TSX. Shared controls live in `app/ui/` (`Button`, `Card`, `Icon`, `IconButton`, `Markdown`, `ProgressBar`, `Segmented`, `Select`, `Switch`, `TextField`, `icons`, `typography`); `app/lib/live.ts` mirrors Rust `state()` memos, `app/lib/i18n.ts` provides reactive `tr(en, zh)` over `nsh` `locale()` |
 | Desktop Rust baseline | Crate at `apps/desktop/src/` (`#[native_module("peno/native")]`): `bridge/{mod,settings,about}.rs` exposes `Settings`/`About` modules (`state()` `Memo` + commands) over one `global::<Option<Store>>()` shared with Rust UI; The navigation rail (`app/shell/Rail.tsx`) and the directory pane (`app/features/sidebar/` over `src/bridge/sidebar.rs`) are TSX. The whole sidebar, including the session tree, is TSX. The shared agent/model picker is TSX (`app/features/picker/`, session state from `src/bridge/session_picker.rs`, settings defaults from `src/bridge/models.rs`); the Bot and automation dialogs (`app/features/editors/` over `src/bridge/editors.rs`) and the composer use it too. Rust still owns the composer input card, suggestions, attachments, queue, voice controls, approval bar, read-only card and status strip through thin wrappers mounted by the TSX shell, and keeps the draft title sync/flush hooks; the chat timeline is TSX with per-row bridge memos (`src/bridge/chat.rs`); the Remote page is TSX (`app/features/remote/` over `src/bridge/remote.rs`, pairing logic in `src/remote/`); the automations page is TSX (`app/features/automations/` over `src/bridge/automations.rs`) and opens the TSX automation dialog; the usage page is TSX (`app/features/usage/` over `src/bridge/usage.rs`); `theme.rs` mirrors `theme.json` for Rust `theme()` reads; 97 Rust files, 265 Rust tests |
-| Mobile TSX baseline | `App.tsx` → `app/shell/AppShell.tsx` wraps `<Window><Shell class="flex-1"/></Window>` from `peno-mobile/native`; no mobile feature screens or bridge modules are ported yet; `theme.json` carries mobile roles; `src/lib.rs` mirrors tokens through `theme_tokens` and exports `Shell` |
+| Mobile TSX baseline | `App.tsx` → `app/shell/AppShell.tsx` wraps `<Window><Shell class="flex-1"/></Window>` from `peno-mobile/native`; no mobile feature screens or bridge modules are ported yet; the shared `apps/peno-ui/theme.json` carries both apps' roles (including mobile aliases such as `side`/`soft`/`brand`/`hero-dark`/`viewer`/`code-surface`); `src/lib.rs` mirrors tokens through `theme_tokens` and exports `Shell` |
 | Mobile Rust baseline | 42 files, 139 Rust tests; `peno-link` Link v2: Noise `KKpsk0`, relay WSS, LAN direct WebSocket listener, mDNS discovery, pairing/invite validation, identity/keychain, chunked E2EE attachments |
 | Tests baseline | Desktop 265 Rust tests + `App.test.tsx` TSX smoke test; mobile 139 Rust tests + `App.test.tsx` TSX smoke test; Rust e2e helpers build and mount the TSX entry through `tests/common/tsx_app.rs`; daemon fixtures/golden JSONL unchanged |
 | Persistence and IPC | `Store` in `src/state/client/` mirrors daemon snapshots into NSH signals; `IpcWorker` is a dedicated FIFO thread with a persistent non-subscribed loopback socket; daemon listens on `127.0.0.1` with OS-assigned port + token in `endpoint.json`, JSONL frames, 16 MiB line limit (`daemon/src/local/mod.rs`) |
-| Theme/i18n baseline | Each app has its own `theme.json` (desktop uses `sidebar*`/`rail-*` roles; mobile uses `side`/`soft`/`brand`/`hero-dark`/`viewer` roles); Rust `tokens_from`/`theme_tokens` reads the same JSON for Rust `theme()` calls. TSX strings use `tr(en, zh)`; Rust `src/i18n.rs` remains the shared Rust table; `nsh/i18n` `locales/` catalogs are not adopted yet |
+| Theme/i18n baseline | One shared `apps/peno-ui/theme.json` merges desktop roles (`sidebar*`/`rail-*`) and mobile roles (`side`/`soft`/`brand`/`hero-dark`/`viewer`/`code-surface` as aliases where names differ); both `nsh.json` `"theme"` entries point at it, and Rust `ui/theme.rs` / `theme_tokens` read the same file through `include_str!`. TSX strings use `tr(en, zh)`; Rust `src/i18n.rs` remains the shared Rust table; `nsh/i18n` `locales/` catalogs are not adopted yet |
 | Native crate layout | Both crates still sit at app root (`"rust": "."`); there is no `ext/` crate yet; shared TSX controls live in `apps/peno-ui`; `peno-daemon-api` is not extracted yet |
 | NSH 0.11 declarations | `.nsh/types/**` generated for desktop and mobile (`nsh`, `nsh/base`, `nsh/desktop`, `nsh/mobile`, `nsh/i18n`, `nsh/updater`, `nsh/test`, standard modules, `nsh-extra`, `peno/native`, `peno-mobile/native`) |
 
@@ -92,7 +92,7 @@ the TSX shell.
 | TSX mirror | `app/lib/live.ts` `live<T>(() => Module.state())` subscribes once at module level and exposes an `Accessor<T | undefined>`; TSX never keeps a second copy of authoritative state | Reuse for every feature; add typed helper modules under `app/native/` or `app/state/` as modules grow; keep state reads in bindings and mutations through commands |
 | TSX controls | `app/ui/` wraps `nsh/base` with token classes; settings tabs compose these controls and use `theme.json` roles | Extract/merge the common desktop/mobile controls into `apps/peno-ui/`, keep app-specific patterns above it, add missing `nsh/base` wrappers (Dialog, Sheet, ListRow, Menu, OptionRow, Toast, etc.) |
 | i18n | `app/lib/i18n.ts` `tr(en, zh)` reads `nsh` `locale()` reactively; Rust `tr` remains for Rust screens and bridge strings | Port UI strings to `locales/` + `nsh/i18n` (or a shared TS catalog) while keeping `peno-chat-presentation`/Rust labels single-sourced through the bridge |
-| Theme | `nsh.json` `"theme": "theme.json"` for TSX classes; Rust mirrors the same JSON in `tokens_from`/`theme_tokens`; `ui/theme.rs` still carries the desktop token registry | Merge desktop/mobile roles into one shared `apps/peno-ui/theme.json` (preserve existing token names/aliases) and point both apps at it; keep Rust token readers aligned |
+| Theme | Both `nsh.json` files point `"theme"` at the shared `apps/peno-ui/theme.json`; Rust mirrors the same JSON in `tokens_from`/`theme_tokens`; `ui/theme.rs` still carries the desktop token registry | Keep desktop/mobile roles and aliases in the single shared `apps/peno-ui/theme.json`; keep Rust token readers aligned |
 | Tests | `App.test.tsx` smoke tests mount the TSX entry; Rust e2e tests build the TSX bundle via `tests/common/tsx_app.rs` and drive the mounted TSX app | Replace each ported Rust screen's flow tests with TSX/headless tests; keep Rust unit tests for store/bridge/daemon logic; track all 404 existing Rust tests in the parity checklist |
 | Settings window | `MainWindow.tsx` always renders `<SettingsWindow/>`; `Settings.state()` drives open/tab/theme/language/proxy fields; `AgentsTab` is still Rust | Finish Agents tab in TSX and continue the same pattern for every remaining panel |
 
@@ -734,7 +734,6 @@ compress with parallelism. They are planning estimates and time-boxes, not commi
 apps/
   desktop/
     App.tsx                        # entry: mount(MainWindow)
-    theme.json                     # desktop token roles (currently per-app)
     app/
       shell/MainWindow.tsx         # <Window> + <Shell/> from peno/native + <SettingsWindow/>
       features/settings/           # TSX: SettingsWindow, GeneralTab, AppearanceTab, AdvancedTab, AboutTab, store.ts
@@ -749,10 +748,9 @@ apps/
     App.test.tsx
   mobile/
     App.tsx                        # entry: mount(AppShell)
-    theme.json                     # mobile token roles (currently per-app)
     app/shell/AppShell.tsx         # <Window><Shell/></Window> from peno-mobile/native
     src/                           # Rust crate at "rust": "."; #[native_module("peno-mobile/native")]
-      lib.rs                       # registers Shell, tokens_from(theme.json), push; all screens still Rust
+      lib.rs                       # registers Shell, tokens_from(peno-ui/theme.json), push; all screens still Rust
       chat/, ui/, scan.rs, push.rs, device_name.rs, speech_prefs.rs, i18n.rs
     tests/{common/tsx_app.rs}
     App.test.tsx
