@@ -788,7 +788,8 @@ fn composer_attachments_send_paths_and_images() {
 #[test]
 fn images_open_in_full_window_viewer() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let (mut app, project, _log) = start_app("image-viewer");
+    let (mut app, project, _log) =
+        start_app_with_os("image-viewer", Some(nsh_core::platform::Os::MacOs));
     let image = project.join("shot.png");
     // 1x1 transparent PNG.
     std::fs::write(
@@ -837,6 +838,20 @@ fn images_open_in_full_window_viewer() {
     app.press("id:image-viewer-zoom-in").unwrap();
     app.wait_for("120%").unwrap();
     app.press("id:image-viewer-zoom-reset").unwrap();
+    app.wait_for("100%").unwrap();
+    // The wheel zooms both ways, within 25%-800%.
+    let picture = "id:image-viewer-picture";
+    app.wheel(picture, point(px(0.0), px(-100.0))).unwrap();
+    app.wait_for("272%").unwrap();
+    app.wheel(picture, point(px(0.0), px(-5000.0))).unwrap();
+    app.wait_for("800%").unwrap();
+    app.wheel(picture, point(px(0.0), px(5000.0))).unwrap();
+    app.wait_for("25%").unwrap();
+    // A double press on the image restores 100%.
+    app.press("id:image-viewer-zoom-reset").unwrap();
+    app.press("id:image-viewer-zoom-in").unwrap();
+    app.press(picture).unwrap();
+    app.press(picture).unwrap();
     app.wait_for("100%").unwrap();
     // A press on the backdrop (outside the image) closes it too.
     app.press_at("id:image-viewer-backdrop", point(px(12.0), px(12.0)))

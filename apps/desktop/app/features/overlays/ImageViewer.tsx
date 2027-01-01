@@ -62,6 +62,7 @@ function Viewer(props: { image: Preview }) {
         }}
       >
         <Image
+          testID="image-viewer-picture"
           src={props.image.src}
           accessibilityLabel={props.image.alt}
           onPress={(event) => event.clickCount >= 2 && reset()}
