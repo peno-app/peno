@@ -163,35 +163,70 @@ in `apps/mobile/app` or `apps/mobile/src` (grep confirmed).
 
 ## 4. Fixes applied and verification
 
-Committed separately on `refactor/tsx-ui` (path-scoped commits; the unrelated dirty file
-`apps/mobile/app/features/home/WorkspaceSettingsSheet.tsx` was left untouched):
+Committed separately on `refactor/tsx-ui` (path-scoped commits; unrelated dirty files from the
+simulator QA session were left untouched):
 
 - `3d2fe77 fix(mobile): restore scanner status bar foreground and conversation safe-area padding`
   — `ScanSheet.tsx` adds `statusBar={{ foreground: "light" }}`; `ConversationScreen.tsx` uses
   reactive `keyboardFrame()` + `safeAreaInsets()` so the composer keeps the home-indicator inset
   with the keyboard down and avoids double padding with the keyboard up.
+- Native iOS chrome pass:
+  - `AppShell.tsx`: `headerClass` is `undefined` on iOS so UIKit's Liquid Glass bar applies
+    (themed header retained on other platforms); removed `headerTitleAlign="center"` and the
+    inert `<Window>` wrapper. `headerShadowVisible` is left at its default — setting it to
+    `false` would make `header_appearances` return a custom `UINavigationBarAppearance` and
+    defeat UIKit's glass bar (`navigation.rs:3387-3400`).
+  - `ConversationHeader.tsx` / `AppShell.tsx`: `conversationHeaderItems()` supplies
+    `ios={{ headerRightItems }}` with `symbol: "ellipsis.circle"`, `key: "chat-more"` and a
+    native `UIMenu` of the Rust-driven session actions (SF symbols `pencil`, `pin`,
+    `archivebox`, `trash`, separator + destructive delete). The `headerRight` slot is kept as
+    the non-iOS / headless fallback so testIDs and sheet-based tests stay intact.
+  - `AddDesktopSheet.tsx`: `Dialog presentation="pageSheet"` now wraps its content in
+    `NavStack` + `NavPage` with `title`, `headerBackVisible={false}` and a native
+    `systemItem: "close"` trailing button (`key: "add-desktop-cancel"`); the custom header row
+    is now the `headerRight` fallback. This matches the earlier Rust `add_desktop_page`.
+  - `app/lib/glass.ts`: `floatingGlass()` applies bare iOS 26+ `glassEffect: "regular"`
+    (`"regular interactive"` on the composer unless reduced motion) with `backgroundColor:
+    "transparent"`, `borderWidth: 0`, `boxShadow: "none"`, plus a `backdropFilter: "blur(20px)"`
+    and ~0.92 tinted fill fallback on iOS < 26. Applied to the composer pill and the
+    `OptionsSheet`, `AttachmentSheet`, `UsageScreen` and `VoiceLanguageSheet` popups.
+    Full-screen pages and content rows stay opaque so message text keeps full contrast.
+    Decision documented in `apps/mobile/DESIGN.md`.
 
 Verification:
 - `cd apps/mobile && nsh check` — passed (0 type errors; 18 pre-existing warnings).
 - `cd apps/mobile && cargo test --test pairing_ui_flows --test home_ui_flows --test timeline_ui_flows --test contrast_audit` — 21 passed, 0 failed (each test binary builds `App.tsx` via `nsh build`).
+- `cd apps/mobile && nsh test` — 150 passed, 0 failed, 1 skipped (`tsx_timeline_10k_messages_stays_virtualized`), including `App.test.tsx` and all four integration suites.
+- iOS simulator visual QA (iPhone 18 Pro Max, iOS 27.2, light and dark appearance):
+  - Conversation and Devices pages show UIKit's native navigation bar with glass back capsule,
+    centered two-line/custom title and readable foreground in both appearances; no opaque
+    `headerClass` tint mismatch.
+  - Add desktop `pageSheet` shows the native centered "Add desktop" title and native Close `X`
+    glass capsule from `ios.headerRightItems` (`systemItem: "close"`), confirming the native
+    bar-button path on iOS 27.2.
+  - Bottom `Sheet` popups (e.g. Voice language) render bare Liquid Glass with no double border
+    or veiling fill, and legible text in light and dark.
+  - The conversation More ellipsis is gated on `menuVisible` (`capabilities.manage` and online
+    phase), so it could not be displayed on a cached offline/reconnecting simulator; its
+    `HeaderItem` implementation is identical to the verified native Close bar item.
 
 ## 5. Prioritized recommendations / open questions
 
-1. **Decide on iOS 26 Liquid Glass chrome for `NavPage`.** Remove `headerClass` on iOS (or use
-   `platform.select({ ios: undefined, default: "bg-background text-foreground tint-foreground" })`)
-   to restore UIKit's glass bar, optionally adding `headerShadowVisible={false}`. Trade-off: the
-   system bar's warm-neutral tint will differ slightly from `#FFFEFC` / `#232220`. Needs on-device
-   visual QA in light and dark mode; not changed automatically to avoid an unrequested visual shift.
-2. **Adopt native `ios={{ headerRightItems }}` with `symbol: "ellipsis.circle"` + `menu`** for the
-   conversation More action, as DESIGN.md requests. Requires mapping Rust `Header` actions to
-   `MenuItem.onSelect` (and keeping testIDs / Android & desktop fallback).
-3. **Restore the native `NavPage` header inside iOS `AddDesktopSheet`** (wrap dialog content in
-   `NavStack` + `NavPage title=... headerBackVisible={false} ios={{ headerRightSystemItem: "close" }}`)
-   and add keyboard padding on the form body.
-4. **Add an iOS glass helper in `apps/mobile/app/lib/`** implementing the design guide's
-   `glassEffect: "regular"`, `backgroundColor: "transparent"`, `borderWidth: 0`, `boxShadow: "none"`,
-   `backdropFilter: "blur(20px)"` fallback for floating sheets/composers, if Peno wants Liquid Glass
-   on iOS 26+; otherwise document the opaque high-contrast choice in `DESIGN.md`.
-5. **Cleanup:** remove `headerTitleAlign="center"` (iOS-only app) and the `<Window>` wrapper in
-   `AppShell.tsx`; consider a `statusBar` default in `nsh.json` and set `statusBar` on any future
-   dark full-screen dialog.
+1. **iOS 26 Liquid Glass nav bar (implemented):** `headerClass` is now unset on iOS so the
+   system bar supplies its own tint and glass. The system tint may differ slightly from
+   `#FFFEFC` / `#232220`; visual QA in light and dark appearance should confirm readability
+   before release rather than reintroducing an opaque `headerClass`.
+2. **Native conversation More (implemented):** `ios.headerRightItems` + `ellipsis.circle` +
+   `UIMenu` is active on iOS; the custom `Menu presentation="sheet"` remains as the
+   non-iOS / headless fallback. Native `UIMenu` actions have no `testID` (UIKit `UIAction`
+   identifiers are intentionally unset in `navigation.rs:1880-1892`), so UI automation on a
+   real device selects menu actions by localized label.
+3. **Add desktop native header (implemented):** `NavStack`/`NavPage` inside the `pageSheet`
+   provides the native title and Close button; `add-desktop-cancel` is preserved both as the
+   iOS bar button's `accessibilityIdentifier` (`key`) and as the fallback view's `testID`.
+4. **Glass material (implemented):** floating chrome only (composer pill + bottom `Sheet`
+   popups), bare glass on iOS 26+ and a near-opaque blur fallback on older iOS; documented in
+   `DESIGN.md`. If on-device legibility over busy conversation backgrounds is insufficient,
+   prefer adjusting the content/theme wash rather than putting an opaque fill over the glass.
+5. **Remaining cleanup:** consider a `statusBar` default in `nsh.json`, and keep setting
+   `statusBar` explicitly on any future dark full-screen dialog.
