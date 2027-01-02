@@ -148,6 +148,42 @@ fn tsx_timeline_renders_rows_disclosures_and_copy_actions() {
         input.size.height.0 >= 52.0,
         "composer input keeps extra vertical padding: {input:?}"
     );
+    let composer = app
+        .screen()
+        .layout("id:chat-composer")
+        .unwrap()
+        .expect("composer is laid out")
+        .bounds;
+    let actions = app
+        .screen()
+        .layout("id:chat-composer-actions")
+        .unwrap()
+        .expect("composer action row is laid out")
+        .bounds;
+    let voice = app
+        .screen()
+        .layout("id:chat-voice-start")
+        .unwrap()
+        .expect("voice button is laid out")
+        .bounds;
+    assert_eq!(voice.size.width.0, 48.0);
+    assert_eq!(voice.size.height.0, 48.0);
+    assert!(
+        actions.origin.x.0 - composer.origin.x.0 >= 12.0,
+        "composer actions need leading inset: actions={actions:?} composer={composer:?}"
+    );
+    assert!(
+        composer.right().0 - actions.right().0 >= 12.0,
+        "composer actions need trailing inset: actions={actions:?} composer={composer:?}"
+    );
+    assert!(
+        composer.bottom().0 - actions.bottom().0 >= 12.0,
+        "composer actions need bottom inset: actions={actions:?} composer={composer:?}"
+    );
+    assert!(
+        voice.bottom().0 <= composer.bottom().0 - 12.0,
+        "voice button needs bottom inset: voice={voice:?} composer={composer:?}"
+    );
     let rest = app
         .screen()
         .view_style("id:chat-composer")
