@@ -88,7 +88,7 @@ function UsageChip(props: { chip: Accessor<UsageChipView> }) {
       accessibilityState={{ hasPopup: true, busy: chip().busy }}
       accessibilityLabel={chip().label}
       accessibilityHint={chip().hint}
-      class="w-[110px] shrink-0 flex-none flex-col items-center gap-1 rounded-lg px-0.5 py-1 active:bg-muted"
+      class="min-w-[110px] shrink-0 flex-none flex-col items-center gap-1 rounded-lg px-0.5 py-1 active:bg-muted"
       onPress={() => Usage.openDetail(chip().provider)}
     >
       <View class="w-full flex-row items-center gap-1">
@@ -139,28 +139,30 @@ function UsageChip(props: { chip: Accessor<UsageChipView> }) {
 export function UsageCarousel() {
   const current = () => state();
   return (
-    <Scroll testID="usage-carousel" horizontal={true} class="w-full mt-3">
-      <View class="w-full flex-row items-center gap-3">
-        <Each of={current()?.chips ?? []} key={(chip) => chip.provider}>
-          {(chip) => <UsageChip chip={chip} />}
-        </Each>
-        <View
-          testID="usage-refresh-all"
-          role="button"
-          accessibilityLabel={current()?.refreshAllLabel}
-          accessibilityState={{ disabled: current()?.refreshAllEnabled === false }}
-          class="size-10 shrink-0 items-center justify-center rounded-lg active:bg-muted"
-          onPress={() => Usage.refreshAll()}
-        >
-          <If when={current()?.refreshAllBusy === true}>
-            {() => <Spinner size={20} />}
-          </If>
-          <If when={current()?.refreshAllBusy !== true}>
-            {() => <Image src={iconData("update", MUTED_TONE)} class="size-5" accessible={false} />}
-          </If>
+    <View class="mt-3 w-full flex-row items-center gap-2">
+      <Scroll testID="usage-carousel" horizontal={true} class="min-w-0 flex-1">
+        <View class="flex-row items-center gap-3">
+          <Each of={current()?.chips ?? []} key={(chip) => chip.provider}>
+            {(chip) => <UsageChip chip={chip} />}
+          </Each>
         </View>
+      </Scroll>
+      <View
+        testID="usage-refresh-all"
+        role="button"
+        accessibilityLabel={current()?.refreshAllLabel}
+        accessibilityState={{ disabled: current()?.refreshAllEnabled === false }}
+        class="size-12 shrink-0 items-center justify-center rounded-full active:bg-muted"
+        onPress={() => Usage.refreshAll()}
+      >
+        <If when={current()?.refreshAllBusy === true}>
+          {() => <Spinner size={20} />}
+        </If>
+        <If when={current()?.refreshAllBusy !== true}>
+          {() => <Image src={iconData("update", MUTED_TONE)} class="size-5" accessible={false} />}
+        </If>
       </View>
-    </Scroll>
+    </View>
   );
 }
 

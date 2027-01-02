@@ -145,7 +145,7 @@ function SessionRow(props: { workspace: number; row: Row; labels: HomeState["lab
           role="button"
           accessibilityLabel={row().accessibilityLabel}
           accessibilityHint={row().longPressHint}
-          class="w-full py-3"
+          class="w-full flex-row items-center py-3"
           style={{ minHeight: 75 }}
           onPress={() => Home.openConversation(props.workspace, row().id)}
         >
@@ -315,12 +315,17 @@ function WorkspaceGroup(props: { group: Group; labels: HomeState["labels"] }) {
               accessibilityLabel={group().accessibilityLabel}
               accessibilityHint={group().accessibilityHint}
               accessibilityState={{ expanded: group().expanded, selected: group().selected }}
-              class="w-full py-3"
+              class="w-full flex-row items-center py-3"
               style={{ minHeight: 56 }}
               onPress={toggle}
             >
-              <View class="w-full flex-row items-center gap-3 px-[18px]">
-                <Image src={leadingIcon()} class="size-5 shrink-0" accessible={false} />
+              <View class="w-full flex-1 flex-row items-center gap-3 px-[18px]">
+                <View
+                  testID={`workspace-icon-${group().id}`}
+                  class="size-5 shrink-0 overflow-hidden rounded-[5px]"
+                >
+                  <Image src={leadingIcon()} class="size-5" accessible={false} />
+                </View>
                 <View class="min-w-0 flex-1">
                   <Text class="truncate text-[17px] font-semibold text-foreground">
                     {group().name}
