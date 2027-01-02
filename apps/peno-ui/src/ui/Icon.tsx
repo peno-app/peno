@@ -3,7 +3,7 @@ import type { Tokens } from "nsh";
 
 export type IconTone = keyof Tokens;
 
-/** A Lucide (or currentColor SVG) icon tinted with a theme token. */
+/** A Lucide icon (or `currentColor` SVG artwork) tinted with a theme token. */
 export function Icon(props: {
   icon?: string;
   /** Legacy alias for `icon`; kept for dynamic icon strings from Rust bridges. */
@@ -14,7 +14,15 @@ export function Icon(props: {
   label?: string;
   class?: string;
 }) {
-  const source = () => props.icon ?? props.svg ?? "";
+  const source = () => {
+    const src = props.icon ?? props.svg ?? "";
+    if (!src || src.includes("://")) return src;
+    // Some Rust bridges still pass inline SVG artwork markup instead of a data URI.
+    const trimmed = src.trimStart();
+    return trimmed.startsWith("<svg")
+      ? `data:image/svg+xml;utf8,${encodeURIComponent(trimmed)}`
+      : src;
+  };
   return (
     <NshIcon
       icon={source()}
