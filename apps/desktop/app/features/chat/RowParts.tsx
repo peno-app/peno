@@ -295,20 +295,43 @@ function AssistantRow(props: { meta: RowMeta; view: RowView }) {
   );
 }
 
-function ProcessStepBody(props: { kind: string; body?: StepView["body"] }) {
+const PROCESS_ROW =
+  "h-8 w-full flex-row items-center gap-2 rounded-lg px-2 transition-colors motion-reduce:transition-none hover:bg-foreground/6 active:bg-foreground/12 focus-visible:outline-2 focus-visible:outline-ring";
+
+/** Rotating disclosure chevron, matching the Rust timeline's 140 ms turn. */
+function DisclosureChevron(props: { open: boolean }) {
   return (
-    <View
-      testID={props.kind === "thinking" ? "thinking-detail" : "tool-detail"}
-      class="w-full pb-2 pl-[60px] pr-1 pt-0.5"
-    >
-      <View class="w-full rounded-xl bg-code-bg px-3 py-2.5">
-        <If when={props.kind === "thinking"}>
-          <Text class="text-[13px] leading-[19px] text-code-foreground/85">
-            {props.body?.thinking ?? ""}
-          </Text>
-        </If>
-        <If when={props.kind === "tool"}>
-          <View class="flex-col gap-2">
+    <View class="size-[14px] flex-none items-center justify-center">
+      <View
+        class={`transition-transform duration-150 ease-out motion-reduce:transition-none ${
+          props.open ? "rotate-90" : "rotate-0"
+        }`}
+      >
+        <Icon svg={icons.chevronRight} size={13} tone="muted-foreground" />
+      </View>
+    </View>
+  );
+}
+
+function ProcessStepBody(props: { kind: string; body?: StepView["body"] }) {
+  if (props.kind === "thinking") {
+    return (
+      <View testID="thinking-detail" class="w-full pb-2 pl-[60px]">
+        <View class="w-full py-0.5">
+          <View class="w-full rounded-xl bg-muted px-3 py-2.5">
+            <Text class="text-[13px] leading-[19px] text-muted-foreground">
+              {props.body?.thinking ?? ""}
+            </Text>
+          </View>
+        </View>
+      </View>
+    );
+  }
+  return (
+    <View testID="tool-detail" class="w-full pb-2 pl-[60px] pr-1 pt-0.5">
+      <View class="w-full flex-col gap-2">
+        <If when={Boolean(props.body?.result) || Boolean(props.body?.input)}>
+          <View class="w-full flex-col gap-2 rounded-xl bg-code-bg px-5 py-4">
             <If when={props.body?.result}>
               {(result) => (
                 <View class="flex-col gap-1.5">
@@ -332,20 +355,20 @@ function ProcessStepBody(props: { kind: string; body?: StepView["body"] }) {
                 </Scroll>
               )}
             </If>
-            <If when={props.body?.images.length}>
-              <View class="flex-row flex-wrap gap-1.5">
-                {props.body?.images.map((image, index) => (
-                  <BaseButton
-                    testID="tool-image"
-                    accessibilityLabel={image.alt}
-                    onPress={() => Chat.openImage(image.src, t("tool_image_552ef5"))}
-                    class="h-[200px] w-[280px] overflow-hidden rounded-lg border border-border bg-muted hover:opacity-90"
-                  >
-                    <Image src={image.src} accessibilityLabel={image.alt} class="size-full object-contain" />
-                  </BaseButton>
-                ))}
-              </View>
-            </If>
+          </View>
+        </If>
+        <If when={(props.body?.images.length ?? 0) > 0}>
+          <View class="w-full flex-row flex-wrap gap-1.5">
+            {props.body?.images.map((image) => (
+              <BaseButton
+                testID="tool-image"
+                accessibilityLabel={image.alt}
+                onPress={() => Chat.openImage(image.src, t("tool_image_552ef5"))}
+                class="h-[200px] w-[280px] flex-none overflow-hidden rounded-lg border border-border bg-muted transition-colors active:opacity-75 hover:opacity-90 focus-visible:outline-2 focus-visible:outline-ring"
+              >
+                <Image src={image.src} accessibilityLabel={image.alt} class="size-full object-contain" />
+              </BaseButton>
+            ))}
           </View>
         </If>
       </View>
@@ -353,36 +376,106 @@ function ProcessStepBody(props: { kind: string; body?: StepView["body"] }) {
   );
 }
 
-function StepIcon(props: { step: StepView }) {
-  const tone = (): IconTone => {
+function ThinkingStepRow(props: { step: StepView }) {
+  const streaming = () => props.step.status === "running";
+  return (
+    <View class="w-full">
+      <Collapsible
+        open={props.step.open}
+        reveal
+        content={<ProcessStepBody kind="thinking" body={props.step.body} />}
+      >
+        <BaseButton
+          testID={`thinking-step-${props.step.key}`}
+          accessibilityLabel={props.step.accessible}
+          expanded={props.step.open}
+          onPress={() => Chat.toggleOpen(props.step.key)}
+          class={PROCESS_ROW}
+        >
+          <View class="-ml-1 mr-6 size-6 shrink-0 flex-row items-center justify-center rounded-full bg-background">
+            <If
+              when={streaming()}
+              else={<Icon svg={icons.circleCheck} size={15} tone="muted-foreground" />}
+            >
+              <View class="flex-row items-center gap-[3px]">
+                <View class="size-1 rounded-full bg-brand-accent opacity-70 animate-pulse motion-reduce:animate-none" />
+                <View class="size-1 rounded-full bg-brand-accent animate-pulse motion-reduce:animate-none" />
+                <View class="size-1 rounded-full bg-brand-accent opacity-70 animate-pulse motion-reduce:animate-none" />
+              </View>
+            </If>
+          </View>
+          <View class="min-w-0 flex-1 flex-row items-center gap-[5px]">
+            <Text class="min-w-0 shrink truncate text-[13px] text-muted-foreground">
+              {props.step.label}
+            </Text>
+            <DisclosureChevron open={props.step.open} />
+          </View>
+        </BaseButton>
+      </Collapsible>
+    </View>
+  );
+}
+
+function ToolStepRow(props: { step: StepView }) {
+  const labelTone = () => {
     switch (props.step.status) {
-      case "running":
-        return "brand-accent";
-      case "awaiting":
-        return "warning";
       case "failed":
-        return "destructive";
+      case "awaiting":
+        return "text-destructive";
       case "done":
-        return "success";
+        return "text-foreground/88";
+      case "muted":
+        return "text-muted-foreground";
       default:
-        return "muted-foreground";
+        return "text-foreground";
     }
   };
   return (
-    <View class="-ml-1 mr-6 size-6 shrink-0 items-center justify-center rounded-full bg-background">
-      <If when={props.step.kind === "thinking" && props.step.status !== "running"}>
-        <Icon icon={icons.circleCheck} size={15} tone={tone()} />
-      </If>
-      <If when={props.step.kind === "tool"}>
-        <Icon icon={props.step.icon} size={15} tone={tone()} />
-      </If>
-      <If when={props.step.kind === "thinking" && props.step.status === "running"}>
-        <View class="flex-row items-center gap-[3px]">
-          <View class="size-1 rounded-full bg-brand-accent opacity-70" />
-          <View class="size-1 rounded-full bg-brand-accent" />
-          <View class="size-1 rounded-full bg-brand-accent opacity-70" />
-        </View>
-      </If>
+    <View class="w-full">
+      <Collapsible
+        open={props.step.open}
+        reveal
+        content={<ProcessStepBody kind="tool" body={props.step.body} />}
+      >
+        <BaseButton
+          testID={`tool-step-${props.step.key}`}
+          accessibilityLabel={props.step.accessible}
+          expanded={props.step.open}
+          onPress={() => Chat.toggleOpen(props.step.key)}
+          class={PROCESS_ROW}
+        >
+          <View class="-ml-1 mr-6 size-6 shrink-0 flex-row items-center justify-center rounded-full bg-background">
+            <Icon icon={props.step.icon} size={15} tone="muted-foreground" />
+          </View>
+          <View class="min-w-0 flex-1 flex-row items-center gap-2">
+            <Text class={`min-w-0 shrink truncate text-sm font-medium ${labelTone()}`}>
+              {props.step.label}
+            </Text>
+            <View class="min-w-1 flex-1" />
+            <Text class="text-xs tabular-nums text-muted-foreground">{props.step.duration}</Text>
+            <View class="size-[18px] shrink-0 flex-row items-center justify-center">
+              <If when={props.step.status === "running"}>
+                <View class="animate-spin motion-reduce:animate-none">
+                  <Icon svg={icons.signal} size={16} tone="brand-accent" />
+                </View>
+              </If>
+              <If when={props.step.status === "awaiting"}>
+                <Icon icon={icons.circleAlert} size={14} tone="warning" />
+              </If>
+              <If when={props.step.status === "failed"}>
+                <Icon icon={icons.circleX} size={14} tone="destructive" />
+              </If>
+              <If when={props.step.status === "done"}>
+                <Icon icon={icons.check} size={14} tone="success" />
+              </If>
+              <If when={props.step.status === "muted"}>
+                <Icon icon={icons.circleSlash} size={14} tone="muted-foreground" />
+              </If>
+            </View>
+            <DisclosureChevron open={props.step.open} />
+          </View>
+        </BaseButton>
+      </Collapsible>
     </View>
   );
 }
@@ -392,27 +485,31 @@ function ProcessRow(props: { meta: RowMeta; view: RowView }) {
   const single = () => data()?.single ?? false;
   const headerIcon = () => {
     const p = data();
-    if (!p) return icons.circleCheck;
-    if (p.awaiting) return icons.circleAlert;
-    if (p.failed) return icons.circleX;
-    if (p.interrupted) return icons.circleSlash;
-    if (p.live) return icons.signal;
-    return icons.circleCheck;
+    if (p?.live) return p.awaiting ? icons.circleAlert : icons.signal;
+    if (p?.failed) return icons.circleX;
+    if (p?.interrupted) return icons.circleSlash;
+    return icons.signal;
+  };
+  const headerIconSize = () => {
+    const p = data();
+    if (p?.live) return p.awaiting ? 17 : 20;
+    if (p?.failed || p?.interrupted) return 17;
+    return 20;
   };
   const headerTone = (): IconTone => {
     const p = data();
-    if (p?.awaiting) return "warning";
-    if (p?.live && !p.awaiting) return "brand-accent";
+    if (p?.live) return p.awaiting ? "warning" : "brand-accent";
     if (p?.failed) return "destructive";
-    if (p?.interrupted) return "muted-foreground";
-    return p ? "success" : "muted-foreground";
+    return "muted-foreground";
   };
   const spinning = () => {
     const p = data();
-    return !!p && p.live && !p.awaiting && !p.failed;
+    return !!p && p.live && !p.awaiting;
   };
-  const stepBody = (step: StepView) =>
-    step.body ? <ProcessStepBody kind={step.kind} body={step.body} /> : undefined;
+  const alert = () => {
+    const p = data();
+    return !!p && (p.failed || p.awaiting);
+  };
   return (
     <View class="w-full flex-col">
       <Collapsible
@@ -420,31 +517,18 @@ function ProcessRow(props: { meta: RowMeta; view: RowView }) {
         reveal
         content={
           single() ? (
-            data()?.steps.map((step) => (step.body ? stepBody(step) : <View />))
+            data()?.steps.map((step) =>
+              step.body ? <ProcessStepBody kind={step.kind} body={step.body} /> : <View />
+            )
           ) : (
             <View class="w-full flex-col gap-1">
-              {data()?.steps.map((step) => (
-                <View class="w-full flex-col">
-                  <Collapsible
-                    open={step.open}
-                    reveal
-                    content={stepBody(step)}
-                  >
-                    <BaseButton
-                      testID={`${step.kind}-step-${step.key}`}
-                      accessibilityLabel={step.accessible}
-                      expanded={step.open}
-                      onPress={() => Chat.toggleOpen(step.key)}
-                      class="h-8 w-full flex-row items-center gap-2 rounded-md px-2 hover:bg-foreground/6"
-                    >
-                      <StepIcon step={step} />
-                      <Text class="min-w-0 flex-1 truncate text-sm font-medium">{step.label}</Text>
-                      <Text class="text-xs tabular-nums text-muted-foreground">{step.duration}</Text>
-                      <Icon svg={icons.chevronRight} size={13} tone="muted-foreground" />
-                    </BaseButton>
-                  </Collapsible>
-                </View>
-              ))}
+              {data()?.steps.map((step) =>
+                step.kind === "thinking" ? (
+                  <ThinkingStepRow step={step} />
+                ) : (
+                  <ToolStepRow step={step} />
+                )
+              )}
             </View>
           )
         }
@@ -455,25 +539,34 @@ function ProcessRow(props: { meta: RowMeta; view: RowView }) {
           expanded={data()?.open ?? false}
           onPress={() => {
             if (single()) Chat.toggleOpen(props.meta.key);
-            else Chat.toggleFold(props.meta.key);
+            else if (!data()?.awaiting) Chat.toggleFold(props.meta.key);
           }}
-          class="h-8 w-full flex-row items-center gap-2 rounded-md px-2 hover:bg-foreground/6"
+          class={PROCESS_ROW}
         >
-          <View class="-ml-1 mr-6 size-6 shrink-0 items-center justify-center rounded-full bg-background">
+          <View class="-ml-1 mr-6 size-6 shrink-0 flex-row items-center justify-center rounded-full bg-background">
             <View class={spinning() ? "animate-spin motion-reduce:animate-none" : ""}>
-              <Icon icon={headerIcon()} size={20} tone={headerTone()} />
+              <Icon icon={headerIcon()} size={headerIconSize()} tone={headerTone()} />
             </View>
           </View>
           <Text
             testID={single() ? `${data()?.steps[0]?.kind ?? "tool"}-step-${props.meta.key}` : undefined}
-            class={`min-w-0 truncate text-sm font-medium ${single() ? "flex-1" : "max-w-[45%] shrink"}`}
+            class={`min-w-0 truncate text-sm font-medium ${
+              single() ? "shrink" : "shrink-0"
+            } ${alert() ? "text-destructive" : "text-foreground"}`}
           >
             {data()?.title ?? ""}
           </Text>
           <If when={!single()}>
-            <Text class="min-w-0 flex-1 truncate text-sm text-muted-foreground">{data()?.detail ?? ""}</Text>
+            <Text
+              class={`min-w-0 shrink truncate text-sm ${
+                alert() ? "text-destructive" : "text-muted-foreground"
+              }`}
+            >
+              {data()?.detail ?? ""}
+            </Text>
           </If>
-          <Icon svg={icons.chevronRight} size={13} tone="muted-foreground" />
+          <DisclosureChevron open={data()?.open ?? false} />
+          <View class="flex-1" />
           <Text class="text-[13px] tabular-nums text-muted-foreground">{data()?.elapsed ?? ""}</Text>
         </BaseButton>
         <If when={(data()?.preview.length ?? 0) > 0 && !(data()?.open ?? false) && data()?.live}>

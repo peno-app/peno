@@ -26,6 +26,16 @@ pub(crate) fn tool_kind_icon(name: &str) -> &'static str {
     }
 }
 
+pub(crate) fn tool_has_input(input: &serde_json::Value) -> bool {
+    match input {
+        serde_json::Value::Null => false,
+        serde_json::Value::Object(map) => !map.is_empty(),
+        serde_json::Value::Array(items) => !items.is_empty(),
+        serde_json::Value::String(text) => !text.trim().is_empty(),
+        _ => true,
+    }
+}
+
 pub(crate) fn tool_input_detail(input: &serde_json::Value) -> String {
     serde_json::to_string_pretty(input).unwrap_or_default()
 }

@@ -17,7 +17,7 @@ use crate::ui::chat::process::{TimelineRow, project_rows, slot_process_step};
 use crate::ui::chat::time::{
     format_absolute_message_time, format_clock_time, format_relative_message_time, now_unix_millis,
 };
-use crate::ui::chat::tools::{tool_input_detail, tool_kind_icon, tool_row_label};
+use crate::ui::chat::tools::{tool_has_input, tool_input_detail, tool_kind_icon, tool_row_label};
 use crate::ui::chat::{markdown_resolve_image_src, turn_stats_exact_line, turn_stats_line};
 use peno_chat_presentation::{PREVIEW_STEPS, ProcessStats, effective_open, message_preview};
 
@@ -592,7 +592,11 @@ fn step_body(slot: ItemSlot) -> Option<StepBody> {
         }
         ItemData::Tool(tool) => {
             body.result = tool.result.clone();
-            body.input = tool_input_detail(&tool.input);
+            body.input = if tool_has_input(&tool.input) {
+                tool_input_detail(&tool.input)
+            } else {
+                String::new()
+            };
             body.images = tool
                 .images
                 .iter()

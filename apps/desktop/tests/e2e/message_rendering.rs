@@ -220,10 +220,10 @@ fn message_rendering_keeps_contrast_and_60pt_inset_in_light_and_dark() {
             .unwrap()
             .expect("tool result is laid out")
             .bounds;
-        // 60pt body inset + 12pt panel padding (`px-3`).
+        // 60pt body inset + 20pt panel padding (`px-5`).
         assert_eq!(
             tool_detail_text.origin.x.0 - group.origin.x.0,
-            72.0,
+            80.0,
             "{label}: tool detail inset"
         );
 

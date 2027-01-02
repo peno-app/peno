@@ -32,7 +32,6 @@ import {
   GitCommitHorizontal,
   Info,
   ListPlus,
-  LoaderCircle,
   Lock,
   MessagesSquare,
   Mic,
@@ -62,6 +61,14 @@ import {
   Zap,
 } from "nsh-icon-lucide";
 
+/**
+ * Peno's signal mark: the open ring and orange dot (brand artwork, not a UI
+ * icon). Matches the Rust `ui::theme::signal_icon()` markup so activity
+ * indicators look the same as the pre-TSX timeline.
+ */
+export const SIGNAL_MARK =
+  "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none'%3E%3Cpath d='M14.5 3.65A8.6 8.6 0 1 0 20.4 11' stroke='currentColor' stroke-linecap='round' stroke-width='2.3'/%3E%3Ccircle cx='18.6' cy='6.24' r='2.4' fill='%23FF8001'/%3E%3C/svg%3E";
+
 export const icons = {
   settings: Settings,
   sun: Sun,
@@ -84,7 +91,7 @@ export const icons = {
   time: Clock,
   play: Play,
   trash: Trash,
-  signal: LoaderCircle,
+  signal: SIGNAL_MARK,
   bot: Bot,
   phone: Smartphone,
   monitor: Monitor,
