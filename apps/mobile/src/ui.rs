@@ -3,8 +3,10 @@ pub(crate) mod folders;
 pub(crate) mod loading;
 pub(crate) mod process;
 pub(crate) mod sessions;
+#[cfg(test)]
 pub(crate) mod sheet;
 pub(crate) mod usage;
+pub(crate) mod workspace_icons;
 use super::*;
 use nsh_base::{CommandEntry, CommandItem, command};
 
@@ -17,6 +19,7 @@ macro_rules! stroke_icon {
 
 #[cfg(test)]
 pub(crate) const ICON_QR_CODE: &str = stroke_icon!("M3 8V3h5m8 0h5v5M3 16v5h5m8 0h5v-5M2 12h20");
+#[cfg(test)]
 pub(crate) const ICON_LINK: &str =
     stroke_icon!("M9 15l6-6M7 11l-3 3a4 4 0 1 0 6 6l3-3M11 7l3-3a4 4 0 1 1 6 6l-3 3");
 pub(crate) const ICON_BOOK: &str =
@@ -140,6 +143,7 @@ pub(crate) enum ActionStyle {
     Quiet,
     #[cfg(test)]
     Ghost,
+    #[cfg(test)]
     Danger,
     Inverse,
     InverseGhost,
@@ -155,6 +159,7 @@ impl ActionStyle {
             Self::Quiet => (QUIET, MUTED),
             #[cfg(test)]
             Self::Ghost => (AdaptiveColor::TRANSPARENT, INK),
+            #[cfg(test)]
             Self::Danger => (DANGER_BG, RED),
             Self::Inverse => (IVORY, HERO_DARK),
             Self::InverseGhost => (AdaptiveColor::TRANSPARENT, IVORY),

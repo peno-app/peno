@@ -14,7 +14,9 @@ use i18n::tr;
 use nsh_base::button;
 #[cfg(test)]
 use nsh_base::{nav_page, nav_stack};
-use nsh_core::element::{AutoFill, ImageSrc, Tokens, input, svg};
+#[cfg(test)]
+use nsh_core::element::{AutoFill, input};
+use nsh_core::element::{ImageSrc, Tokens, svg};
 use nsh_core::prelude::*;
 use probe::Failure;
 use tokio::sync::oneshot;
@@ -58,6 +60,7 @@ const QUIET: AdaptiveColor = AdaptiveColor::rgb(0xefede7, 0x403d38);
 const BORDER: AdaptiveColor = AdaptiveColor::rgb(0xe4e1d9, 0x48453f);
 const OUTLINE: AdaptiveColor = AdaptiveColor::rgb(0xd5d1c7, 0x615b53);
 const FOCUS: AdaptiveColor = AdaptiveColor::rgb(0xad5509, 0xff9f44);
+#[cfg(test)]
 const DANGER_BG: AdaptiveColor = AdaptiveColor::rgb(0xfcebe8, 0x4e2d2b);
 const IVORY: AdaptiveColor = AdaptiveColor::rgb(0xfff9ef, 0xfff9ef);
 const FOG: AdaptiveColor = AdaptiveColor::rgb(0xc9c3b9, 0xc9c3b9);
@@ -78,6 +81,7 @@ pub(crate) const ACCENT_TINT: AdaptiveColor = AdaptiveColor::rgb(0xffebd2, 0x4a3
 pub(crate) const HERO_DARK: AdaptiveColor = AdaptiveColor::rgb(0x312f2c, 0x312f2c);
 #[cfg(test)]
 const GREEN: AdaptiveColor = AdaptiveColor::rgb(0x276949, 0x95dab5);
+#[cfg(test)]
 const RED: AdaptiveColor = AdaptiveColor::rgb(0xad3733, 0xffada5);
 #[cfg(test)]
 const AMBER: AdaptiveColor = AdaptiveColor::rgb(0x905000, 0xf2c14e);

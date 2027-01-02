@@ -20,6 +20,7 @@ mod progress;
 mod sheets;
 mod timeline;
 mod usage;
+mod workspace_settings;
 
 /// The one client of this surface, shared by TSX modules and the Rust screens
 /// not yet ported. It lives in its own root so no screen owns it.
@@ -35,6 +36,7 @@ pub(crate) fn chat() -> Chat {
         home::init_home_ui();
         sheets::init_options_ui();
         let chat = Chat::new(routes);
+        workspace_settings::init_settings_ui(chat);
         chat.picker.replace(Some(skills::Picker::new(chat)));
         chat.start();
         listen_for_links(Owner::current(), chat);
@@ -174,7 +176,6 @@ pub(crate) fn register(registry: &mut Registry) {
         .module::<progress::Progress>()
         .module::<home::Home>()
         .module::<usage::Usage>()
-        .register::<home::HomeWorkspaceSettingsSheet>()
         .register::<home::HomeEmptyIllustration>()
         .register::<pairing::PairingArt>()
         .register::<pairing::PairingGuide>()
@@ -185,4 +186,5 @@ pub(crate) fn register(registry: &mut Registry) {
     timeline::register(registry);
     notices::register(registry);
     sheets::register(registry);
+    workspace_settings::register(registry);
 }

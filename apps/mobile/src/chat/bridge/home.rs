@@ -279,7 +279,7 @@ impl Home {
                         }
                         let (icon_markup, icon_image) = match &page.icon {
                             Some(probe::app::WorkspaceIcon::Builtin { id }) => (
-                                ui::folders::workspace_icon_markup(id)
+                                ui::workspace_icons::workspace_icon_markup(id)
                                     .unwrap_or_default()
                                     .to_owned(),
                                 String::new(),
@@ -547,12 +547,6 @@ fn find_session(chat: Chat, id: u64) -> Option<(u64, Session)> {
                 .map(|s| (page.id, s.clone()))
         })
     })
-}
-
-/// The native workspace settings sheet, mounted above the TSX Home screen.
-#[component]
-pub fn HomeWorkspaceSettingsSheet() -> impl IntoElement {
-    chat().workspace_settings_sheet()
 }
 
 /// The props of [`HomeEmptyIllustration`].

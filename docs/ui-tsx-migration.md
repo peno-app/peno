@@ -626,8 +626,12 @@ into Rust via `NavStack.onChange` races with native dismissal and produces a rea
 TSX never writes routes back. `ConversationHeader.tsx` renders the header title/status and the
 session actions sheet over `src/chat/bridge/header.rs` (`Header.state()`, `setMenuOpen`, `rename`,
 `pin`, `archive`, `delete`); Rust owns the status text, tone, action labels, native confirmation
-dialogs and command dispatch. `ScanHost`, the workspace settings sheet and artwork/illustration
-hosts remain thin Rust components. The pre-TSX Rust `nav_stack` (`RustShell`), home directory,
+dialogs and command dispatch. `WorkspaceSettingsSheet.tsx` renders the per-workspace name/icon sheet over
+`src/chat/bridge/workspace_settings.rs` (`WorkspaceSettings.state()` + commands for name editing,
+built-in icons, image upload, repository icon refresh, clear and removal); Rust owns the icon cache,
+image pick, native confirmation dialogs and command dispatch, with built-in icon markup/labels shared
+from `src/ui/workspace_icons.rs`. `ScanHost` and artwork/illustration hosts remain thin Rust
+components. The pre-TSX Rust `nav_stack` (`RustShell`), home directory,
 pairing form, usage meters and their shared UI helpers are gated `#[cfg(test)]` for Rust layout
 tests. Link v2/E2EE/Keychain/push/offline cache stay in Rust. All 15 `pairing_ui_flows.rs` tests
 and the contrast audit run against the TSX entry (`tests/common/tsx_app.rs`) and pass.
@@ -644,8 +648,8 @@ The **Home sessions directory** is now `apps/mobile/app/features/home/HomeScreen
 `src/chat/bridge/home.rs` (`Home.state()` + commands for search, disclosure folds, new session,
 conversation navigation, workspace settings/removal and session rename/pin/archive/delete). Rust
 computes workspace/session presentation, localized labels, relative ages and search filtering; the
-usage carousel, usage-detail sheet, workspace settings sheet and empty-state illustrations stay
-thin native slots. Keyed `Each` rows pass `Accessor` props so folded groups and updated rows stay
+usage carousel, usage-detail sheet and empty-state illustrations stay thin native slots while the
+workspace settings sheet is rendered by `WorkspaceSettingsSheet.tsx`. Keyed `Each` rows pass `Accessor` props so folded groups and updated rows stay
 reactive. Desktop Link v2 e2e tests pair against the built mobile TSX bundle
 (`apps/desktop/tests/common/mobile_tsx_app.rs`) instead of the now-blank Rust `Shell` root.
 

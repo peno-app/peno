@@ -14,10 +14,12 @@ use crate::ui::icon;
 #[cfg(test)]
 use crate::ui::sessions::ICON_PLUS;
 #[cfg(test)]
+use nsh_base::SheetEvent;
+#[cfg(test)]
 use nsh_base::dialog;
 #[cfg(test)]
 use nsh_base::text_view::{MarkdownOptions, TextViewCodeAction};
-use nsh_base::{AlertDialogInput, SheetEvent, alert_dialog, collapsible};
+use nsh_base::{AlertDialogInput, alert_dialog, collapsible};
 #[cfg(test)]
 use nsh_base::{MenuPresentation, menu};
 #[cfg(test)]
