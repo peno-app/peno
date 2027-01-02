@@ -1,4 +1,4 @@
-import { Image, Scroll, Text, View, type Accessor } from "nsh";
+import { Image, Scroll, Text, View, windowSize, type Accessor } from "nsh";
 import { Input, Sheet } from "nsh/base";
 import {
   WorkspaceSettings,
@@ -82,7 +82,7 @@ export function WorkspaceSettingsSheet() {
         if (!event.open) WorkspaceSettings.setOpen(false);
       }}
     >
-      <View class="w-full max-h-[560px] gap-4">
+      <View class="w-full gap-4">
         <View class="w-full items-center py-[10px]" accessibilityElementsHidden={true}>
           <View class="h-[5px] w-10 rounded-full bg-border" />
         </View>
@@ -102,7 +102,11 @@ export function WorkspaceSettingsSheet() {
             <Text class="text-base font-semibold text-accent-ink">{current()?.doneLabel}</Text>
           </View>
         </View>
-        <Scroll testID="workspace-settings-scroll" class="w-full flex-1 min-h-0">
+        <Scroll
+          testID="workspace-settings-scroll"
+          class="w-full shrink"
+          style={{ maxHeight: windowSize().height * 0.72 }}
+        >
           <View class="w-full gap-5 pb-2">
             <View class="w-full gap-2">
               <Text class="px-1 text-base font-medium text-foreground">{current()?.nameLabel}</Text>
