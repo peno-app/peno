@@ -421,7 +421,7 @@ pub(super) fn configure_fake_agents() {
     }
 }
 
-fn start_app_with_config(
+pub(super) fn start_app_with_config(
     tag: &str,
     os: Option<nsh_core::platform::Os>,
     mut config: EngineConfig,

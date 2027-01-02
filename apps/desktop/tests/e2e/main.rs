@@ -8,6 +8,7 @@ use nsh_testing::DialogAnswer;
 mod automations;
 mod bots;
 mod composer;
+mod message_rendering;
 mod providers;
 mod settings;
 mod sidebar;

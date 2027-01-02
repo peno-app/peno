@@ -122,4 +122,59 @@ mod tests {
         );
         assert_ne!(theme.sidebar_foreground.light, theme.sidebar.light);
     }
+
+    fn luma(channel: u32) -> f64 {
+        let c = channel as f64 / 255.0;
+        if c <= 0.03928 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    }
+
+    fn contrast(fg: u32, bg: u32) -> f64 {
+        let relative = |packed: u32| {
+            0.2126 * luma((packed >> 24) & 0xff)
+                + 0.7152 * luma((packed >> 16) & 0xff)
+                + 0.0722 * luma((packed >> 8) & 0xff)
+        };
+        let (a, b) = (relative(fg), relative(bg));
+        let (hi, lo) = if a > b { (a, b) } else { (b, a) };
+        (hi + 0.05) / (lo + 0.05)
+    }
+
+    #[test]
+    fn code_surface_and_terminal_tokens_meet_45_contrast_in_both_modes() {
+        let tokens = brand_tokens();
+        let pair = |fg: &str, bg: &str| (tokens.color(fg).unwrap(), tokens.color(bg).unwrap());
+        let (code_fg, code_bg) = pair("code-foreground", "code-bg");
+        let (foreground, code_surface) = pair("foreground", "code-surface");
+        let (muted_fg, muted) = pair("muted-foreground", "muted");
+        let packed = |color: AdaptiveColor, dark: bool| {
+            (if dark { color.dark } else { color.light })
+                .to_rgb()
+                .to_packed()
+                .0
+        };
+        for dark in [false, true] {
+            let (code_fg, code_bg) = (packed(code_fg, dark), packed(code_bg, dark));
+            let (foreground, code_surface) = (packed(foreground, dark), packed(code_surface, dark));
+            let (muted_fg, muted) = (packed(muted_fg, dark), packed(muted, dark));
+            assert!(
+                contrast(code_fg, code_bg) >= 4.5,
+                "code-foreground={code_fg:08x} on code-bg={code_bg:08x} (dark={dark})"
+            );
+            assert!(
+                contrast(foreground, code_surface) >= 4.5,
+                "foreground={foreground:08x} on code-surface={code_surface:08x} (dark={dark})"
+            );
+            assert!(
+                contrast(muted_fg, muted) >= 4.5,
+                "muted-foreground={muted_fg:08x} on muted={muted:08x} (dark={dark}) ratio={:.2}",
+                contrast(muted_fg, muted)
+            );
+            // `code-foreground` is paired with `code-bg`, never with `muted`;
+            // see the desktop message-rendering contrast audit.
+        }
+    }
 }

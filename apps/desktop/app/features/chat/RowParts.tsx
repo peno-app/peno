@@ -81,7 +81,7 @@ function CopyIcon(props: { label: string; text: string }) {
   );
 }
 
-function CopyTextButton(props: { text: string }) {
+function CopyTextButton(props: { text: string; onCode?: boolean }) {
   const copied = signal(false);
   const copy = async () => {
     if (!props.text) return;
@@ -89,6 +89,18 @@ function CopyTextButton(props: { text: string }) {
     copied.set(true);
     setTimeout(() => copied.set(false), 1400);
   };
+  if (props.onCode) {
+    return (
+      <BaseButton
+        onPress={() => { void copy(); }}
+        class="h-7 shrink-0 items-center justify-center rounded-lg px-2.5 hover:bg-code-foreground/8"
+      >
+        <Text class="text-xs font-medium text-code-foreground/85">
+          {copied() ? t("copied_2e84b8") : t("copy_f5a24d")}
+        </Text>
+      </BaseButton>
+    );
+  }
   return (
     <Button variant="ghost" size="sm" onPress={() => { void copy(); }}>
       {copied() ? t("copied_2e84b8") : t("copy_f5a24d")}
@@ -118,7 +130,7 @@ function MessageFooter(props: {
   statsExact?: string;
 }) {
   return (
-    <View class="flex-row items-center gap-2 opacity-0 pointer-events-none transition-opacity duration-150 motion-reduce:transition-none group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto">
+    <View class="mt-1 flex-row items-center gap-2 opacity-0 pointer-events-none transition-opacity duration-150 motion-reduce:transition-none group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto">
       <If when={props.relative}>
         <MessageTime key={props.key} relative={props.relative} absolute={props.absolute} />
       </If>
@@ -251,7 +263,7 @@ function AssistantRow(props: { meta: RowMeta; view: RowView }) {
               const lines = code.code.split("\n").length;
               const height = Math.min(336, Math.max(96, lines * 24));
               return (
-                <View class="w-full overflow-hidden rounded-2xl border border-border bg-surface-subtle">
+                <View class="w-full overflow-hidden rounded-2xl border border-border bg-code-surface">
                   <View class="min-h-11 flex-row items-center gap-2 border-b border-border px-4">
                     <Text class="flex-1 text-sm font-medium">{t("changes_a37203")}</Text>
                     <CopyTextButton text={code.code} />
@@ -261,7 +273,7 @@ function AssistantRow(props: { meta: RowMeta; view: RowView }) {
               );
             }
             return (
-              <View class="w-full overflow-hidden rounded-2xl border border-border bg-surface-subtle">
+              <View class="w-full overflow-hidden rounded-2xl border border-border bg-code-surface">
                 <View class="flex-row items-center justify-between gap-2 border-b border-border bg-card py-1 pl-3 pr-1.5">
                   <Text class="font-mono text-[13px] font-medium text-muted-foreground">
                     {code.language || t("code_a22671")}
@@ -304,9 +316,9 @@ function ProcessStepBody(props: { kind: string; body?: StepView["body"] }) {
       testID={props.kind === "thinking" ? "thinking-detail" : "tool-detail"}
       class="w-full pb-2 pl-[60px] pr-1 pt-0.5"
     >
-      <View class="w-full rounded-xl bg-muted px-3 py-2.5">
+      <View class="w-full rounded-xl bg-code-bg px-3 py-2.5">
         <If when={props.kind === "thinking"}>
-          <Text class="text-[13px] leading-[19px] text-muted-foreground">
+          <Text class="text-[13px] leading-[19px] text-code-foreground/85">
             {props.body?.thinking ?? ""}
           </Text>
         </If>
@@ -321,7 +333,7 @@ function ProcessStepBody(props: { kind: string; body?: StepView["body"] }) {
                     </Text>
                   </Scroll>
                   <View class="flex-row justify-end">
-                    <CopyTextButton text={result()} />
+                    <CopyTextButton text={result()} onCode />
                   </View>
                 </View>
               )}
@@ -433,7 +445,7 @@ function ProcessRow(props: { meta: RowMeta; view: RowView }) {
                       accessibilityLabel={step.accessible}
                       expanded={step.open}
                       onPress={() => Chat.toggleOpen(step.key)}
-                      class="h-9 w-full flex-row items-center gap-2 rounded-lg px-2 hover:bg-foreground/6"
+                      class="h-8 w-full flex-row items-center gap-2 rounded-md px-2 hover:bg-foreground/6"
                     >
                       <StepIcon step={step} />
                       <Text class="min-w-0 flex-1 truncate text-sm font-medium">{step.label}</Text>
@@ -455,12 +467,14 @@ function ProcessRow(props: { meta: RowMeta; view: RowView }) {
             if (single()) Chat.toggleOpen(props.meta.key);
             else Chat.toggleFold(props.meta.key);
           }}
-          class="h-9 w-full flex-row items-center gap-2 rounded-lg px-2 hover:bg-foreground/6"
+          class="h-8 w-full flex-row items-center gap-2 rounded-md px-2 hover:bg-foreground/6"
         >
-          <Image src={svgSource(headerIcon())} accessible={false} class={`size-5 shrink-0 ${headerTone()}`} />
+          <View class="-ml-1 mr-6 size-6 shrink-0 items-center justify-center rounded-full bg-background">
+            <Image src={svgSource(headerIcon())} accessible={false} class={`size-5 shrink-0 ${headerTone()}`} />
+          </View>
           <Text
             testID={single() ? `${data()?.steps[0]?.kind ?? "tool"}-step-${props.meta.key}` : undefined}
-            class="min-w-0 flex-1 truncate text-sm font-medium"
+            class={`min-w-0 truncate text-sm font-medium ${single() ? "flex-1" : "max-w-[45%] shrink"}`}
           >
             {data()?.title ?? ""}
           </Text>
@@ -468,6 +482,7 @@ function ProcessRow(props: { meta: RowMeta; view: RowView }) {
             <Text class="min-w-0 flex-1 truncate text-sm text-muted-foreground">{data()?.detail ?? ""}</Text>
           </If>
           <Icon svg={icons.chevronRight} size={13} tone="muted-foreground" />
+          <View class="flex-1" />
           <Text class="text-[13px] tabular-nums text-muted-foreground">{data()?.elapsed ?? ""}</Text>
         </BaseButton>
         <If when={(data()?.preview.length ?? 0) > 0 && !(data()?.open ?? false) && data()?.live}>
