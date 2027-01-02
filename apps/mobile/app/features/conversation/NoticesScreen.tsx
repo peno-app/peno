@@ -288,7 +288,7 @@ export function NoticesScreen() {
     <Scroll
       testID="chat-notices"
       class="w-full shrink min-h-0"
-      style={{ maxHeight: Math.max(96, windowSize().height * 0.46) }}
+      style={{ minHeight: 1, maxHeight: Math.max(96, windowSize().height * 0.46) }}
     >
       <View class="w-full gap-3">
         <If when={current()?.queued != null}>

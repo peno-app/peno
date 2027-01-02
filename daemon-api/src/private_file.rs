@@ -61,7 +61,7 @@ pub fn set_private(path: &Path) -> io::Result<()> {
 }
 
 #[cfg(windows)]
-pub(crate) fn protect_existing_state(dir: &Path) -> io::Result<()> {
+pub fn protect_existing_state(dir: &Path) -> io::Result<()> {
     // These names are owned by Peno. Do not rewrite ACLs recursively under a
     // user-specified directory, or follow a reparse point to another file.
     for name in [
