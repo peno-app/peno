@@ -7,6 +7,8 @@ publish = false
 [workspace]
 
 [dependencies]
+nsh-icon-lucide = "0.2.6"
+nsh-icon = "0.2.6"
 nsh-extra = { version = "0.11.0", features = ["push", "speech"] }
 nsh-scanner = "0.3.0"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }

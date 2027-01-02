@@ -23,6 +23,7 @@ pub(crate) fn ui_sets() -> Vec<Registry> {
             nsh_app_peno::registry(),
             nsh_app_peno_mobile::registry(),
             nsh_extra::registry(),
+            nsh_icon::registry(),
             nsh_scanner::registry(),
         ];
     }

@@ -80,10 +80,11 @@ pub fn app_config() -> EngineConfig {
 /// otherwise the second one waits for the first to be dropped.
 fn ui_sets() -> Vec<Registry> {
     thread_local! {
-        static SETS: [Registry; 4] = [
+        static SETS: [Registry; 5] = [
             nsh_base::registry(),
             nsh_app_peno_mobile::registry(),
             nsh_extra::registry(),
+            nsh_icon::registry(),
             nsh_scanner::registry(),
         ];
     }

@@ -43,7 +43,9 @@
         "push",
         "speech"
       ]
-    }
+    },
+    "nsh-icon": "0.2.6",
+    "nsh-icon-lucide": "^0.2.6"
   },
   "store": {
     "ios": {

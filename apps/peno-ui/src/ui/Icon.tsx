@@ -1,19 +1,27 @@
-import { Image, token, type Tokens } from "nsh";
+import { Icon as NshIcon } from "nsh-icon";
+import type { Tokens } from "nsh";
 
 export type IconTone = keyof Tokens;
 
-/** A one-color icon tinted with a theme token. */
-export function Icon(props: { svg: string; size?: number; tone?: IconTone }) {
+/** A Lucide (or currentColor SVG) icon tinted with a theme token. */
+export function Icon(props: {
+  icon?: string;
+  /** Legacy alias for `icon`; kept for dynamic icon strings from Rust bridges. */
+  svg?: string;
+  size?: number;
+  strokeWidth?: number;
+  tone?: IconTone;
+  label?: string;
+  class?: string;
+}) {
+  const source = () => props.icon ?? props.svg ?? "";
   return (
-    <Image
-      src={`data:image/svg+xml;utf8,${encodeURIComponent(props.svg.replaceAll("currentColor", "#000"))}`}
-      accessible={false}
-      style={{
-        width: props.size ?? 16,
-        height: props.size ?? 16,
-        flexShrink: 0,
-        tintColor: String(token(props.tone ?? "foreground")),
-      }}
+    <NshIcon
+      icon={source()}
+      size={props.size ?? 16}
+      strokeWidth={props.strokeWidth}
+      label={props.label}
+      class={["text-" + (props.tone ?? "foreground"), props.class ?? ""].join(" ")}
     />
   );
 }
