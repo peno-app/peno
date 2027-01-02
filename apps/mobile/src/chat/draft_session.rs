@@ -283,6 +283,7 @@ impl Chat {
                                 .size(px(16.))
                                 .items_center()
                                 .justify_center()
+                                .accessibility_elements_hidden(true)
                                 .child(rows::agent_mark(self, 16.))
                                 .into_element(),
                         ),
@@ -326,9 +327,14 @@ fn composer_pill(
             .flex_1()
             .min_w_0()
             .truncate()
+            .accessibility_elements_hidden(true)
             .text_size(px(15.))
             .font_weight(FontWeight::MEDIUM)
             .text_color(INK),
     )
-    .child(icon(ICON_CHEVRON_DOWN, 14., MUTED))
+    .child(
+        view()
+            .accessibility_elements_hidden(true)
+            .child(icon(ICON_CHEVRON_DOWN, 14., MUTED)),
+    )
 }
