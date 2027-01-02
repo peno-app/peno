@@ -81,7 +81,7 @@ registered in either `src/lib.rs`, only thin native surfaces (scanner camera, ve
 | Tests baseline | Desktop 82 `#[test]` attributes + `App.test.tsx` TSX smoke test; mobile 127 `#[test]` attributes + `App.test.tsx` TSX smoke test; Rust e2e helpers build and mount the TSX entry through `tests/common/tsx_app.rs`; daemon fixtures/golden JSONL unchanged |
 | Persistence and IPC | `Store` in `src/state/client/` mirrors daemon snapshots into NSH signals; `IpcWorker` is a dedicated FIFO thread with a persistent non-subscribed loopback socket; daemon listens on `127.0.0.1` with OS-assigned port + token in `endpoint.json`, JSONL frames, 16 MiB line limit (`daemon/src/local/mod.rs`) |
 | Theme/i18n baseline | One shared `apps/peno-ui/theme.json` merges desktop roles (`sidebar*`/`rail-*`) and mobile roles (`side`/`soft`/`brand`/`hero-dark`/`viewer`/`code-surface` as aliases where names differ); both `nsh.json` `"theme"` entries point at it, and Rust `ui/theme.rs` / `theme_tokens` read the same file through `include_str!`. TSX strings use `nsh/i18n` `t()` with `apps/{desktop,mobile}/locales/{en,zh-CN}.json`; Rust `src/i18n.rs` keeps `tr` for bridge strings and shared domain labels; unit tests assert catalog parity |
-| Native crate layout | Both crates still sit at app root (`"rust": "."`); there is no `ext/` crate yet; shared TSX controls live in `apps/peno-ui`; `peno-daemon-api` is extracted in `daemon-api/` |
+| Native crate layout | Both crates still sit at app root (`"rust": "."`); there is no `ext/` crate yet; shared TSX controls live in `apps/peno-ui`; `peno-daemon-api` is extracted in `daemon-api/` and desktop production builds depend only on it (full daemon behind `in-process-daemon` for tests) |
 | NSH 0.11 declarations | `.nsh/types/**` generated for desktop and mobile (`nsh`, `nsh/base`, `nsh/desktop`, `nsh/mobile`, `nsh/i18n`, `nsh/updater`, `nsh/test`, standard modules, `nsh-extra`, `peno/native`, `peno-mobile/native`) |
 
 ### 2.2 Implemented bridge and TSX conventions to reuse
@@ -491,18 +491,25 @@ path changed; `apps/desktop` imports its DTOs (`DesktopMessage`, `DeviceInfo`, `
 `HostStatus`, `Endpoint`) from `peno-daemon-api`, and CI tests/clippy/format the new crate. Wire-shape
 tests cover `Endpoint`, `DesktopMessage` and device-phase escalation.
 
-**Stage 2 in progress:** `ServerMessage<S = Value>` now lives in `peno-daemon-api`, so all local IPC
-frame types (`DesktopMessage`, `ServerMessage`) are defined in the contract crate. `peno-daemon` uses
-the `ServerMessage<StateSnapshot>` alias and `apps/desktop` decodes `ServerMessage<Value>` snapshots
-through `decode_snapshot` at the store boundary; wire-shape and typed/value compatibility tests cover
-both sides. The standalone client helpers `host_name`, `private_file`, `proxy` and `windows` now
-live in `peno-daemon-api` (re-exported by `peno-daemon` for existing callers), and `apps/desktop`
-imports them directly from the contract crate. `StateSnapshot` itself still lives in `peno-daemon`
-because it embeds DTOs from daemon's agent/provider/reducer/quota/automations/bots/git/types modules,
-and `apps/desktop` still depends on `peno-daemon` for local transport spawn/connect, `quota`,
-`process_tree`, `state.json` constants and in-process test daemons. Moving the snapshot DTO closure
-and the remaining local transport helpers into `peno-daemon-api` will let the desktop nshm drop the
-full daemon dependency.
+**Stage 2 done (2027-01-02, through `bd157c1`):** `peno-daemon-api` now owns the full client contract:
+`StateSnapshot` and its nested DTO closure (`state/`), local IPC frames and transport (including `BUILD_ID`,
+`ServerMessage<S = Value>`, bounded JSONL helpers and endpoint rotation), provider metadata (`provider.rs`
+and `agent/`), `quota`, `process_tree`, git branch/exec helpers (`state/git/`), `env_overrides`, `i18n`
+core and agent `detect`, alongside the Stage 1 helpers (`host_name`, `private_file`, `proxy`, `windows`).
+`peno-daemon` re-exports these modules so daemon paths and wire/serde shapes — including `state.json` —
+are unchanged; provider-specific quirks stay inside `peno-daemon`. `apps/desktop` production builds have
+zero `peno-daemon` dependency: the full daemon is optional behind the `in-process-daemon` Cargo feature,
+enabled only via a dev-dependency for tests.
+
+Two cross-crate invariants to preserve when touching `daemon-api/`:
+
+- `daemon/build.rs` and `daemon-api/build.rs` must hash the **same source set** so both crates compile
+  the identical `PENO_DAEMON_BUILD_ID` used by the stale-daemon handshake.
+- `env_overrides` and `i18n` are shared contract state; daemon and desktop consume the same definitions
+  from `peno-daemon-api` rather than forking override tables or localized labels.
+
+Verified: daemon-api 75 tests; daemon 351 + 21 + 10 + 3 + 3 + 5 tests; desktop 83 unit + 1 `agent_install`
++ 182 e2e tests; clippy, `cargo fmt --check` and `nsh check` clean.
 
 Original plan:
 
