@@ -5,6 +5,7 @@ import {
   type AttachmentSheetRow,
   type AttachmentSheetState,
 } from "peno-mobile/native";
+import { floatingGlass } from "../../lib/glass";
 import { INK_TONE, MUTED_TONE, iconData, type IconName } from "../../lib/icons";
 import { live } from "../../lib/live";
 
@@ -57,6 +58,7 @@ export function AttachmentSheetScreen() {
       accessibilityLabel={current()?.accessibilityLabel}
       closeOnSwipe={true}
       popupClass={SHEET}
+      popupStyle={floatingGlass()}
       backdropClass="bg-viewer/46"
       onOpenChange={(event) => void AttachmentSheet.setOpen(event.open)}
       onClose={() => void AttachmentSheet.closed()}

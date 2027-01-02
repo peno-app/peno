@@ -8,7 +8,7 @@ import {
   reduceMotion,
   type Accessor,
 } from "nsh";
-import { Dialog } from "nsh/base";
+import { Dialog, NavPage, NavStack, createNavStack } from "nsh/base";
 import {
   AddDesktop,
   PairingArt,
@@ -19,6 +19,7 @@ import { INK_TONE, MUTED_TONE, iconData } from "../../lib/icons";
 import { InvitationForm } from "../pairing/InvitationForm";
 
 const state = live<AddDesktopState>(() => AddDesktop.state());
+const sheetNav = createNavStack(["add"]);
 
 function ProgressSpinner() {
   const spin = createMotion();
@@ -131,62 +132,80 @@ export function AddDesktopSheet() {
       onCancel={() => AddDesktop.close()}
       class="w-full flex-1 bg-background"
     >
-      <View class="w-full flex-1 bg-background">
-        <View class="w-full flex-row items-center gap-3 px-5 pt-[calc(env(safe-area-inset-top)+10px)] pb-3">
-          <Text role="header" class="min-w-0 flex-1 text-lg font-semibold text-foreground">
-            {current()?.sheetTitle}
-          </Text>
-          <View
-            testID="add-desktop-cancel"
-            role="button"
-            accessibilityLabel={current()?.closeAccessibility}
-            class="size-10 items-center justify-center rounded-lg"
-            onPress={() => AddDesktop.close()}
-          >
-            <Image src={iconData("close", MUTED_TONE)} class="size-6" accessible={false} />
-          </View>
-        </View>
-        <Scroll
-          testID="add-pairing-scroll"
-          class="w-full flex-1"
-          keyboardDismissMode="on-drag"
-        >
-          <View
-            class="w-full max-w-[520px] self-center pb-[calc(env(safe-area-inset-bottom)+8px)]"
-            style={{
-              paddingLeft: current()?.formPadding ?? 22,
-              paddingRight: current()?.formPadding ?? 22,
+      <NavStack state={sheetNav} style={{ flex: 1 }}>
+        {() => (
+          <NavPage
+            title={current()?.sheetTitle ?? "Add desktop"}
+            headerBackVisible={false}
+            headerRight={
+              <View
+                testID="add-desktop-cancel"
+                role="button"
+                accessibilityLabel={current()?.closeAccessibility}
+                class="size-10 items-center justify-center rounded-lg"
+                onPress={() => AddDesktop.close()}
+              >
+                <Image
+                  src={iconData("close", MUTED_TONE)}
+                  class="size-6"
+                  accessible={false}
+                />
+              </View>
+            }
+            ios={{
+              headerRightItems: [
+                {
+                  key: "add-desktop-cancel",
+                  systemItem: "close",
+                  label: current()?.closeAccessibility,
+                  onPress: () => AddDesktop.close(),
+                },
+              ],
             }}
           >
-            <If when={current()?.phase === "offline"}>
-              {() => (
-                <InvitationForm
-                  current={current as Accessor<AddDesktopState>}
-                  ids={{
-                    scan: "add-scan-qr",
-                    inviteField: "add-invite-field",
-                    invite: "add-invite",
-                    clear: "add-clear",
-                    paste: "add-paste",
-                    error: "add-error",
-                    valid: "add-invite-valid",
-                    connect: "add-connect",
-                  }}
-                  art={<PairingArt />}
-                  onSetInvitation={(value) => AddDesktop.setInvitation(value)}
-                  onClearInvitation={() => AddDesktop.clearInvitation()}
-                  onPaste={() => AddDesktop.paste()}
-                  onScan={() => AddDesktop.scan()}
-                  onConnect={() => AddDesktop.connect()}
-                />
-              )}
-            </If>
-            <If when={current() && current()?.phase !== "offline"}>
-              {() => <ProgressView current={current as Accessor<AddDesktopState>} />}
-            </If>
-          </View>
-        </Scroll>
-      </View>
+            <Scroll
+              testID="add-pairing-scroll"
+              class="w-full flex-1"
+              keyboardDismissMode="on-drag"
+            >
+              <View
+                class="w-full max-w-[520px] self-center pb-[calc(env(safe-area-inset-bottom)+8px)]"
+                style={{
+                  paddingLeft: current()?.formPadding ?? 22,
+                  paddingRight: current()?.formPadding ?? 22,
+                }}
+              >
+                <If when={current()?.phase === "offline"}>
+                  {() => (
+                    <InvitationForm
+                      current={current as Accessor<AddDesktopState>}
+                      ids={{
+                        scan: "add-scan-qr",
+                        inviteField: "add-invite-field",
+                        invite: "add-invite",
+                        clear: "add-clear",
+                        paste: "add-paste",
+                        error: "add-error",
+                        valid: "add-invite-valid",
+                        connect: "add-connect",
+                      }}
+                      art={<PairingArt />}
+                      onSetInvitation={(value) => AddDesktop.setInvitation(value)}
+                      onClearInvitation={() => AddDesktop.clearInvitation()}
+                      onPaste={() => AddDesktop.paste()}
+                      onScan={() => AddDesktop.scan()}
+                      onConnect={() => AddDesktop.connect()}
+                    />
+                  )}
+                </If>
+                <If when={current() && current()?.phase !== "offline"}>
+                  {() => <ProgressView current={current as Accessor<AddDesktopState>} />}
+                </If>
+              </View>
+            </Scroll>
+          </NavPage>
+        )}
+      </NavStack>
     </Dialog>
   );
 }

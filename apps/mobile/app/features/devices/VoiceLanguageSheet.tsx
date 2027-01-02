@@ -1,6 +1,7 @@
 import { Image, Scroll, Text, View } from "nsh";
 import { Radio, RadioGroup, Sheet } from "nsh/base";
 import { Devices, type DevicesState } from "peno-mobile/native";
+import { floatingGlass } from "../../lib/glass";
 import { INK_TONE, iconData } from "../../lib/icons";
 import { t } from "nsh/i18n";
 import { live } from "../../lib/live";
@@ -20,6 +21,7 @@ export function VoiceLanguageSheetScreen() {
       open={current()?.voiceLanguageSheetOpen === true}
       accessibilityLabel={title()}
       popupClass={SHEET}
+      popupStyle={floatingGlass()}
       backdropClass="bg-viewer/46"
       onOpenChange={(event) => void Devices.setVoiceLanguageSheetOpen(event.open)}
     >

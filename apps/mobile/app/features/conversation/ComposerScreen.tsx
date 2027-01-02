@@ -2,6 +2,7 @@ import {
   Image,
   Text,
   View,
+  colorScheme,
   createMotion,
   effect,
   reduceMotion,
@@ -17,6 +18,7 @@ import {
   type ComposerState,
 } from "peno-mobile/native";
 import { t } from "nsh/i18n";
+import { floatingGlass, liquidGlass } from "../../lib/glass";
 import { live } from "../../lib/live";
 import {
   BUTTON_TONE,
@@ -163,6 +165,18 @@ export function ComposerScreen() {
         testID="chat-composer"
         class="w-full rounded-[24px] border border-border bg-surface-subtle"
         classList={{ "border-ring": voiceActive() || current()?.focused === true }}
+        style={{
+          ...floatingGlass(true),
+          ...(liquidGlass && (voiceActive() || current()?.focused === true)
+            ? {
+                glassTintColor:
+                  colorScheme() === "dark"
+                    ? "rgba(255,159,68,0.18)"
+                    : "rgba(173,85,9,0.14)",
+              }
+            : {}),
+        }}
+        ios={liquidGlass ? undefined : { backdropMaterial: "regular" }}
       >
         <If when={voiceActive()}>
           {() => <RecordingStatus current={current as Accessor<ComposerState>} />}

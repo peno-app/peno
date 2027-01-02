@@ -46,8 +46,9 @@ available models and quota windows come from the connected desktop.
   keeping the tapped row in place instead of following the new end. Do not animate
   deltas, history pages or recycled rows. Keep the native two-line title stable: active
   or unavailable states take precedence over the idle workspace and provider subtitle.
-  Use the system ellipsis on iOS. The fallback More icon uses 120 ms opacity feedback
-  without a background, instant with reduced motion. Omit ellipses from action labels.
+  Use the system ellipsis on iOS via `ios.headerRightItems` (`ellipsis.circle` + native
+  `UIMenu`). The fallback More icon uses 120 ms opacity feedback without a background,
+  instant with reduced motion. Omit ellipses from action labels.
 - Copy: confirm in the original action slot for 1.6 s, with a check or warning and a
   spoken result. Replace the reply label in place; keep the code action icon-only.
   Cross-fade glyphs over 120 ms. Reduced motion makes both feedback and chevrons instant.
@@ -87,6 +88,25 @@ available models and quota windows come from the connected desktop.
 - 52–58: put the paired computer list, notification settings and speech language
   above the safe-area footer. Use native dialogs for alias, switching and unpairing;
   switch status text in place, not by rebuilding the navigation stack.
+
+## Native iOS chrome and Liquid Glass
+
+On iOS, `NavStack`/`NavPage` uses UIKit's own navigation bar: leave `headerStyle`,
+`headerClass` and `headerShadowVisible` unset so iOS 26+ draws Liquid Glass
+automatically (an opaque header override veils the native material). Trailing
+actions use `ios.headerRightItems` with SF symbols (`ellipsis.circle` for session
+actions, `close` for the Add desktop page sheet), giving native `UIMenu` and
+glass capsules; the `headerRight` slot remains the fallback where native bar
+items are not drawn. The Add desktop `pageSheet` carries a `NavStack`/`NavPage`
+for its native title and close button.
+
+Floating chrome — the composer pill and bottom `Sheet` popups — uses
+`app/lib/glass.ts`: on iOS 26+ bare `glassEffect: "regular"` (`"regular
+interactive"` for the composer unless reduced motion) with a transparent
+background, no border and no shadow; on earlier iOS a `backdropFilter:
+"blur(20px)"` with a ~0.92 opaque tinted fill keeps text legible; other platforms
+keep their existing opaque theme surface. Conversation rows and full-screen
+pages stay opaque so message text never competes with glass.
 
 ## Palette and geometry
 

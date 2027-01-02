@@ -1,11 +1,11 @@
-import { effect, untracked } from "nsh";
+import { effect, platform, untracked } from "nsh";
 import { NavPage, NavStack, createNavStack } from "nsh/base";
-import { Window } from "nsh/desktop";
 import { MobileShell, Shell, type ShellState } from "peno-mobile/native";
 import { ScanSheet } from "./ScanSheet";
 import {
   ConversationHeaderRight,
   ConversationHeaderTitle,
+  conversationHeaderItems,
 } from "../features/conversation/ConversationHeader";
 import { ConversationScreen } from "../features/conversation/ConversationScreen";
 import { DevicesScreen } from "../features/devices/DevicesScreen";
@@ -32,8 +32,14 @@ export function AppShell() {
       if (!same) nav.setRoutes(current.routes);
     });
   });
+  // Leave iOS header appearance props unset so UIKit supplies its own
+  // Liquid Glass bar; keep the themed header on other platforms.
+  const headerClass = platform.select({
+    ios: undefined,
+    default: "bg-background text-foreground tint-foreground",
+  });
   return (
-    <Window id="peno-mobile">
+    <>
       <NavStack state={nav} style={{ flex: 1 }}>
         {(route: string) => {
           const dismiss = () => MobileShell.dismissRoute(route);
@@ -59,7 +65,7 @@ export function AppShell() {
             return (
               <NavPage
                 title={shellState()?.devicesTitle ?? "My desktops"}
-                headerClass="bg-background text-foreground tint-foreground"
+                headerClass={headerClass}
                 onDismiss={dismiss}
               >
                 <DevicesScreen />
@@ -70,10 +76,10 @@ export function AppShell() {
             return (
               <NavPage
                 title={shellState()?.conversationTitle ?? ""}
-                headerTitleAlign="center"
-                headerClass="bg-background text-foreground tint-foreground"
+                headerClass={headerClass}
                 headerTitle={<ConversationHeaderTitle />}
                 headerRight={<ConversationHeaderRight />}
+                ios={{ headerRightItems: conversationHeaderItems() }}
                 onDismiss={dismiss}
               >
                 <ConversationScreen />
@@ -85,6 +91,6 @@ export function AppShell() {
       </NavStack>
       <Shell />
       <ScanSheet />
-    </Window>
+    </>
   );
 }

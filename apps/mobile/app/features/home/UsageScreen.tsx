@@ -15,6 +15,7 @@ import {
   type UsageDetailView,
   type UsageState,
 } from "peno-mobile/native";
+import { floatingGlass } from "../../lib/glass";
 import { live } from "../../lib/live";
 import {
   DANGER_TONE,
@@ -266,6 +267,7 @@ export function UsageDetailSheet(): JSX.Element {
       open={current()?.detailOpen === true}
       accessibilityLabel={current()?.title}
       popupClass={SHEET}
+      popupStyle={floatingGlass()}
       backdropClass="bg-viewer/46"
       onOpenChange={(event) => {
         if (!event.open) Usage.closeDetail();

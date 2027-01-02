@@ -5,6 +5,7 @@ import {
   type OptionsRow,
   type OptionsSheetState,
 } from "peno-mobile/native";
+import { floatingGlass } from "../../lib/glass";
 import { INK_TONE, MUTED_TONE, iconData, rawIconData, type IconName } from "../../lib/icons";
 import { live } from "../../lib/live";
 
@@ -160,6 +161,7 @@ export function OptionsSheetScreen() {
       accessibilityLabel={current()?.accessibilityLabel}
       closeOnSwipe={true}
       popupClass={SHEET}
+      popupStyle={floatingGlass()}
       backdropClass="bg-viewer/46"
       onOpenChange={(event) => void OptionsSheet.setOpen(event.open)}
       onClose={() => void OptionsSheet.setOpen(false)}

@@ -1,5 +1,6 @@
-import { Image, Text, View } from "nsh";
+import { Image, Text, View, type HeaderItem } from "nsh";
 import { Menu, MenuItem, MenuSeparator } from "nsh/base";
+import type { MenuItem as NativeMenuItem } from "nsh/desktop";
 import { Header, type HeaderState } from "peno-mobile/native";
 import {
   DANGER_TONE,
@@ -90,7 +91,54 @@ function Action(props: {
   );
 }
 
-/** The conversation header's trailing session actions sheet. */
+/**
+ * Native iOS trailing bar button: the system ellipsis with a UIMenu of session
+ * actions (iOS 26 draws it in a Liquid Glass capsule). The `headerRight` slot
+ * below stays as the fallback for platforms that do not draw native bar items.
+ */
+export function conversationHeaderItems(): HeaderItem[] {
+  const current = state();
+  if (!current?.menuVisible) return [];
+  const disabled = current.disabled === true;
+  const menu: NativeMenuItem[] = [
+    {
+      label: current.renameLabel ?? "",
+      symbol: "pencil",
+      disabled,
+      onSelect: () => Header.rename(),
+    },
+    {
+      label: current.pinLabel ?? "",
+      symbol: "pin",
+      disabled,
+      onSelect: () => Header.pin(),
+    },
+    {
+      label: current.archiveLabel ?? "",
+      symbol: "archivebox",
+      disabled,
+      onSelect: () => Header.archive(),
+    },
+    { type: "separator" },
+    {
+      label: current.deleteLabel ?? "",
+      symbol: "trash",
+      destructive: true,
+      disabled,
+      onSelect: () => Header.delete(),
+    },
+  ];
+  return [
+    {
+      key: "chat-more",
+      symbol: "ellipsis.circle",
+      label: current.moreLabel,
+      menu,
+    },
+  ];
+}
+
+/** The conversation header's trailing session actions sheet (non-iOS fallback). */
 export function ConversationHeaderRight() {
   const current = () => state();
   return (
