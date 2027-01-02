@@ -680,10 +680,6 @@ pub fn switch_desktop() -> &'static str {
     tr("Switch or add a desktop", "切换或添加电脑")
 }
 
-pub fn desktop_alias_placeholder() -> &'static str {
-    tr("e.g. Studio Mac", "例如：工作室 Mac")
-}
-
 pub fn device_name_title() -> &'static str {
     tr("Device name", "设备名称")
 }
@@ -694,18 +690,6 @@ pub fn device_name_label(name: &str) -> String {
     } else {
         format!("Device name: {name}")
     }
-}
-
-pub fn desktop_alias_label(name: &str) -> String {
-    if chinese() {
-        format!("电脑别名：{name}")
-    } else {
-        format!("Alias: {name}")
-    }
-}
-
-pub fn desktop_alias_action() -> &'static str {
-    tr("Alias", "别名")
 }
 
 pub fn save() -> &'static str {

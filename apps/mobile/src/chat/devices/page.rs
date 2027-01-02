@@ -156,13 +156,14 @@ impl Chat {
             );
         view()
             .w_full()
+            .style_when(active, |s| s.bg(ACCENT_TINT))
             .child(
                 view()
+                    .w_full()
                     .flex_row()
                     .items_center()
                     .pr_4()
                     .child(select)
-                    .child(self.alias_edit_button(id, label))
                     .child(
                         view()
                             .flex_none()
@@ -268,10 +269,9 @@ fn speech_language_row(chat: Chat) -> impl IntoElement {
     };
     let trigger = row_control("voice-lang-row")
         .w_full()
-        .min_h(px(56.))
-        .rounded_xl()
+        .min_h(px(64.))
         .px_4()
-        .py_2()
+        .py_3()
         .gap_4()
         .accessibility_label(move || {
             Some(format!("{} · {}", i18n::voice_language_title(), current_label()).into())
@@ -615,7 +615,16 @@ fn devices_list_content(chat: Chat) -> impl IntoElement {
                     },
                 )),
         )
-        .child(speech_language_row(chat))
+        .child(
+            view()
+                .w_full()
+                .bg(SOFT)
+                .rounded_2xl()
+                .overflow_hidden()
+                .border_1()
+                .border_color(BORDER)
+                .child(speech_language_row(chat)),
+        )
         .child(settings_group(i18n::about_title(), about_rows()))
         .child(chat.error_view())
 }

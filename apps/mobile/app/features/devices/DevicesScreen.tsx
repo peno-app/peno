@@ -50,77 +50,66 @@ function DesktopCard(props: { desktop: Accessor<DesktopCardView> }) {
   const desktop = props.desktop;
   return (
     <View class="w-full">
-      <View class="flex-row items-center pe-4">
+      <View
+        testID={desktop().testId}
+        role="button"
+        accessibilityLabel={desktop().accessibilityLabel}
+        accessibilityState={{ disabled: desktop().disabled, selected: desktop().active }}
+        class="min-h-[85px] w-full flex-row items-center gap-[14px] ps-[14px] pe-4 py-3 active:bg-muted"
+        classList={{ "bg-accent": desktop().active }}
+        onPress={() => Devices.selectDesktop(desktop().id)}
+      >
         <View
-          testID={desktop().testId}
-          role="button"
-          accessibilityLabel={desktop().accessibilityLabel}
-          accessibilityState={{ disabled: desktop().disabled }}
-          class="min-h-[85px] min-w-0 flex-1 flex-row items-center gap-[14px] rounded-xl ps-[14px] pe-1 py-3"
-          classList={{ "bg-accent": desktop().active }}
-          onPress={() => Devices.selectDesktop(desktop().id)}
+          accessible={false}
+          class="size-[42px] shrink-0 items-center justify-center rounded-xl"
+          classList={{ "bg-accent": desktop().active, "bg-muted": !desktop().active }}
         >
-          <View
+          <Image
+            src={iconData("monitor", desktop().active ? ACCENT_TONE : MUTED_TONE)}
+            class="size-[22px]"
             accessible={false}
-            class="size-[42px] shrink-0 items-center justify-center rounded-xl"
-            classList={{ "bg-accent": desktop().active, "bg-muted": !desktop().active }}
-          >
-            <Image
-              src={iconData("monitor", desktop().active ? ACCENT_TONE : MUTED_TONE)}
-              class="size-[22px]"
-              accessible={false}
-            />
-          </View>
-          <View class="min-w-0 flex-1 gap-1">
-            <Text class="line-clamp-2 text-base font-medium text-foreground">
-              {desktop().label}
-            </Text>
-            <View class="flex-row flex-wrap items-center">
-              <Text
-                class="text-sm"
-                classList={{
-                  "text-success": desktop().online,
-                  "text-muted-foreground": !desktop().online,
-                }}
-              >
-                {desktop().detail}
-              </Text>
-              {desktop().latencyMs != null && (
-                <>
-                  <Text
-                    class="text-sm"
-                    classList={{
-                      "text-success": desktop().online,
-                      "text-muted-foreground": !desktop().online,
-                    }}
-                  >
-                    {" · "}
-                  </Text>
-                  <Text
-                    testID={`desktop-latency-${desktop().id}`}
-                    class="text-sm font-medium"
-                    classList={{
-                      "text-success": desktop().latencyTone === "success",
-                      "text-warning": desktop().latencyTone === "warning",
-                      "text-destructive": desktop().latencyTone === "destructive",
-                      "text-muted-foreground": desktop().latencyTone === "muted-foreground",
-                    }}
-                  >
-                    {desktop().latencyLabel}
-                  </Text>
-                </>
-              )}
-            </View>
-          </View>
+          />
         </View>
-        <View
-          testID={desktop().aliasTestId}
-          role="button"
-          accessibilityLabel={desktop().aliasAccessibilityLabel}
-          class="min-w-[48px] justify-center rounded-xl px-2 py-2"
-          onPress={() => Devices.renameDesktopAlias(desktop().id)}
-        >
-          <Text class="text-sm font-medium text-accent-ink">{desktop().aliasButtonLabel}</Text>
+        <View class="min-w-0 flex-1 gap-1">
+          <Text class="line-clamp-2 text-base font-medium text-foreground">
+            {desktop().label}
+          </Text>
+          <View class="flex-row flex-wrap items-center">
+            <Text
+              class="text-sm"
+              classList={{
+                "text-success": desktop().online,
+                "text-muted-foreground": !desktop().online,
+              }}
+            >
+              {desktop().detail}
+            </Text>
+            {desktop().latencyMs != null && (
+              <>
+                <Text
+                  class="text-sm"
+                  classList={{
+                    "text-success": desktop().online,
+                    "text-muted-foreground": !desktop().online,
+                  }}
+                >
+                  {" · "}
+                </Text>
+                <Text
+                  testID={`desktop-latency-${desktop().id}`}
+                  class="text-sm font-medium"
+                  classList={{
+                    "text-success": desktop().latencyTone === "success",
+                    "text-warning": desktop().latencyTone === "warning",
+                    "text-destructive": desktop().latencyTone === "destructive",
+                    "text-muted-foreground": desktop().latencyTone === "muted-foreground",
+                  }}
+                >
+                  {desktop().latencyLabel}
+                </Text>
+              </>
+            )}
+          </View>
         </View>
         <Image
           src={iconData(desktop().trailing === "check" ? "check" : "chevron", MUTED_TONE)}
@@ -140,7 +129,7 @@ function DeviceNameRow(props: { current: Accessor<DevicesState> }) {
       testID="device-name-row"
       role="button"
       accessibilityLabel={current().deviceNameAccessibility}
-      class="min-h-[64px] w-full flex-row items-center gap-4 px-4 py-3"
+      class="min-h-[64px] w-full flex-row items-center gap-4 px-4 py-3 active:bg-muted"
       onPress={() => Devices.renameDeviceName()}
     >
       <Image src={iconData("phone", INK_TONE)} class="size-5" accessible={false} />
@@ -176,7 +165,7 @@ function NotificationRows(props: { current: Accessor<DevicesState> }) {
           <View
             testID="enable-notices"
             role="button"
-            class="ps-[52px] pe-4 py-2"
+            class="min-h-[48px] w-full flex-row items-center ps-[52px] pe-4 py-2 active:bg-muted"
             onPress={() => Devices.checkPermission()}
           >
             <Text class="text-base text-accent-ink">{current().enableNotices}</Text>
@@ -189,7 +178,7 @@ function NotificationRows(props: { current: Accessor<DevicesState> }) {
           <View
             testID="notification-settings"
             role="button"
-            class="min-h-[60px] flex-row items-center gap-4 px-4 py-2"
+            class="min-h-[60px] w-full flex-row items-center gap-4 px-4 py-2 active:bg-muted"
             onPress={() => Devices.openAppSettings()}
           >
             <Image src={iconData("settings", INK_TONE)} class="size-5" accessible={false} />
@@ -211,7 +200,7 @@ function VoiceLanguageRow(props: { current: Accessor<DevicesState> }) {
       testID="voice-lang-row"
       role="button"
       accessibilityLabel={current().voiceLanguageAccessibility}
-      class="min-h-[56px] w-full flex-row items-center gap-4 rounded-xl px-4 py-2"
+      class="min-h-[64px] w-full flex-row items-center gap-4 px-4 py-3 active:bg-muted"
       classList={{ "bg-muted": current().voiceLanguageSheetOpen }}
       onPress={() => Devices.setVoiceLanguageSheetOpen(true)}
     >
@@ -242,7 +231,7 @@ function AboutRows(props: { current: Accessor<DevicesState> }) {
           <View
             testID="update-check"
             role="button"
-            class="min-h-[60px] w-full flex-row items-center gap-4 px-4 py-3"
+            class="min-h-[60px] w-full flex-row items-center gap-4 px-4 py-3 active:bg-muted"
             onPress={() => Devices.checkUpdates()}
           >
             <Image src={iconData("update", ACCENT_TONE)} class="size-5" accessible={false} />
@@ -266,7 +255,7 @@ function UnpairFooter(props: { current: Accessor<DevicesState> }) {
         testID="chat-disconnect"
         role="button"
         accessibilityLabel={current().unpairAccessibility}
-        class="min-h-[48px] flex-row items-center gap-3 rounded-xl px-4 py-3"
+        class="min-h-[48px] flex-row items-center gap-3 rounded-xl px-4 py-3 active:opacity-70"
         onPress={() => Devices.confirmForget()}
       >
         <Image src={iconData("unpair", DANGER_TONE)} class="size-5" accessible={false} />
@@ -297,7 +286,7 @@ export function DevicesScreen() {
                 testID="desktop-add"
                 role="button"
                 accessibilityState={{ disabled: current()?.addDisabled ?? false }}
-                class="min-h-[60px] w-full flex-row items-center gap-3 px-4 py-2"
+                class="min-h-[60px] w-full flex-row items-center gap-3 px-4 py-2 active:bg-muted"
                 onPress={() => Devices.openAdd()}
               >
                 <View class="w-10 items-center">
@@ -324,7 +313,14 @@ export function DevicesScreen() {
               </If>
             </View>
             <If when={current()}>
-              {() => <VoiceLanguageRow current={current as Accessor<DevicesState>} />}
+              {() => (
+                <View
+                  testID="voice-lang-card"
+                  class="w-full overflow-hidden rounded-2xl border border-border bg-surface-subtle"
+                >
+                  <VoiceLanguageRow current={current as Accessor<DevicesState>} />
+                </View>
+              )}
             </If>
             <SettingsGroup title={current()?.aboutTitle ?? t("about_b9c1f4")}>
               <If when={current()}>

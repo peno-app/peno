@@ -1,7 +1,7 @@
 //! Devices / settings screen state and commands for the TSX shell.
 //!
 //! Rust owns the paired-device list, notification permission, speech preference,
-//! alias/device-name dialogs and offline-cache cleanup; TSX only renders.
+//! device-name dialogs and offline-cache cleanup; TSX only renders.
 
 use super::super::*;
 use super::chat;
@@ -35,12 +35,6 @@ pub struct DesktopCardView {
     pub online: bool,
     /// Whether selection is temporarily blocked.
     pub disabled: bool,
-    /// Alias button test id.
-    pub alias_test_id: String,
-    /// Alias button accessibility label.
-    pub alias_accessibility_label: String,
-    /// Localized text shown on the alias button.
-    pub alias_button_label: String,
     /// Selection row trailing icon: `check` or `chevron`.
     pub trailing: String,
 }
@@ -212,9 +206,6 @@ pub(in super::super) fn state() -> DevicesState {
                     active,
                     online,
                     disabled: chat.pending.get() || chat.picking.get(),
-                    alias_test_id: format!("desktop-alias-{id}"),
-                    alias_accessibility_label: i18n::desktop_alias_label(&label),
-                    alias_button_label: i18n::desktop_alias_action().to_owned(),
                     trailing: if active { "check" } else { "chevron" }.to_owned(),
                 }
             })
@@ -346,11 +337,6 @@ impl Devices {
     /// Opens the native device-name dialog.
     pub fn rename_device_name(_cx: &mut ModuleCx) {
         chat().rename_device_name();
-    }
-
-    /// Opens the native alias dialog for a desktop.
-    pub fn rename_desktop_alias(id: u64, _cx: &mut ModuleCx) {
-        chat().rename_desktop_alias(id);
     }
 
     /// Requests notification permission when still undecided.
