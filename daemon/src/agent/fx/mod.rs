@@ -20,11 +20,7 @@ pub const BASE_ARGS: &[&str] = &["acp"];
 
 /// fx advertises native `ask`, `auto` and `full-access` modes. There is no
 /// separate accept-edits mode, so Accept entries stays out of the picker.
-const PERMISSION_MODES: &[PermissionMode] = &[
-    PermissionMode::Ask,
-    PermissionMode::Auto,
-    PermissionMode::FullAccess,
-];
+use peno_daemon_api::provider::PERMISSION_MODES_CODE as PERMISSION_MODES;
 
 /// Raw ACP mode ids advertised by fx, mapped to neutral modes.
 pub(crate) fn permission_mode_from_agent(value: &str) -> Option<PermissionMode> {

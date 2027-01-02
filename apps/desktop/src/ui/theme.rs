@@ -10,18 +10,19 @@ use nsh_base::theme;
 use nsh_core::element::{AdaptiveColor, Tokens};
 use nsh_core::prelude::*;
 
-/// `Registry::tokens_from` entry point: base shadcn tokens plus Peno's brand roles.
+/// The brand palette, shared with the TSX screens (`nsh.json` `"theme"`).
+const BRAND_THEME: &str = include_str!("../../../peno-ui/theme.json");
+
+/// `Registry::tokens_from` entry point: the app's theme file, else the brand one.
 pub fn tokens_source(json: Option<&str>) -> Result<(Tokens, Vec<String>), String> {
-    let mut tokens = nsh_base::tokens_of(json).map_err(|e| e.to_string())?;
-    apply_brand(&mut tokens);
+    let tokens =
+        nsh_base::tokens_of(Some(json.unwrap_or(BRAND_THEME))).map_err(|e| e.to_string())?;
     Ok((tokens, Vec::new()))
 }
 
-/// Standalone `Tokens` for `Root::tokens(...)` and the test fallback.
+/// Standalone brand `Tokens` for the test fallback.
 pub fn brand_tokens() -> Tokens {
-    let mut tokens = nsh_base::tokens_of(None).unwrap_or_default();
-    apply_brand(&mut tokens);
-    tokens
+    nsh_base::tokens_of(Some(BRAND_THEME)).unwrap_or_default()
 }
 
 /// Ensures the brand tokens are active in environments whose `ui_sets` list is
@@ -34,71 +35,7 @@ pub fn ensure_installed() {
 
 const CHARCOAL: AdaptiveColor = AdaptiveColor::rgb(0x312F2C, 0x312F2C);
 const IVORY: AdaptiveColor = AdaptiveColor::rgb(0xFFF9EF, 0xFFF9EF);
-const FOG: AdaptiveColor = AdaptiveColor::rgb(0xC9C3B9, 0xC9C3B9);
 const ORANGE: AdaptiveColor = AdaptiveColor::rgb(0xFF8001, 0xFF8001);
-pub(crate) const WHITE: AdaptiveColor = AdaptiveColor::rgb(0xFFFFFF, 0xFFFFFF);
-pub(crate) const SCRIM: AdaptiveColor = AdaptiveColor::rgb(0x11100F, 0x11100F);
-
-fn apply_brand(t: &mut Tokens) {
-    let ink = AdaptiveColor::rgb(0x312F2C, 0xFFF9EF);
-    let side = AdaptiveColor::rgb(0xF6F4EE, 0x292825);
-    let surface = AdaptiveColor::rgb(0xFFFFFF, 0x302E2B);
-    let tint = AdaptiveColor::rgb(0xFFEBD2, 0x4A3523);
-    let selection = AdaptiveColor::rgb(0xFFE3BF, 0x57391E);
-    let divider = AdaptiveColor::rgb(0xE4E1D9, 0x48453F);
-    let focus = AdaptiveColor::rgb(0xAD5509, 0xFF9F44);
-    let danger = AdaptiveColor::rgb(0xAD3733, 0xFFADA5);
-    for (name, value) in [
-        ("background", AdaptiveColor::rgb(0xFFFEFC, 0x232220)),
-        ("foreground", ink),
-        ("card", surface),
-        ("card-foreground", ink),
-        ("popover", surface),
-        ("popover-foreground", ink),
-        ("primary", ink),
-        ("primary-foreground", AdaptiveColor::rgb(0xFFF9EF, 0x312F2C)),
-        ("secondary", tint),
-        ("secondary-foreground", ink),
-        ("muted", AdaptiveColor::rgb(0xEFEDE7, 0x403D38)),
-        ("muted-foreground", AdaptiveColor::rgb(0x68645D, 0xC3BDB3)),
-        ("accent", tint),
-        ("accent-foreground", ink),
-        ("destructive", danger),
-        ("border", divider),
-        ("input", AdaptiveColor::rgb(0xD5D1C7, 0x615B53)),
-        ("ring", focus),
-        ("sidebar", side),
-        ("sidebar-foreground", ink),
-        ("sidebar-primary", ORANGE),
-        ("sidebar-primary-foreground", CHARCOAL),
-        ("sidebar-accent", selection),
-        ("sidebar-accent-foreground", ink),
-        ("sidebar-border", divider),
-        ("sidebar-ring", focus),
-        ("success", AdaptiveColor::rgb(0x276949, 0x95DAB5)),
-        ("success-bg", AdaptiveColor::rgb(0xE3F3E9, 0x233D32)),
-        ("warning", AdaptiveColor::rgb(0x905000, 0xF2C14E)),
-        ("warning-bg", tint),
-        ("accent-ink", AdaptiveColor::rgb(0x8C4306, 0xFFB369)),
-        ("accent-line", focus),
-        ("surface-subtle", AdaptiveColor::rgb(0xF9F8F4, 0x2C2A27)),
-        ("code-bg", CHARCOAL),
-        ("code-foreground", IVORY),
-        ("danger-bg", AdaptiveColor::rgb(0xFCEBE8, 0x4E2D2B)),
-        ("danger-ink", danger),
-        ("brand-accent", ORANGE),
-        ("nav-selected-bg", selection),
-        ("settings-nav-bg", side),
-        ("rail-bg", CHARCOAL),
-        ("rail-foreground", IVORY),
-        ("rail-muted", FOG),
-        ("rail-surface", AdaptiveColor::rgb(0x47443F, 0x47443F)),
-        ("switch-off", AdaptiveColor::rgb(0xA8A49D, 0x6A655C)),
-    ] {
-        t.set_color(name, value);
-    }
-    t.set_number("radius", 10.0);
-}
 
 /// Semantic custom token lookup (`theme().color(name)` with fallback).
 pub(crate) fn token_color(name: &str, fallback: AdaptiveColor) -> AdaptiveColor {
@@ -114,59 +51,14 @@ pub(crate) fn rail_foreground() -> AdaptiveColor {
     token_color("rail-foreground", IVORY)
 }
 
-pub(crate) fn rail_muted() -> AdaptiveColor {
-    token_color("rail-muted", FOG)
-}
-
-pub(crate) fn surface_subtle() -> AdaptiveColor {
-    token_color("surface-subtle", theme().muted)
-}
-
-pub(crate) fn code_bg() -> AdaptiveColor {
-    token_color("code-bg", CHARCOAL)
-}
-
-pub(crate) fn code_foreground() -> AdaptiveColor {
-    token_color("code-foreground", IVORY)
-}
-
-/// Open ring and orange signal dot from the Peno mark.
+/// Open ring and orange signal dot from the Peno mark, as an SVG data URI.
 pub(crate) fn signal_icon() -> &'static str {
-    r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"><path d="M14.5 3.65A8.6 8.6 0 1 0 20.4 11" stroke="currentColor" stroke-linecap="round" stroke-width="2.3"/><circle cx="18.6" cy="6.24" r="2.4" fill="#FF8001"/></svg>"##
-}
-
-/// Readable secondary text color on light/dark page surfaces.
-pub(crate) fn accent_ink() -> AdaptiveColor {
-    token_color("accent-ink", theme().primary)
-}
-
-pub(crate) fn success_color() -> AdaptiveColor {
-    token_color("success", theme().primary)
-}
-
-pub(crate) fn warning_color() -> AdaptiveColor {
-    token_color("warning", theme().primary)
-}
-
-pub(crate) fn warning_bg() -> AdaptiveColor {
-    token_color("warning-bg", theme().muted)
-}
-
-pub(crate) fn accent_line() -> AdaptiveColor {
-    token_color("accent-line", theme().primary)
+    "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none'%3E%3Cpath d='M14.5 3.65A8.6 8.6 0 1 0 20.4 11' stroke='currentColor' stroke-linecap='round' stroke-width='2.3'/%3E%3Ccircle cx='18.6' cy='6.24' r='2.4' fill='%23FF8001'/%3E%3C/svg%3E"
 }
 
 /// Pure logo orange for non-text accents (dots, rings, progress tracks).
 pub(crate) fn brand_accent() -> AdaptiveColor {
     token_color("brand-accent", ORANGE)
-}
-
-pub(crate) fn nav_selected_bg() -> AdaptiveColor {
-    token_color("nav-selected-bg", theme().secondary)
-}
-
-pub(crate) fn settings_nav_bg() -> AdaptiveColor {
-    token_color("settings-nav-bg", theme().muted)
 }
 
 #[cfg(test)]
@@ -229,5 +121,69 @@ mod tests {
             Some(AdaptiveColor::rgb(0xFFE3BF, 0x57391E))
         );
         assert_ne!(theme.sidebar_foreground.light, theme.sidebar.light);
+    }
+
+    fn luma(channel: u32) -> f64 {
+        let c = channel as f64 / 255.0;
+        if c <= 0.03928 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    }
+
+    fn contrast(fg: u32, bg: u32) -> f64 {
+        let relative = |packed: u32| {
+            0.2126 * luma((packed >> 24) & 0xff)
+                + 0.7152 * luma((packed >> 16) & 0xff)
+                + 0.0722 * luma((packed >> 8) & 0xff)
+        };
+        let (a, b) = (relative(fg), relative(bg));
+        let (hi, lo) = if a > b { (a, b) } else { (b, a) };
+        (hi + 0.05) / (lo + 0.05)
+    }
+
+    #[test]
+    fn code_surface_and_terminal_tokens_meet_45_contrast_in_both_modes() {
+        let tokens = brand_tokens();
+        let pair = |fg: &str, bg: &str| (tokens.color(fg).unwrap(), tokens.color(bg).unwrap());
+        let (code_fg, code_bg) = pair("code-foreground", "code-bg");
+        let (foreground, code_surface) = pair("foreground", "code-surface");
+        let (muted_fg, muted) = pair("muted-foreground", "muted");
+        let packed = |color: AdaptiveColor, dark: bool| {
+            (if dark { color.dark } else { color.light })
+                .to_rgb()
+                .to_packed()
+                .0
+        };
+        for dark in [false, true] {
+            let (code_fg, code_bg) = (packed(code_fg, dark), packed(code_bg, dark));
+            let (foreground, code_surface) = (packed(foreground, dark), packed(code_surface, dark));
+            let (muted_fg, muted) = (packed(muted_fg, dark), packed(muted, dark));
+            assert!(
+                contrast(code_fg, code_bg) >= 4.5,
+                "code-foreground={code_fg:08x} on code-bg={code_bg:08x} (dark={dark})"
+            );
+            assert!(
+                contrast(foreground, code_surface) >= 4.5,
+                "foreground={foreground:08x} on code-surface={code_surface:08x} (dark={dark})"
+            );
+            assert!(
+                contrast(muted_fg, muted) >= 4.5,
+                "muted-foreground={muted_fg:08x} on muted={muted:08x} (dark={dark}) ratio={:.2}",
+                contrast(muted_fg, muted)
+            );
+            // `code-foreground` is paired with `code-bg`, never with `muted`;
+            // see the desktop message-rendering contrast audit.
+        }
+    }
+
+    #[test]
+    fn signal_icon_is_a_valid_svg_data_uri() {
+        let uri = signal_icon();
+        assert!(uri.starts_with("data:image/svg+xml,"));
+        assert!(uri.contains("M14.5 3.65A8.6"));
+        assert!(uri.contains("fill='%23FF8001'"));
+        assert!(!uri.starts_with("<svg"));
     }
 }

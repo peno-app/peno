@@ -2,9 +2,7 @@
 
 use super::super::support::*;
 use super::acp_log;
-use nsh_app_peno::App;
 use nsh_core::prelude::*;
-use nsh_engine::EngineConfig;
 use nsh_testing::DialogAnswer;
 
 const QODER_SESSION_ID: &str = "77777777-1111-4222-8333-444444444444";
@@ -426,7 +424,7 @@ fn qoder_session_resumes_with_acp_session_load() {
         unsafe {
             std::env::set_var("NSH_FAKE_ACP_LOG", log);
         }
-        let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+        let mut config = app_config();
         config.viewport = Size {
             width: px(1180.0),
             height: px(780.0),
@@ -474,7 +472,7 @@ fn qoder_session_resumes_with_acp_session_load() {
     );
 
     {
-        peno_daemon::local::shutdown_blocking(&data_dir);
+        stop_daemon(&data_dir);
         let mut app = start(&log2);
         app.wait_for("Hello").unwrap();
         wait_for_picker(&mut app, "Model: Fake Qoder Two · 1.50x");

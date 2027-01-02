@@ -1,9 +1,7 @@
 //! Sidebar workspace/session rows, menus and search end-to-end tests.
 
 use super::support::*;
-use nsh_app_peno::App;
 use nsh_core::prelude::*;
-use nsh_engine::EngineConfig;
 use nsh_testing::DragOptions;
 
 #[test]
@@ -31,7 +29,7 @@ fn sidebar_width_can_be_dragged_clamped_and_persists() {
         std::env::remove_var("NSH_FAKE_ACP_LOG");
     }
     let start = || {
-        let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+        let mut config = app_config();
         config.viewport = Size {
             width: px(1180.0),
             height: px(780.0),
@@ -155,7 +153,7 @@ fn workspace_more_menu_renames_and_collapses() {
         std::env::remove_var("NSH_FAKE_PI_LOG");
         std::env::remove_var("NSH_FAKE_CODEX_LOG");
     }
-    let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+    let mut config = app_config();
     config.viewport = Size {
         width: px(1180.0),
         height: px(780.0),
@@ -221,7 +219,7 @@ fn sidebar_search_collapse_all_and_session_menu() {
         std::env::remove_var("NSH_FAKE_PI_LOG");
         std::env::remove_var("NSH_FAKE_CODEX_LOG");
     }
-    let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+    let mut config = app_config();
     config.viewport = Size {
         width: px(1180.0),
         height: px(780.0),
@@ -451,7 +449,7 @@ fn draft_sessions_are_not_persisted_across_restarts() {
         std::env::remove_var("NSH_FAKE_ACP_LOG");
     }
     let start = || {
-        let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+        let mut config = app_config();
         config.viewport = Size {
             width: px(1180.0),
             height: px(780.0),
@@ -492,7 +490,7 @@ fn draft_sessions_are_not_persisted_across_restarts() {
             "draft session should not be persisted: {state}"
         );
     }
-    peno_daemon::local::shutdown_blocking(&data_dir);
+    stop_daemon(&data_dir);
     {
         let mut app = start();
         app.wait_for("New Session").unwrap();

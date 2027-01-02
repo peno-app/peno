@@ -210,83 +210,29 @@ fn host_name_is_the_default_desktop_label_until_aliased() -> Result<(), String> 
 }
 
 #[test]
-fn desktop_alias_can_be_set_cleared_and_shown_on_home_title() -> Result<(), String> {
-    use nsh_testing::DialogAnswer;
-
+fn paired_computers_have_no_alias_action() -> Result<(), String> {
     #[component]
-    fn AliasHarness() -> impl IntoElement {
-        let routes = signal(vec![Route::Home]);
+    fn DevicesHarness() -> impl IntoElement {
+        let routes = signal(vec![Route::Devices]);
         let chat = Chat::new(routes);
         chat.devices.update(|d| {
             d.add(credentials("t1", "peer-1"));
             d.add(credentials("t2", "peer-2"));
         });
-        chat.phase.set(Phase::Online);
         view()
             .flex_1()
-            .child(
-                nav_stack()
-                    .flex_1()
-                    .w_full()
-                    .child(chat.home_page(routes))
-                    .child(when(
-                        move || routes.with(|r| r.contains(&Route::Devices)),
-                        move || chat.devices_page(),
-                    )),
-            )
-            .child(
-                button()
-                    .test_id("back-home-test")
-                    .child(text("Back home"))
-                    .on_press(move || chat.routes.set(vec![Route::Home])),
-            )
+            .child(nav_stack().flex_1().w_full().child(chat.devices_page()))
     }
-
-    let wait_dialog = |app: &mut nsh_testing::Headless| {
-        for _ in 0..50 {
-            if app.pending_dialog().is_some() {
-                return Ok(());
-            }
-            app.wait(Duration::from_millis(20))?;
-        }
-        Err("desktop alias dialog did not appear".to_owned())
-    };
 
     let mut app =
         nsh_testing::Headless::start(nsh_engine::EngineConfig::new(nsh_testing::windowed_root::<
-            AliasHarness,
+            DevicesHarness,
         >()))
         .map_err(|e| e.to_string())?;
-    app.answer_dialogs_myself();
-    app.wait_for("text:Desktop 2")?;
-
-    app.press("id:chat-devices")?;
     app.wait_for("id:desktop-add")?;
-    app.press("id:desktop-alias-2")?;
-    wait_dialog(&mut app)?;
-    app.answer_dialog(DialogAnswer::TypeAndPress {
-        text: "  办公室 Mac  ".into(),
-        button: "Save".into(),
-    })?;
-    app.wait_for("办公室 Mac")?;
-    app.press("id:back-home-test")?;
-
-    // The desktop switcher now carries the alias below the Sessions heading.
-    app.wait_for("text:办公室 Mac")?;
-    assert!(!app.screen().matches("text:Desktop 2")?);
-    app.press("id:chat-online-status")?;
-    app.wait_for("id:desktop-add")?;
-
-    // Clearing the alias restores the default desktop name on the Home title.
-    app.press("id:desktop-alias-2")?;
-    wait_dialog(&mut app)?;
-    app.answer_dialog(DialogAnswer::TypeAndPress {
-        text: "   ".into(),
-        button: "Save".into(),
-    })?;
-    app.press("id:back-home-test")?;
-    app.wait_for("text:Desktop 2")?;
-    assert!(!app.shows("办公室 Mac"));
+    assert!(!app.screen().matches("id:desktop-alias-1")?);
+    assert!(!app.screen().matches("id:desktop-alias-2")?);
+    assert!(!app.shows("Alias") && !app.shows("别名"));
     Ok(())
 }
 
@@ -377,20 +323,10 @@ fn devices_page_fits_large_type_in_dark_chinese_without_clipping() -> Result<(),
     app.wait_for("id:desktop-add")?;
     app.wait_for("id:chat-disconnect")?;
     assert!(!app.screen().layout("id:chat-disconnect")?.unwrap().clipped);
-    for _ in 0..8 {
-        if app
-            .screen()
-            .layout("id:desktop-alias-2")?
-            .is_some_and(|l| !l.clipped)
-        {
-            break;
-        }
-        app.scroll("id:devices-scroll", px(-300.))?;
-    }
-    let alias = app.screen().layout("id:desktop-alias-2")?.unwrap();
-    assert!(!alias.clipped);
     let select = app.screen().layout("id:desktop-2")?.unwrap();
-    assert!(select.bounds.right() <= alias.bounds.origin.x + px(1.));
+    assert!(!select.clipped);
+    let card = app.screen().layout("id:desktop-add")?.unwrap();
+    assert!(select.bounds.origin.y <= card.bounds.origin.y);
     Ok(())
 }
 

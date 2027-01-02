@@ -1134,11 +1134,11 @@ dependencies = [
  "chrono-tz",
  "croner",
  "futures-util",
- "getrandom 0.4.4",
  "iana-time-zone",
  "image",
  "log",
  "peno-chat-presentation",
+ "peno-daemon-api",
  "peno-link",
  "peno-protocol",
  "peno-provider-icons",
@@ -1152,6 +1152,26 @@ dependencies = [
  "ureq",
  "windows-sys 0.61.2",
  "zstd",
+]
+
+[[package]]
+name = "peno-daemon-api"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "chrono",
+ "chrono-tz",
+ "croner",
+ "getrandom 0.4.4",
+ "iana-time-zone",
+ "peno-link",
+ "peno-protocol",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "ureq",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

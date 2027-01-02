@@ -1,11 +1,14 @@
 use super::*;
-use crate::ui::{self, ActionStyle, action_button, icon_control, row_control};
+use crate::ui::{self, row_control};
+#[cfg(test)]
+use crate::ui::{ActionStyle, action_button, icon_control};
+#[cfg(test)]
 use nsh_core::LiveRegion;
 
 /// The laptop and phone share a 256 × 144 coordinate system with the V2 art.
 /// Keep the actual app mark as a separate asset: the native SVG renderer draws paths,
 /// not embedded raster images. Both layers scale with the same containing view.
-fn pairing_art(compact: impl Fn() -> bool + 'static) -> impl IntoElement {
+pub(super) fn pairing_art(compact: impl Fn() -> bool + 'static) -> impl IntoElement {
     let drawing = || {
         use std::fmt::Write;
         let mut dots = String::new();
@@ -74,10 +77,11 @@ fn pairing_art(compact: impl Fn() -> bool + 'static) -> impl IntoElement {
         )
 }
 
-fn compact_layout() -> bool {
+pub(super) fn compact_layout() -> bool {
     window().height < px(740.) || font_scale() > 1.3 || keyboard_height() > px(0.)
 }
 
+#[cfg(test)]
 fn title(label: impl Fn() -> &'static str + 'static) -> impl IntoElement {
     text(label)
         .role(AccessibilityRole::Header)
@@ -88,7 +92,7 @@ fn title(label: impl Fn() -> &'static str + 'static) -> impl IntoElement {
         .text_color(INK)
 }
 
-fn guide(open: Signal<bool>) -> impl IntoElement {
+pub(super) fn guide(open: Signal<bool>) -> impl IntoElement {
     let steps = [
         i18n::pair_guide_step_1(),
         i18n::pair_guide_step_2(),
@@ -147,69 +151,8 @@ fn guide(open: Signal<bool>) -> impl IntoElement {
 }
 
 impl Chat {
-    pub(super) fn pairing(self) -> impl IntoElement {
-        view()
-            .w_full()
-            .flex_1()
-            .child(
-                view()
-                    .w_full()
-                    .px_5()
-                    .flex_row()
-                    .items_center()
-                    .gap_3()
-                    .child(
-                        when(
-                            move || self.phase.get() == Phase::Reconnecting,
-                            move || {
-                                view()
-                                    .w_full()
-                                    .flex_row()
-                                    .items_center()
-                                    .child(self.devices_button())
-                                    .child(
-                                        text(move || self.active_desktop_label())
-                                            .flex_1()
-                                            .min_w_0()
-                                            .truncate()
-                                            .text_center()
-                                            .text_lg()
-                                            .text_color(INK)
-                                            .font_weight(FontWeight::SEMIBOLD),
-                                    )
-                                    .child(view().w_12())
-                            },
-                        )
-                        .otherwise(move || {
-                            view()
-                                .w_full()
-                                .flex_row()
-                                .items_center()
-                                .gap_3()
-                                .child(
-                                    view()
-                                        .size(px(38.))
-                                        .rounded_lg()
-                                        .overflow_hidden()
-                                        .accessibility_elements_hidden(true)
-                                        .child(image(asset!("logo.png")).w_full().h_full()),
-                                )
-                                .child(
-                                    text("Peno")
-                                        .flex_1()
-                                        .text_2xl()
-                                        .max_font_size_multiplier(1.3)
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(INK),
-                                )
-                                .child(self.devices_button())
-                        }),
-                    ),
-            )
-            .child(self.pairing_form(false))
-    }
-
-    fn pairing_form(self, in_sheet: bool) -> impl IntoElement {
+    #[cfg(test)]
+    pub(super) fn pairing_form(self, in_sheet: bool) -> impl IntoElement {
         let phase = if in_sheet { self.add_phase } else { self.phase };
         scroll()
             .test_id(if in_sheet {
@@ -257,6 +200,7 @@ impl Chat {
             )
     }
 
+    #[cfg(test)]
     fn invitation_form(self, in_sheet: bool) -> impl IntoElement {
         let ticket = if in_sheet {
             self.add_invitation
@@ -264,7 +208,7 @@ impl Chat {
             self.invitation
         };
         let error = if in_sheet { self.add_error } else { self.error };
-        let guide_open = signal(false);
+        let guide_open = self.pairing_guide_open;
         let valid =
             computed(move || ticket.with(|s| !s.is_empty() && probe::Invite::parse(s).is_ok()));
         let failed = move || error.with(|message| !message.is_empty());
@@ -549,6 +493,7 @@ impl Chat {
             }))
     }
 
+    #[cfg(test)]
     fn pairing_progress(self, in_sheet: bool, phase: Signal<Phase>) -> impl IntoElement {
         let approval = if in_sheet {
             self.add_approval
@@ -681,6 +626,7 @@ impl Chat {
             )
     }
 
+    #[cfg(test)]
     fn reconnect_view(self) -> impl IntoElement {
         let state = move || self.reconnect.get().unwrap_or_else(ReconnectState::initial);
         let direct_only = self
@@ -782,6 +728,7 @@ impl Chat {
             )
     }
 
+    #[cfg(test)]
     fn recent_activity(self) -> impl IntoElement {
         view()
             .w_full()
@@ -861,6 +808,7 @@ impl Chat {
         dismiss_keyboard();
         self.add_invitation.set(String::new());
         self.add_error.set(String::new());
+        self.add_code.set(String::new());
         self.add_phase.set(Phase::Offline);
         self.add_open.set(true);
     }
@@ -875,11 +823,12 @@ impl Chat {
         self.add_invitation.set(String::new());
     }
 
-    fn stop_add_attempt(self) {
+    pub(super) fn stop_add_attempt(self) {
         if let Some(tx) = self.add_cancel.replace(None) {
             let _ = tx.send(());
         }
         self.add_approval.replace(None);
+        self.add_code.set(String::new());
         self.add_phase.set(Phase::Offline);
     }
 
@@ -909,6 +858,7 @@ impl Chat {
         let token = self.devices.with_untracked(|d| d.relay_token(&relay));
         self.add_invitation.set(String::new());
         self.add_error.set(String::new());
+        self.add_code.set(String::new());
         self.add_phase.set(Phase::Connecting);
         let (cancel, mut stop) = oneshot::channel();
         self.add_cancel.replace(Some(cancel));
@@ -953,6 +903,7 @@ impl Chat {
         self.drive(Some(link), credentials, &mut stop).await;
     }
 
+    #[cfg(test)]
     pub(super) fn add_desktop_sheet(self) -> impl IntoElement {
         let presentation = if nsh_core::element::os() == Os::Ios {
             ModalPresentation::PageSheet
@@ -979,6 +930,7 @@ impl Chat {
         })
     }
 
+    #[cfg(test)]
     fn add_desktop_page(self) -> NavPage {
         header_style(
             nav_page()
@@ -1049,7 +1001,7 @@ mod tests {
 
     #[test]
     fn scan_paste_and_connect_share_edges_and_guide_replaces_art() -> Result<(), String> {
-        let mut cfg = EngineConfig::new(windowed_root::<App>());
+        let mut cfg = EngineConfig::new(windowed_root::<crate::RustShell>());
         cfg.viewport = Size::new(px(390.), px(844.));
         cfg.environment.safe_area.top = px(59.);
         cfg.environment.safe_area.bottom = px(34.);

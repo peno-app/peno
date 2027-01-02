@@ -1,15 +1,19 @@
 use super::*;
+#[cfg(test)]
 use crate::ui::{ICON_ARCHIVE, ICON_EDIT, ICON_PIN, ICON_TRASH, folders, sessions as ui, sheet};
+#[cfg(test)]
 use nsh_base::{ContextMenuEvents, context_menu};
 
 /// Matched row positions in the host's directory, keyed by the original session ids.
 /// Keep summaries separate from the rows so a preview update doesn't rebuild groups.
 #[derive(Clone, PartialEq)]
+#[cfg(test)]
 struct Matches {
     group: folders::Group,
     rows: Vec<(usize, u64)>,
 }
 
+#[cfg(test)]
 fn session_row(
     chat: Chat,
     row: ReadSignal<Session>,
@@ -105,15 +109,18 @@ fn session_row(
 }
 
 impl Chat {
+    #[cfg(test)]
     fn begin_search(self) {
         self.query.set(Some(String::new()));
     }
 
+    #[cfg(test)]
     fn cancel_search(self) {
         dismiss_keyboard();
         self.query.set(None);
     }
 
+    #[cfg(test)]
     pub(super) fn session_search(self) -> impl IntoElement {
         effect(move || {
             if self.routes.with(|r| r.last() == Some(&Route::Home))
@@ -137,6 +144,7 @@ impl Chat {
         ui::search_field(self.query)
     }
 
+    #[cfg(test)]
     fn new_session_action(self, location: ui::NewSession) -> impl IntoElement {
         let disabled = computed(move || self.phase.get() != Phase::Online);
         ui::new_session_button(location, self.agents, self.pending, disabled, move || {
@@ -144,6 +152,7 @@ impl Chat {
         })
     }
 
+    #[cfg(test)]
     pub(super) fn session_actions(self, searching: Memo<bool>) -> impl IntoElement {
         when(searching, move || {
             ui::cancel_button(move || self.cancel_search())
@@ -158,6 +167,7 @@ impl Chat {
         })
     }
 
+    #[cfg(test)]
     fn empty_sessions(self, workspace: u64) -> impl IntoElement {
         let active = move || self.active_workspace.get() == workspace;
         let available = move || !self.agents.with(Vec::is_empty);
@@ -180,6 +190,7 @@ impl Chat {
         .otherwise(move || ui::compact_empty_sessions(workspace))
     }
 
+    #[cfg(test)]
     fn empty_directory(self, searching: bool) -> impl IntoElement {
         when(
             move || self.pending.get() && self.workspaces.with(Vec::is_empty),
@@ -211,6 +222,7 @@ impl Chat {
         })
     }
 
+    #[cfg(test)]
     fn online_status_card(self) -> impl IntoElement {
         let connection = move || {
             if self.phase.get() != Phase::Online {
@@ -241,6 +253,7 @@ impl Chat {
         )
     }
 
+    #[cfg(test)]
     fn directory_matches(self, searching: bool) -> Memo<Vec<Matches>> {
         computed(move || {
             let query = self
@@ -292,6 +305,7 @@ impl Chat {
         })
     }
 
+    #[cfg(test)]
     fn directory_header(self, matches: Memo<Vec<Matches>>) -> impl IntoElement {
         let limited = move || {
             self.workspaces
@@ -327,6 +341,7 @@ impl Chat {
             ))
     }
 
+    #[cfg(test)]
     fn directory(self, searching: bool, clock: Signal<u64>) -> impl IntoElement {
         let matches = self.directory_matches(searching);
         // Search starts fully expanded. Folding a match never changes browse disclosures.
@@ -480,6 +495,7 @@ impl Chat {
         .w_full()
     }
 
+    #[cfg(test)]
     pub(super) fn index(self, searching: Memo<bool>) -> impl IntoElement {
         let now_ms = || chrono::Utc::now().timestamp_millis() as u64;
         let clock = signal(now_ms());

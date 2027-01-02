@@ -1,9 +1,7 @@
 //! Composer, attachments, timeline rendering and image viewer end-to-end tests.
 
 use super::support::*;
-use nsh_app_peno::App;
 use nsh_core::prelude::*;
-use nsh_engine::EngineConfig;
 
 #[test]
 fn composer_shows_git_branch_and_context_usage() {
@@ -790,7 +788,8 @@ fn composer_attachments_send_paths_and_images() {
 #[test]
 fn images_open_in_full_window_viewer() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let (mut app, project, _log) = start_app("image-viewer");
+    let (mut app, project, _log) =
+        start_app_with_os("image-viewer", Some(nsh_core::platform::Os::MacOs));
     let image = project.join("shot.png");
     // 1x1 transparent PNG.
     std::fs::write(
@@ -839,6 +838,20 @@ fn images_open_in_full_window_viewer() {
     app.press("id:image-viewer-zoom-in").unwrap();
     app.wait_for("120%").unwrap();
     app.press("id:image-viewer-zoom-reset").unwrap();
+    app.wait_for("100%").unwrap();
+    // The wheel zooms both ways, within 25%-800%.
+    let picture = "id:image-viewer-picture";
+    app.wheel(picture, point(px(0.0), px(-100.0))).unwrap();
+    app.wait_for("272%").unwrap();
+    app.wheel(picture, point(px(0.0), px(-5000.0))).unwrap();
+    app.wait_for("800%").unwrap();
+    app.wheel(picture, point(px(0.0), px(5000.0))).unwrap();
+    app.wait_for("25%").unwrap();
+    // A double press on the image restores 100%.
+    app.press("id:image-viewer-zoom-reset").unwrap();
+    app.press("id:image-viewer-zoom-in").unwrap();
+    app.press(picture).unwrap();
+    app.press(picture).unwrap();
     app.wait_for("100%").unwrap();
     // A press on the backdrop (outside the image) closes it too.
     app.press_at("id:image-viewer-backdrop", point(px(12.0), px(12.0)))
@@ -1257,7 +1270,7 @@ fn model_effort_levels_are_remembered_per_model_across_restarts() {
         unsafe {
             std::env::set_var("NSH_FAKE_CLAUDE_LOG", log);
         }
-        let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+        let mut config = app_config();
         config.viewport = Size {
             width: px(1180.0),
             height: px(780.0),
@@ -1315,7 +1328,7 @@ fn model_effort_levels_are_remembered_per_model_across_restarts() {
         "haiku effort should persist per model: {state}"
     );
 
-    peno_daemon::local::shutdown_blocking(&data_dir);
+    stop_daemon(&data_dir);
     {
         let mut app = start(&log2);
         app.wait_for("Hello").unwrap();
@@ -1335,7 +1348,7 @@ fn model_effort_levels_are_remembered_per_model_across_restarts() {
 
     // A remembered level the model no longer offers falls back to Default
     // instead of being sent.
-    peno_daemon::local::shutdown_blocking(&data_dir);
+    stop_daemon(&data_dir);
     let state = wait_for_state_text(&data_dir, "\"claude:sonnet\": \"high\"");
     let invalid = state.replace(
         "\"claude:sonnet\": \"high\"",
@@ -1365,7 +1378,7 @@ fn model_effort_levels_are_remembered_per_model_across_restarts() {
         wait_for_picker(&mut app, "Model: Sonnet");
         wait_for_picker(&mut app, "Thinking: Default");
     }
-    peno_daemon::local::shutdown_blocking(&data_dir);
+    stop_daemon(&data_dir);
     let _ = std::fs::remove_dir_all(&data_dir);
 }
 

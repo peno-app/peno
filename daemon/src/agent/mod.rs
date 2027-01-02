@@ -7,7 +7,7 @@ pub mod claude;
 pub mod codebuddy;
 pub mod codex;
 pub mod commandcode;
-pub mod detect;
+pub use peno_daemon_api::agent::detect;
 pub mod dsh;
 pub mod events;
 pub mod fx;

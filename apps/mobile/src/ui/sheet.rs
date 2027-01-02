@@ -1,6 +1,8 @@
 //! Shared sheet surface, headers and list rows used by every mobile sheet.
 use super::*;
-use nsh_base::{ButtonElement, MenuItemElement, SheetElement, menu_item, menu_separator, sheet};
+use nsh_base::{ButtonElement, SheetElement, sheet};
+#[cfg(test)]
+use nsh_base::{MenuItemElement, menu_item, menu_separator};
 
 pub(crate) const BACKDROP_OPACITY: f32 = 0.46;
 const RADIUS: f32 = 26.;
@@ -22,6 +24,7 @@ pub(crate) fn surface() -> SheetElement {
 }
 
 /// The style of a menu/context sheet panel.
+#[cfg(test)]
 macro_rules! panel_style {
     ($s:ident) => {
         $s.rounded_t(px(26.))
@@ -32,6 +35,7 @@ macro_rules! panel_style {
             .pb_safe_area_plus(px(12.))
     };
 }
+#[cfg(test)]
 pub(crate) use panel_style;
 
 /// A sheet body with the shared grabber and insets.
@@ -58,6 +62,7 @@ pub(crate) fn title(label: impl Fn() -> String + 'static) -> impl IntoElement {
         .text_color(INK)
 }
 
+#[cfg(test)]
 pub(crate) fn close_button(id: &str, close: impl Fn() + 'static) -> impl IntoElement {
     icon_control(id)
         .accessibility_label(tr("Close", "关闭"))
@@ -94,6 +99,7 @@ pub(crate) fn done_button(
         )
 }
 
+#[cfg(test)]
 pub(crate) fn heading(
     label: &'static str,
     close_id: &str,
@@ -169,6 +175,7 @@ pub(crate) fn action_row(
 }
 
 /// A menu/action-sheet item row, shared by context sheets and menus.
+#[cfg(test)]
 pub(crate) fn menu_item_row(
     id: &str,
     glyph: &'static str,
@@ -207,6 +214,7 @@ pub(crate) fn menu_item_row(
         )
 }
 
+#[cfg(test)]
 pub(crate) fn menu_separator_row() -> impl IntoElement {
     menu_separator().w_full().h(px(1.)).my_1().bg(BORDER)
 }

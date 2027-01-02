@@ -6,9 +6,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::agent::events::{AttachmentKind, MessageAttachment};
+use crate::agent::events::AttachmentKind;
 use crate::i18n::{chinese, tr};
-use serde::{Deserialize, Serialize};
 
 pub const MAX_ATTACHMENTS: usize = 20;
 pub const MAX_IMAGE_BYTES: u64 = 10 * 1024 * 1024;
@@ -16,69 +15,7 @@ pub const MAX_FILE_BYTES: u64 = 50 * 1024 * 1024;
 const MAX_INDEXED_FILES: usize = 5000;
 const MENTION_LIMIT: usize = 8;
 
-/// Per-session composer draft.
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
-pub struct ComposerDraft {
-    pub text: String,
-    /// Caret in UTF-16 code units (what the input's selection events report).
-    pub caret: u32,
-    pub attachments: Vec<Attachment>,
-    /// Skill token picked from the composer menu at the start of the draft.
-    pub picked_skill: Option<String>,
-}
-
-impl ComposerDraft {
-    pub fn is_empty(&self) -> bool {
-        self.text.trim().is_empty() && self.attachments.is_empty()
-    }
-
-    pub fn clear(&mut self) {
-        self.text.clear();
-        self.caret = 0;
-        self.attachments.clear();
-        self.picked_skill = None;
-    }
-
-    pub fn remove_attachment(&mut self, id: u64) {
-        self.attachments.retain(|attachment| attachment.id != id);
-    }
-}
-
-/// One attached file or pasted image held by the composer.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Attachment {
-    pub id: u64,
-    pub name: String,
-    pub mime: String,
-    pub size: u64,
-    pub kind: AttachmentKind,
-    /// Local file path (picked or dropped files).
-    pub path: Option<PathBuf>,
-    /// Raw bytes for pasted/dropped-in-memory files.
-    pub data: Option<Vec<u8>>,
-    /// Local path used to render an image thumbnail.
-    pub preview: Option<PathBuf>,
-}
-
-impl Attachment {
-    pub fn preview_uri(&self) -> Option<String> {
-        self.preview
-            .as_ref()
-            .map(|path| path.to_string_lossy().into_owned())
-    }
-
-    /// Display metadata for timeline and queued-message snapshots (no bytes).
-    pub fn metadata(&self) -> MessageAttachment {
-        MessageAttachment {
-            name: self.name.clone(),
-            mime: self.mime.clone(),
-            kind: self.kind,
-            size: self.size,
-            thumbnail: None,
-            preview: self.preview_uri(),
-        }
-    }
-}
+pub use peno_daemon_api::state::composer::{Attachment, ComposerDraft};
 
 fn next_id() -> u64 {
     static NEXT: AtomicU64 = AtomicU64::new(1);

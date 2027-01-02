@@ -1,5 +1,7 @@
 //! Shared headless app setup for the end-to-end tests.
 
+pub(super) use crate::tsx_app::app_config;
+
 use std::ops::{Deref, DerefMut};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -9,7 +11,6 @@ use nsh_core::prelude::*;
 use nsh_engine::EngineConfig;
 use nsh_testing::{Headless as RawHeadless, Screen};
 
-use nsh_app_peno::App;
 use tempfile::TempDir;
 
 /// Desktop e2e tests run on shared CI runners where spawning the fake CLI,
@@ -400,16 +401,7 @@ pub(super) fn start_app_with_os(
     tag: &str,
     os: Option<nsh_core::platform::Os>,
 ) -> (Headless, PathBuf, PathBuf) {
-    start_app_with_root(tag, os, nsh_testing::windowed_root::<App>())
-}
-
-/// Mounts `App` directly as `main.rs` does, without `windowed_root`'s extra
-/// wrapper window, so the app's own window lifecycle is the one under test.
-pub(super) fn start_app_direct(
-    tag: &str,
-    os: Option<nsh_core::platform::Os>,
-) -> (Headless, PathBuf, PathBuf) {
-    start_app_with_root(tag, os, nsh_core::element::Root::of::<App>())
+    start_app_with_config(tag, os, app_config())
 }
 
 // Call before spawning the daemon: it discovers agents before the UI attaches.
@@ -429,10 +421,10 @@ pub(super) fn configure_fake_agents() {
     }
 }
 
-fn start_app_with_root(
+pub(super) fn start_app_with_config(
     tag: &str,
     os: Option<nsh_core::platform::Os>,
-    root: nsh_core::element::Root,
+    mut config: EngineConfig,
 ) -> (Headless, PathBuf, PathBuf) {
     let tag = tag.replace(|c: char| !c.is_ascii_alphanumeric() && c != '-', "-");
     let temp_root = temp_dir(&format!("{tag}-root"));
@@ -469,7 +461,6 @@ fn start_app_with_root(
     let project = temp_root.path().join("project");
     std::fs::create_dir_all(&project).unwrap();
     *LAST_APP_HOME.lock().unwrap_or_else(|e| e.into_inner()) = Some(home.clone());
-    let mut config = EngineConfig::new(root);
     config.viewport = Size {
         width: px(1180.0),
         height: px(780.0),
@@ -578,6 +569,17 @@ pub(super) fn choose_model_effort_by_click(app: &mut Headless, model_key: &str, 
         }
     }
     panic!("thinking level `{effort_id}` for `{model_key}` was not selected");
+}
+
+/// Stops the daemon and waits until it has written its state for the last time.
+/// `shutdown_blocking` returns once the endpoint file is gone, which is before
+/// that save; the instance lock is held until after it.
+pub(super) fn stop_daemon(dir: &Path) {
+    peno_daemon::local::shutdown_blocking(dir);
+    if let Ok(lock) = std::fs::File::open(dir.join("daemon.lock")) {
+        lock.lock()
+            .expect("wait for the daemon to release its lock");
+    }
 }
 
 pub(super) fn wait_for_picker(app: &mut Headless, needle: &str) {

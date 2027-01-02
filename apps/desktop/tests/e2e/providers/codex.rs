@@ -1,9 +1,7 @@
 //! Codex provider end-to-end tests.
 
 use super::super::support::*;
-use nsh_app_peno::App;
 use nsh_core::prelude::*;
-use nsh_engine::EngineConfig;
 use nsh_testing::DialogAnswer;
 
 static CODEX_THREAD_ID: &str = "33333333-4444-4555-8666-777777777777";
@@ -276,7 +274,7 @@ fn codex_session_persists_and_resumes_with_thread_resume() {
         unsafe {
             std::env::set_var("NSH_FAKE_CODEX_LOG", log);
         }
-        let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+        let mut config = app_config();
         config.viewport = Size {
             width: px(1180.0),
             height: px(780.0),
@@ -316,7 +314,7 @@ fn codex_session_persists_and_resumes_with_thread_resume() {
     assert!(state.contains("\"id\": \"fake-codex-two\""), "{state}");
 
     {
-        peno_daemon::local::shutdown_blocking(&data_dir);
+        stop_daemon(&data_dir);
         let mut app = start(&log2);
         app.wait_for("Hello").unwrap();
         wait_for_picker(&mut app, "Model: Fake Codex Two");

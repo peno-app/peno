@@ -4,7 +4,6 @@
   "version": "0.2.0",
   "build": 4,
   "rust": ".",
-  "root": "App",
   "icon": "icon.png",
   "schemes": [
     "peno"
@@ -44,12 +43,15 @@
         "push",
         "speech"
       ]
-    }
+    },
+    "nsh-icon": "0.2.6",
+    "nsh-icon-lucide": "^0.2.6"
   },
   "store": {
     "ios": {
       "appId": "6852986116",
       "usesNonExemptEncryption": false
     }
-  }
+  },
+  "theme": "../peno-ui/theme.json"
 }

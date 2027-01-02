@@ -387,7 +387,7 @@ pub struct SessionModel {
     /// streaming thinking, or a running tool) for the current turn.
     pub active_output: Signal<bool>,
     /// Prompts queued until the active turn finishes (desktop and phone share the daemon queue).
-    pub queue: Signal<Vec<peno_daemon::state::QueuedPromptSnapshot>>,
+    pub queue: Signal<Vec<peno_daemon_api::state::types::QueuedPromptSnapshot>>,
     /// Whether the queue is paused after Stop.
     pub queue_paused: Signal<bool>,
     /// Whether a message can be injected into the running turn right now.
@@ -481,7 +481,7 @@ pub struct WorkspaceModel {
     /// Whether the workspace's session list is collapsed.
     pub collapsed: Signal<bool>,
     /// Last selection remembered for this workspace.
-    pub last_selection: Signal<Option<peno_daemon::state::SessionSelection>>,
+    pub last_selection: Signal<Option<peno_daemon_api::state::SessionSelection>>,
 }
 
 /// The main window shows exactly one pane; chat retains the project/bot selection.

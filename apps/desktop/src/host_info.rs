@@ -28,7 +28,7 @@ fn os_label() -> &'static str {
 }
 
 fn computer_name() -> Option<String> {
-    peno_daemon::host_name::detected()
+    peno_daemon_api::host_name::detected()
 }
 
 fn model_label() -> Option<String> {
@@ -44,7 +44,7 @@ fn model_label() -> Option<String> {
             return Some(name);
         }
         if let Some(model) = command_output("/usr/sbin/sysctl", &["-n", "hw.model"])
-            .and_then(|raw| peno_daemon::host_name::sanitize(&raw))
+            .and_then(|raw| peno_daemon_api::host_name::sanitize(&raw))
         {
             return Some(format_mac_model_identifier(&model).unwrap_or(model));
         }

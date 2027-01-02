@@ -1,16 +1,31 @@
 //! Foreground session client. The desktop owns session identity, prompts and history.
 use super::*;
+#[cfg(test)]
+use crate::i18n::reconnect_progress;
 use crate::i18n::{
-    delete_session_message, link_error, reconnect_progress, reconnect_reason, request_error,
-    resume_error, session_access,
+    delete_session_message, link_error, reconnect_reason, request_error, resume_error,
+    session_access,
 };
-use crate::ui::{ICON_CHEVRON_RIGHT, ICON_CLOSE, icon, sessions::ICON_PLUS};
+#[cfg(test)]
+use crate::ui::ICON_CHEVRON_RIGHT;
+#[cfg(test)]
+use crate::ui::ICON_CLOSE;
+use crate::ui::icon;
+#[cfg(test)]
+use crate::ui::sessions::ICON_PLUS;
+#[cfg(test)]
+use nsh_base::SheetEvent;
+#[cfg(test)]
+use nsh_base::dialog;
+#[cfg(test)]
 use nsh_base::text_view::{MarkdownOptions, TextViewCodeAction};
-use nsh_base::{
-    AlertDialogInput, MenuPresentation, SheetEvent, alert_dialog, collapsible, dialog, menu,
-};
+use nsh_base::{AlertDialogInput, alert_dialog, collapsible};
+#[cfg(test)]
+use nsh_base::{MenuPresentation, menu};
+#[cfg(test)]
 use nsh_core::HeaderSystemItem;
 use nsh_core::notifications::{Notification, NotificationPermission};
+#[cfg(test)]
 use nsh_core::platform::Os;
 use nsh_core::storage::Storage;
 use probe::{
@@ -41,7 +56,7 @@ use preview::{AttachmentView, Previews};
 mod rows;
 mod skills;
 mod state;
-mod usage;
+pub(crate) mod usage;
 mod voice;
 mod workspace_icons;
 mod workspace_settings;
@@ -51,6 +66,7 @@ mod contrast_tests;
 
 mod attachments;
 use attachments::{DraftAttachment, PendingPick};
+pub(super) mod bridge;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum OptionsPage {
@@ -79,7 +95,7 @@ enum DiagEvent {
 }
 
 impl DiagEvent {
-    fn describe(self) -> String {
+    pub(super) fn describe(self) -> String {
         match self {
             Self::ResumeStarted => {
                 tr("Reconnecting with saved pairing", "使用已保存配对开始重连").to_owned()
@@ -201,9 +217,11 @@ pub(super) struct Chat {
     owner: Owner,
     routes: Signal<Vec<Route>>,
     invitation: Signal<String>,
+    pairing_guide_open: Signal<bool>,
     phase: Signal<Phase>,
     cancel: Stored<Option<oneshot::Sender<()>>>,
     approval: Stored<Option<oneshot::Sender<()>>>,
+    approval_code: Signal<String>,
     commands: Stored<Option<mpsc::Sender<Command>>>,
     workspace: Signal<String>,
     workspaces: Signal<Vec<probe::app::Workspace>>,
@@ -266,12 +284,13 @@ pub(super) struct Chat {
     // None browses the list; Some("") is an open, empty search field.
     query: Signal<Option<String>>,
     sheet_open: Signal<bool>,
+    header_menu_open: Signal<bool>,
     attach_sheet_open: Signal<bool>,
     composer_height: Signal<Points>,
     voice: voice::VoiceInput,
+    picker: Stored<Option<skills::Picker>>,
     voice_lang: Signal<peno_chat_presentation::speech::SpeechLanguage>,
     voice_lang_sheet_open: Signal<bool>,
-    voice_input_ref: Stored<Option<ElementRef>>,
     timeline: ElementRef,
     opening_disclosure: Signal<bool>,
     follow_animated: Signal<bool>,
@@ -284,6 +303,7 @@ pub(super) struct Chat {
     add_error: Signal<String>,
     add_phase: Signal<Phase>,
     add_invitation: Signal<String>,
+    add_code: Signal<String>,
     scan: crate::scan::ScanSheet,
     add_approval: Stored<Option<oneshot::Sender<()>>>,
     add_cancel: Stored<Option<oneshot::Sender<()>>>,
@@ -298,6 +318,7 @@ pub(super) struct Chat {
     pending_usage: Signal<Vec<String>>,
     visible_quotas: Memo<Vec<ProviderQuota>>,
     usage_sheet: Signal<Option<String>>,
+    usage_clock: Signal<u64>,
     usage_timeout_task: Stored<Option<Spawned<()>>>,
     parked_files: Stored<HashMap<String, HashMap<u64, Vec<DraftAttachment>>>>,
     push_token: Signal<String>,
@@ -343,9 +364,11 @@ impl Chat {
             owner: Owner::current(),
             routes,
             invitation: signal(String::new()),
+            pairing_guide_open: signal(false),
             phase: signal(phase),
             cancel: stored(None),
             approval: stored(None),
+            approval_code: signal(String::new()),
             commands: stored(None),
             workspace: signal(String::new()),
             workspaces: signal(Vec::new()),
@@ -396,6 +419,7 @@ impl Chat {
             add_error: signal(String::new()),
             add_phase: signal(Phase::Offline),
             add_invitation: signal(String::new()),
+            add_code: signal(String::new()),
             scan: crate::scan::ScanSheet::new(move |invitation, target| {
                 if let Some(chat) = self_slot.with(|slot| *slot) {
                     match target {
@@ -417,6 +441,7 @@ impl Chat {
             pending_usage,
             visible_quotas: usage::visible_quotas(quotas, pending_usage),
             usage_sheet: signal(None),
+            usage_clock: signal(usage::now_ms()),
             usage_timeout_task: stored(None),
             parked_files: stored(HashMap::new()),
             previews,
@@ -442,12 +467,13 @@ impl Chat {
             controls: signal(empty_controls()),
             query: signal(None),
             sheet_open: signal(false),
+            header_menu_open: signal(false),
             attach_sheet_open: signal(false),
             composer_height: signal(px(44.)),
             voice: voice::VoiceInput::new(Owner::current()),
+            picker: stored(None),
             voice_lang: signal(crate::speech_prefs::load()),
             voice_lang_sheet_open: signal(false),
-            voice_input_ref: stored(None),
             timeline: element_ref(),
             opening_disclosure: signal(false),
             follow_animated: signal(false),
@@ -492,6 +518,7 @@ impl Chat {
         self.scan.close();
     }
 
+    #[cfg(test)]
     pub(super) fn scan_overlay(self) -> impl IntoElement {
         self.scan.sheet()
     }
@@ -519,6 +546,7 @@ impl Chat {
         self.connect();
     }
 
+    #[cfg(test)]
     fn error_view(self) -> impl IntoElement {
         when(
             move || !self.error.get().is_empty(),
@@ -543,6 +571,7 @@ impl Chat {
         )
     }
 
+    #[cfg(test)]
     fn offline_directory_banner(self) -> impl IntoElement {
         view()
             .test_id("chat-offline-banner")
@@ -586,59 +615,92 @@ impl Chat {
             ))
     }
 
+    #[cfg(test)]
+    pub(crate) fn routes_signal(self) -> Signal<Vec<Route>> {
+        self.routes
+    }
+
+    /// Whether the home page shows the sessions directory (online or cached workspaces).
+    pub(super) fn home_show_directory(self) -> bool {
+        self.phase.get() == Phase::Online
+            || !self.workspaces.with(|workspaces| workspaces.is_empty())
+    }
+
+    /// The system title of the home page.
+    pub(super) fn home_title(self) -> String {
+        if self.phase.get() == Phase::Online || !self.workspaces.with(|w| !w.is_empty()) {
+            tr("Sessions", "会话").to_owned()
+        } else {
+            i18n::connect_desktop().to_owned()
+        }
+    }
+
+    /// The system title of the conversation page.
+    pub(super) fn conversation_title(self) -> String {
+        self.current
+            .get()
+            .map(|s| {
+                if s.title.is_empty() {
+                    tr("Loading…", "加载中…").to_string()
+                } else {
+                    s.title
+                }
+            })
+            .unwrap_or_default()
+    }
+
+    #[cfg(test)]
     pub(super) fn home_page(self, _routes: Signal<Vec<Route>>) -> NavPage {
-        let online = move || self.phase.get() == Phase::Online;
-        let show_directory =
-            move || online() || self.workspaces.with(|workspaces| !workspaces.is_empty());
-        let title = move || {
-            if show_directory() {
-                tr("Sessions", "会话")
-            } else {
-                i18n::connect_desktop()
-            }
-        };
-        let searching = computed(move || self.query.with(Option::is_some));
         nav_page()
-            .title(title)
+            .title(move || self.home_title())
             .header_back_title(tr("Sessions", "会话"))
             // The root has no Back action. Keep search and the agent sheet in one
             // full-width toolbar instead of duplicating them in UIKit's menu.
             .header_visible(false)
             .header_shadow_visible(false)
+            .child(self.home_content())
+    }
+
+    /// The home screen's content, kept for Rust layout tests.
+    #[cfg(test)]
+    pub(super) fn home_content(self) -> impl IntoElement {
+        let online = move || self.phase.get() == Phase::Online;
+        let show_directory =
+            move || online() || self.workspaces.with(|workspaces| !workspaces.is_empty());
+        let searching = computed(move || self.query.with(Option::is_some));
+        view()
+            .flex_1()
+            .w_full()
+            .items_center()
+            // Both root states share the headerless page and the same system inset.
+            .pt(|| safe_area().top)
+            .pl_safe_area()
+            .pr_safe_area()
+            .bg(PAPER)
             .child(
                 view()
-                    .flex_1()
                     .w_full()
-                    .items_center()
-                    // Both root states share the headerless page and the same system inset.
-                    .pt(|| safe_area().top)
-                    .pl_safe_area()
-                    .pr_safe_area()
-                    .bg(PAPER)
+                    .flex_1()
+                    .max_w(px(620.))
+                    .pb_keyboard()
                     .child(
-                        view()
-                            .w_full()
-                            .flex_1()
-                            .max_w(px(620.))
-                            .pb_keyboard()
-                            .child(
-                                when(show_directory, move || {
-                                    view()
-                                        .flex_1()
-                                        .w_full()
-                                        .child(when(
-                                            move || self.phase.get() != Phase::Online,
-                                            move || self.offline_directory_banner(),
-                                        ))
-                                        .child(self.directory_toolbar(searching))
-                                        .child(self.index(searching))
-                                })
-                                .otherwise(move || self.pairing()),
-                            ),
+                        when(show_directory, move || {
+                            view()
+                                .flex_1()
+                                .w_full()
+                                .child(when(
+                                    move || self.phase.get() != Phase::Online,
+                                    move || self.offline_directory_banner(),
+                                ))
+                                .child(self.directory_toolbar(searching))
+                                .child(self.index(searching))
+                        })
+                        .otherwise(move || self.pairing_form(false)),
                     ),
             )
     }
 
+    #[cfg(test)]
     fn directory_toolbar(self, searching: Memo<bool>) -> impl IntoElement {
         view()
             .test_id("sessions-toolbar")
@@ -664,19 +726,21 @@ impl Chat {
             .child(self.session_actions(searching))
     }
 
+    #[cfg(test)]
     pub(super) fn conversation_page(self) -> NavPage {
-        let title = move || {
-            self.current
-                .get()
-                .map(|s| {
-                    if s.title.is_empty() {
-                        tr("Loading…", "加载中…").to_string()
-                    } else {
-                        s.title
-                    }
-                })
-                .unwrap_or_default()
-        };
+        nav_page()
+            .title(move || self.conversation_title())
+            .header_title_align(nsh_core::HeaderTitleAlign::Center)
+            .header_style_with(|s| s.bg(PAPER).text_color(INK).tint_color(INK))
+            .header_title(self.conversation_header_title())
+            .header_right(self.conversation_header_right())
+            .on_dismiss(move || self.leave_conversation())
+            .child(self.conversation_content())
+    }
+
+    /// The conversation header's title and status view.
+    #[cfg(test)]
+    pub(super) fn conversation_header_title(self) -> impl IntoElement {
         let status = move || {
             self.current.with(|session| {
                 let Some(session) = session else {
@@ -699,93 +763,90 @@ impl Chat {
                 }
             })
         };
-        nav_page()
-            .title(title)
-            .header_title_align(nsh_core::HeaderTitleAlign::Center)
-            .header_style_with(|s| s.bg(PAPER).text_color(INK).tint_color(INK))
-            .header_title(
-                view()
-                    .items_center()
-                    .min_w(px(0.))
-                    .gap(px(2.))
-                    .child(
-                        text(title)
-                            .truncate()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_size(px(17.))
-                            .text_color(INK),
-                    )
-                    .child(
-                        view()
-                            .flex_row()
-                            .items_center()
-                            .gap(px(5.))
-                            .child(when(
-                                move || {
-                                    self.current.with(|s| {
-                                        s.as_ref().is_some_and(|s| s.status != Status::Idle)
-                                    })
-                                },
-                                move || {
-                                    view()
-                                        .accessibility_elements_hidden(true)
-                                        .size(px(6.))
-                                        .rounded_full()
-                                        .bg(move || {
-                                            self.current.with(|s| {
-                                                s.as_ref()
-                                                    .map(|s| {
-                                                        crate::ui::sessions::status_color(s.status)
-                                                    })
-                                                    .unwrap_or(MUTED)
-                                            })
-                                        })
-                                },
-                            ))
-                            .child(
-                                text(status)
-                                    .test_id("chat-status")
-                                    .min_w_0()
-                                    .flex_shrink(1.)
-                                    .truncate()
-                                    .text_size(px(13.))
-                                    .text_color(move || {
-                                        match self.current.get().map(|s| s.status) {
-                                            Some(Status::Approval) => RED,
-                                            Some(Status::Running | Status::Loading) => BLUE,
-                                            _ => MUTED,
-                                        }
-                                    }),
-                            ),
-                    ),
+        view()
+            .items_center()
+            .min_w(px(0.))
+            .gap(px(2.))
+            .child(
+                text(move || self.conversation_title())
+                    .truncate()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_size(px(17.))
+                    .text_color(INK),
             )
-            .header_right(when(
-                move || self.capabilities.with(|c| c.manage) && self.phase.get() == Phase::Online,
-                move || self.more_menu(),
-            ))
-            .on_dismiss(move || self.leave_conversation())
             .child(
                 view()
-                    .flex_1()
-                    .w_full()
+                    .flex_row()
                     .items_center()
-                    .bg(PAPER)
-                    .pl_safe_area()
-                    .pr_safe_area()
-                    .pb_keyboard()
+                    .gap(px(5.))
+                    .child(when(
+                        move || {
+                            self.current
+                                .with(|s| s.as_ref().is_some_and(|s| s.status != Status::Idle))
+                        },
+                        move || {
+                            view()
+                                .accessibility_elements_hidden(true)
+                                .size(px(6.))
+                                .rounded_full()
+                                .bg(move || {
+                                    self.current.with(|s| {
+                                        s.as_ref()
+                                            .map(|s| crate::ui::sessions::status_color(s.status))
+                                            .unwrap_or(MUTED)
+                                    })
+                                })
+                        },
+                    ))
                     .child(
-                        view()
-                            .w_full()
-                            .flex_1()
-                            .max_w(px(620.))
-                            // Above the home indicator, unless the keyboard covers it.
-                            .pb(composer_bottom_padding)
-                            .child(self.conversation()),
+                        text(status)
+                            .test_id("chat-status")
+                            .min_w_0()
+                            .flex_shrink(1.)
+                            .truncate()
+                            .text_size(px(13.))
+                            .text_color(move || match self.current.get().map(|s| s.status) {
+                                Some(Status::Approval) => RED,
+                                Some(Status::Running | Status::Loading) => BLUE,
+                                _ => MUTED,
+                            }),
                     ),
+            )
+    }
+
+    /// The conversation header's trailing actions.
+    #[cfg(test)]
+    pub(super) fn conversation_header_right(self) -> impl IntoElement {
+        when(
+            move || self.capabilities.with(|c| c.manage) && self.phase.get() == Phase::Online,
+            move || self.more_menu(),
+        )
+    }
+
+    /// The conversation screen's content, retained for the Rust layout tests.
+    #[cfg(test)]
+    pub(super) fn conversation_content(self) -> impl IntoElement {
+        view()
+            .flex_1()
+            .w_full()
+            .items_center()
+            .bg(PAPER)
+            .pl_safe_area()
+            .pr_safe_area()
+            .pb_keyboard()
+            .child(
+                view()
+                    .w_full()
+                    .flex_1()
+                    .max_w(px(620.))
+                    // Above the home indicator, unless the keyboard covers it.
+                    .pb(composer_bottom_padding)
+                    .child(self.conversation()),
             )
     }
 }
 
+#[cfg(test)]
 fn composer_bottom_padding() -> Points {
     px(10.0)
         + if keyboard_height() > px(0.0) {
@@ -795,6 +856,7 @@ fn composer_bottom_padding() -> Points {
         }
 }
 
+#[cfg(test)]
 fn action<S: Into<SharedString> + 'static>(
     id: &'static str,
     name: impl Fn() -> S + 'static,
@@ -819,6 +881,7 @@ fn action<S: Into<SharedString> + 'static>(
                 .font_weight(FontWeight::SEMIBOLD),
         )
 }
+#[cfg(test)]
 fn link(
     id: &'static str,
     name: impl Fn() -> &'static str + 'static,
@@ -827,6 +890,7 @@ fn link(
     link_styled(id, name, false, press)
 }
 
+#[cfg(test)]
 fn link_styled(
     id: &'static str,
     name: impl Fn() -> &'static str + 'static,
@@ -860,12 +924,18 @@ fn format_attachment_size(bytes: usize) -> String {
     }
 }
 
-const ICON_ARROW_UP: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>"#;
-const ICON_LIST_PLUS: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M3 12h10"/><path d="M3 18h18"/><path d="M18 10v4"/><path d="M16 12h4"/></svg>"#;
-const ICON_STOP: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2.5" fill="currentColor"/></svg>"#;
-const ICON_MORE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="19" cy="12" r="1.9"/></svg>"#;
-const ICON_IMAGE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>"#;
-const ICON_FILE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h8"/></svg>"#;
+#[cfg(test)]
+const ICON_ARROW_UP: &str = nsh_icon_lucide::Lucide::ArrowUp.data_uri();
+#[cfg(test)]
+const ICON_LIST_PLUS: &str = nsh_icon_lucide::Lucide::ListPlus.data_uri();
+#[cfg(test)]
+const ICON_STOP: &str = nsh_icon_lucide::Lucide::Square.data_uri();
+#[cfg(test)]
+const ICON_MORE: &str = nsh_icon_lucide::Lucide::Ellipsis.data_uri();
+#[cfg(test)]
+const ICON_IMAGE: &str = nsh_icon_lucide::Lucide::Image.data_uri();
+#[cfg(test)]
+const ICON_FILE: &str = nsh_icon_lucide::Lucide::FileText.data_uri();
 
 #[cfg(test)]
 mod tests {

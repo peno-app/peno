@@ -2,172 +2,68 @@
 //! selectors, send/stop controls and the workspace status strip (workspace
 //! name and Git branch on the left, context usage on the right).
 
-mod add_menu;
-mod attachments;
-mod prompts;
-mod queue;
-mod selectors;
-mod status;
-mod suggestions;
+pub(crate) mod suggestions;
 pub(crate) mod voice;
 
-use add_menu::add_menu;
-use attachments::{attachment_strip, trigger_menu};
-use queue::{outcome_notice, queue_panel};
-use selectors::{permission_select, session_config_picker};
-use status::status_strip;
+use crate::bridge::store;
 
-use super::labels::effort_label;
-
-use std::path::PathBuf;
-use std::rc::Rc;
-use std::time::Duration;
-
-use nsh_base::theme;
-use nsh_base::tooltip;
-use nsh_base::{PopoverEvent, SelectEntry, SelectItem, button, popover};
-use nsh_core::AccessibilityValue;
-use nsh_core::Checked;
-use nsh_core::LiveRegion;
-use nsh_core::element::{ImageSrc, input, svg};
-use nsh_core::keymap::{OverFocused, When};
-use nsh_core::picker::PickedStatus;
 use nsh_core::prelude::*;
 
-use crate::agent::events::{AttachmentKind, EffortState, ModelInfo, PermissionOption};
 use crate::agent::provider::ProviderKind;
-use crate::i18n::{chinese, tr};
+use crate::i18n::tr;
 use crate::state::composer::{
-    self as draft_model, Attachment, ComposerDraft, LOCAL_COMMANDS, Trigger, TriggerKind,
+    self as draft_model, ComposerDraft, LOCAL_COMMANDS, Trigger, TriggerKind,
 };
 use crate::state::skills;
-use crate::state::workspace_drop::{
-    FolderDropKind, FolderDropPreviewStyle, classify_folder_drop, folder_drop_preview_for,
-    handle_message_box_drop, message_box_drop_label,
-};
-use crate::state::{
-    BranchBlocker, BranchChoices, BranchRow, BranchSwitchError, BranchTarget, FollowUpBehavior,
-    GitCheckout, GitOperation, PendingPermission, PermissionDecision, PermissionKind, SendMode,
-    SessionMeta, SessionModel, SessionStats, SessionStatus, Store, WorkspaceModel, WorktreeStatus,
-    branch_choices,
-};
-use crate::ui::controls::{
-    Button, ButtonTone, ControlSize, IconButton, IconButtonTone, QUEUE_ICON, RowButton, STEER_ICON,
-    control_icon,
-};
-use crate::ui::format::{format_speed, format_tokens};
-use crate::ui::sidebar::workspace_display_name;
+use crate::state::{SendMode, SessionModel, Store};
 
 // Inline 14px stroke icons (lucide-style, `currentColor` follows the theme).
-const FOLDER_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>"#;
-const GIT_BRANCH_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="6" y1="3" x2="6" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>"#;
-const COMMIT_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><line x1="3" y1="12" x2="9" y2="12"/><line x1="15" y1="12" x2="21" y2="12"/></svg>"#;
-pub(super) const CHECK_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>"#;
-pub(super) const COPY_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>"#;
-const CHEVRON_DOWN_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>"#;
-const SHIELD_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M12 8v4"/><circle cx="12" cy="16" r="0.5" fill="currentColor"/></svg>"#;
-const PAPERCLIP_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>"#;
-const SKILL_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z"/><path d="M12 22V12"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="m7.5 4.27 9 5.15"/></svg>"#;
-const TERMINAL_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" x2="20" y1="19" y2="19"/></svg>"#;
-pub(super) const PLUS_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M12 5v14"/></svg>"#;
-const ARROW_LEFT_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>"#;
-const CHEVRON_RIGHT_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>"#;
-pub(super) const FILE_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/></svg>"#;
-const SEND_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>"#;
-
-const BOLT_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M14 2 4 14h7l-1 8 10-12h-7Z"/></svg>"#;
-const CLOCK_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>"#;
-const STOP_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="5" width="14" height="14" rx="2"/></svg>"#;
-const SEARCH_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5"/></svg>"#;
-const INPUT_PAD_X: f32 = 21.0;
-const INPUT_PAD_TOP: f32 = 18.0;
-const INPUT_PAD_BOTTOM: f32 = 20.0;
-
-fn icon(markup: &str) -> impl IntoElement {
-    svg(ImageSrc::svg_markup(markup))
-        .flex_none()
-        .w(px(14.0))
-        .h(px(14.0))
+/// Submits the draft from TSX with the shared suggestion signals.
+pub fn submit_from_tsx() {
+    let store = store();
+    let Some(session) = store.active_session() else {
+        return;
+    };
+    submit_with_signals(
+        store,
+        session,
+        None,
+        crate::bridge::composer::picker_open_signal(),
+        crate::bridge::composer::highlight_signal(),
+        crate::bridge::composer::dismissed_signal(),
+        crate::bridge::composer::notice_signal(),
+    );
 }
 
-fn tooltip_bubble(label: impl Fn() -> String + 'static) -> impl IntoElement {
-    view()
-        .px(px(9.0))
-        .py(px(6.0))
-        .rounded(px(7.0))
-        .border_1()
-        .border_color(move || theme().border)
-        .bg(move || theme().card)
-        .child(
-            text(label)
-                .text_size(px(13.0))
-                .text_color(move || theme().foreground),
-        )
+/// Submits the draft from TSX with an explicit follow-up mode.
+pub fn submit_mode_from_tsx(mode: Option<SendMode>) {
+    let store = store();
+    let Some(session) = store.active_session() else {
+        return;
+    };
+    submit_with_signals(
+        store,
+        session,
+        mode,
+        crate::bridge::composer::picker_open_signal(),
+        crate::bridge::composer::highlight_signal(),
+        crate::bridge::composer::dismissed_signal(),
+        crate::bridge::composer::notice_signal(),
+    );
 }
 
-pub fn composer(store: Store, session: SessionModel, read_only: Memo<bool>) -> impl IntoElement {
-    effect(move || {
-        let _ = session.draft.get();
-        store.sync_draft_title(session.id);
-    });
-    let permission = session.permission;
-    let workspace = store.active_workspace();
-    let git = workspace.map(|workspace| workspace.git);
-    let notice = signal(Option::<String>::None);
-    view()
-        .flex_none()
-        .w_full()
-        .test_id("conversation-composer")
-        .pb_4()
-        .pt_2()
-        .gap_3()
-        .child(when(
-            move || permission.with(Option::is_some),
-            move || permission_bar(store, session),
-        ))
-        .child(when(
-            move || !session.queue.with(Vec::is_empty) || session.queue_paused.get(),
-            move || queue_panel(store, session, notice, read_only),
-        ))
-        .child(when(
-            move || store.voice_control().notice.with(Option::is_some),
-            move || voice::voice_notice_banner(store.voice_control(), store),
-        ))
-        .child(
-            when(read_only, move || read_only_card(store, session)).otherwise(move || {
-                view()
-                    .w_full()
-                    .gap_2()
-                    .child(input_card(store, session, notice))
-                    .child(status_strip(store, session, workspace, git))
-            }),
-        )
-}
-
-use prompts::{permission_bar, read_only_card};
-use suggestions::{
-    SKILL_RESULT_LIMIT, SUGGESTION_GROUP_HEIGHT, Suggestion, SuggestionGroup, apply_add_suggestion,
-    apply_selected_suggestion, command_suggestions, composer_catalog_snapshot, skill_suggestions,
-    suggestion_group_heading, suggestion_items,
-};
-fn active_workspace_path(store: Store) -> PathBuf {
-    store
-        .active_workspace()
-        .map(|workspace| PathBuf::from(workspace.path.get_untracked().as_ref()))
-        .unwrap_or_default()
-}
-
+use suggestions::{Suggestion, apply_selected_suggestion, suggestion_items};
 #[allow(clippy::too_many_arguments)]
-fn handle_submit(
+fn submit_with_signals(
     store: Store,
     session: SessionModel,
-    draft_sig: Signal<ComposerDraft>,
+    mode: Option<SendMode>,
     config_open: Signal<bool>,
     highlight: Signal<usize>,
     dismissed: Signal<bool>,
-    input_ref: ElementRef,
     notice: Signal<Option<String>>,
 ) {
+    let draft_sig = session.draft;
     let draft = draft_sig.get();
     if draft.is_empty() {
         return;
@@ -203,13 +99,13 @@ fn handle_submit(
                     });
                     store.ensure_models_loaded(session.id);
                     config_open.set(true);
-                    input_ref.focus();
+                    store.request_composer_focus(0);
                     return;
                 }
-                submit_draft(store, session, notice);
+                submit_draft_with_mode(store, session, notice, mode);
                 return;
             }
-            apply_selected_suggestion(draft_sig, provider, selected, &trigger, input_ref);
+            apply_selected_suggestion(session.draft, provider, selected, &trigger);
             return;
         }
     }
@@ -229,14 +125,10 @@ fn handle_submit(
         });
         store.ensure_models_loaded(session.id);
         config_open.set(true);
-        input_ref.focus();
+        store.request_composer_focus(0);
         return;
     }
-    submit_draft(store, session, notice);
-}
-
-fn submit_draft(store: Store, session: SessionModel, notice: Signal<Option<String>>) {
-    submit_draft_with_mode(store, session, notice, None);
+    submit_draft_with_mode(store, session, notice, mode);
 }
 
 fn submit_draft_with_mode(
@@ -254,609 +146,7 @@ fn submit_draft_with_mode(
                 return;
             }
             let outcome = store.send_composer_with(mode).await;
-            notice.try_set(outcome_notice(&outcome));
+            notice.try_set(crate::bridge::composer::outcome_notice(&outcome));
         });
     });
-}
-
-fn message_box_folder_kind(store: Store) -> Option<FolderDropKind> {
-    store
-        .folder_drop_preview_signal()
-        .get()
-        .and_then(|preview| {
-            if preview.style == FolderDropPreviewStyle::MessageBox {
-                Some(preview.kind)
-            } else {
-                None
-            }
-        })
-}
-
-fn input_card(
-    store: Store,
-    session: SessionModel,
-    notice: Signal<Option<String>>,
-) -> impl IntoElement {
-    let draft_sig = session.draft;
-    let height = signal(px(0.0));
-    let config_open = signal(false);
-    let permission_open = signal(false);
-    // Opening the standalone Settings window closes any composer menu left open
-    // in the main window.
-    effect(move || {
-        if store.settings_open_signal().get() {
-            config_open.set(false);
-            permission_open.set(false);
-        }
-    });
-    let highlight = signal(0usize);
-    let dismissed = signal(false);
-    let drag_active = signal(false);
-    let input_ref = element_ref();
-    let last_focus_request = std::rc::Rc::new(std::cell::Cell::new(0_u64));
-    effect(move || {
-        if let Some((generation, caret)) = store.composer_focus_request_signal().get()
-            && last_focus_request.get() != generation
-        {
-            last_focus_request.set(generation);
-            input_ref.set_selection(caret, caret);
-            input_ref.focus();
-        }
-    });
-    let card_ref = element_ref();
-    let voice = store.voice_control();
-    cleanup(move || voice.stop_internal());
-    let status = computed(move || session.meta.with(|meta| meta.status));
-    on_key_with(
-        "mod+enter",
-        KeyOptions {
-            when: When::Always,
-            for_focus: true,
-            over_focused: OverFocused::Always,
-            ..Default::default()
-        },
-        move |_| {
-            if session.meta.with(|meta| meta.status) == SessionStatus::Idle
-                || session.draft.with(ComposerDraft::is_empty)
-            {
-                return;
-            }
-            let mode = match store.follow_up_behavior_signal().get_untracked() {
-                FollowUpBehavior::Queue => SendMode::Steer,
-                FollowUpBehavior::Steer => SendMode::Queue,
-            };
-            submit_draft_with_mode(store, session, notice, Some(mode));
-        },
-    );
-    view()
-        .test_id("composer-card")
-        .element_ref(&card_ref)
-        .w_full()
-        .rounded(px(20.0))
-        .border_curve(BorderCurve::Continuous)
-        .border_1()
-        .transition_colors()
-        .duration(move || if reduce_motion() { 0.0_f32 } else { 180.0_f32 })
-        .ease_out()
-        .border_color(move || {
-            if drag_active.get() || message_box_folder_kind(store).is_some() {
-                crate::ui::theme::brand_accent()
-            } else if voice.active.get() {
-                crate::ui::theme::brand_accent().opacity(0.55)
-            } else {
-                theme().input.opacity(0.85)
-            }
-        })
-        .focus_within(|s| {
-            s.outline(px(1.5))
-                .outline_offset(px(2.0))
-                .outline_color(move || theme().ring)
-        })
-        .bg(move || theme().card)
-        .flex_col()
-        .on_file_drag_enter(move |event: &FileDragEvent| {
-            let kind = classify_folder_drop(&event.uris, &event.links, false);
-            if store.folder_drop_blocked() {
-                drag_active.set(false);
-                store.clear_folder_drop_preview();
-            } else if matches!(
-                kind,
-                FolderDropKind::Workspace(_) | FolderDropKind::MultipleDirs | FolderDropKind::Mixed
-            ) {
-                drag_active.set(false);
-                store.set_folder_drop_preview(folder_drop_preview_for(
-                    kind,
-                    FolderDropPreviewStyle::MessageBox,
-                ));
-            } else {
-                store.set_folder_drop_preview(None);
-                drag_active.set(true);
-            }
-        })
-        .on_file_drag_leave(move || {
-            drag_active.set(false);
-            store.schedule_folder_drop_leave();
-        })
-        .on_file_drop(move |event: &FileDropEvent| {
-            drag_active.set(false);
-            store.clear_folder_drop_preview();
-            if store.folder_drop_blocked() {
-                return;
-            }
-            let kind = classify_folder_drop(&event.uris, &event.links, !event.files.is_empty());
-            if matches!(
-                kind,
-                FolderDropKind::Workspace(_) | FolderDropKind::MultipleDirs | FolderDropKind::Mixed
-            ) {
-                handle_message_box_drop(store, kind);
-                return;
-            }
-            let workspace = active_workspace_path(store);
-            let mut errors = Vec::new();
-            draft_sig.update(|draft| {
-                for uri in &event.uris {
-                    if let Err(error) = draft_model::add_uri(draft, &workspace, uri) {
-                        errors.push(error);
-                    }
-                }
-                for file in &event.files {
-                    if file.status == PickedStatus::TooLarge
-                        || (file.data.bytes().is_empty() && file.len > 0)
-                    {
-                        errors.push(format!("{} is too large to attach.", file.name));
-                        continue;
-                    }
-                    if let Err(error) = draft_model::add_bytes(
-                        draft,
-                        &file.name,
-                        &file.mime,
-                        file.data.bytes().to_vec(),
-                    ) {
-                        errors.push(error);
-                    }
-                }
-                if !event.links.is_empty() {
-                    errors.push(tr(
-                        "Links can't be attached; drop local files instead.",
-                        "无法附加链接，请改为拖入本地文件。",
-                    ));
-                }
-            });
-            if !errors.is_empty() {
-                notice.set(Some(errors.join(" ")));
-            }
-        })
-        // Input area + menus + attachments. The card's horizontal and top
-        // padding belongs to the input itself so clicks there enter editing.
-        .child(
-            view()
-                .w_full()
-                .flex_col()
-                .child(when(
-                    move || drag_active.get() || message_box_folder_kind(store).is_some(),
-                    move || {
-                        view().w_full().px(px(16.0)).pt(px(8.0)).child(
-                            view()
-                                .w_full()
-                                .px(px(10.0))
-                                .py(px(8.0))
-                                .rounded(px(8.0))
-                                .border_1()
-                                .border_color(move || crate::ui::theme::brand_accent().opacity(0.6))
-                                .bg(move || theme().accent)
-                                .child(
-                                    text(move || match message_box_folder_kind(store) {
-                                        Some(kind) => message_box_drop_label(&kind),
-                                        None => tr(
-                                            "Drop files here to attach them",
-                                            "将文件拖到此处以添加附件",
-                                        ),
-                                    })
-                                    .text_size(px(12.0))
-                                    .text_color(move || theme().foreground),
-                                ),
-                        )
-                    },
-                ))
-                .child(attachment_strip(store, draft_sig))
-                .child(when(
-                    move || notice.get().is_some(),
-                    move || {
-                        view().w_full().px(px(16.0)).pt(px(8.0)).child(
-                            text(move || notice.get().unwrap_or_default())
-                                .w_full()
-                                .role(AccessibilityRole::Alert)
-                                .accessibility_live_region(|| LiveRegion::Assertive)
-                                .text_size(px(11.0))
-                                .text_color(move || theme().destructive),
-                        )
-                    },
-                ))
-                .child(
-                    view()
-                        .test_id("composer-input-area")
-                        .accessible(false)
-                        .w_full()
-                        .px(px(INPUT_PAD_X))
-                        .pt(px(INPUT_PAD_TOP))
-                        .pb(px(INPUT_PAD_BOTTOM))
-                        .cursor(Cursor::Text)
-                        .on_press(move || input_ref.focus())
-                        .child(
-                            input()
-                                .test_id("composer-input")
-                                .value(move || draft_sig.with(|draft| draft.text.clone()))
-                                .accessibility_value(move || {
-                                    Some(AccessibilityValue {
-                                        text: Some(
-                                            draft_sig.with(|draft| draft.text.clone()).into(),
-                                        ),
-                                        ..Default::default()
-                                    })
-                                })
-                                .on_change(move |text: &str| {
-                                    let next = text.to_owned();
-                                    if voice.active.get_untracked()
-                                        && next != draft_sig.get_untracked().text
-                                    {
-                                        let new_caret = next.encode_utf16().count() as u32;
-                                        voice.on_manual_edit(&next, new_caret);
-                                    }
-                                    draft_sig.update(|draft| {
-                                        let old_len = draft.text.encode_utf16().count() as u32;
-                                        let new_len = next.encode_utf16().count() as u32;
-                                        let was_at_end = draft.caret >= old_len;
-                                        draft.text = next;
-                                        if was_at_end && new_len >= old_len {
-                                            draft.caret = new_len;
-                                        } else {
-                                            draft.caret = draft.caret.min(new_len);
-                                        }
-                                        let leading =
-                                            draft_model::leading_token(&draft.text).to_owned();
-                                        if draft
-                                            .picked_skill
-                                            .as_deref()
-                                            .is_some_and(|token| token != leading)
-                                        {
-                                            draft.picked_skill = None;
-                                        }
-                                    });
-                                    dismissed.set(false);
-                                    highlight.set(0);
-                                    notice.set(None);
-                                })
-                                .on_selection_change(move |selection: &Selection| {
-                                    let end = selection.end;
-                                    draft_sig.update(|draft| {
-                                        let len = draft.text.encode_utf16().count() as u32;
-                                        draft.caret = end.min(len);
-                                    });
-                                    highlight.set(0);
-                                })
-                                .on_key_press(move |key: &str| {
-                                    if key == "Escape" && voice.active.get_untracked() {
-                                        voice.cancel(session, input_ref);
-                                        return;
-                                    }
-                                    if key == "Escape"
-                                        && !dismissed.get()
-                                        && draft_sig.with(|draft| {
-                                            draft_model::detect_trigger(&draft.text, draft.caret)
-                                                .is_some()
-                                        })
-                                    {
-                                        dismissed.set(true);
-                                    }
-                                })
-                                .on_paste(move |paste: &PasteEvent| {
-                                    let mut errors = Vec::new();
-                                    draft_sig.update(|draft| {
-                                        let workspace = active_workspace_path(store);
-                                        for uri in &paste.uris {
-                                            if let Err(error) =
-                                                draft_model::add_uri(draft, &workspace, uri)
-                                            {
-                                                errors.push(error);
-                                            }
-                                        }
-                                        for file in &paste.files {
-                                            if let Err(error) = draft_model::add_bytes(
-                                                draft,
-                                                &file.name,
-                                                &file.mime,
-                                                file.data.clone(),
-                                            ) {
-                                                errors.push(error);
-                                            }
-                                        }
-                                        for file in &paste.too_large {
-                                            errors.push(if chinese() {
-                                                format!("{} 过大，无法附加。", file.name)
-                                            } else {
-                                                format!("{} is too large to attach.", file.name)
-                                            });
-                                        }
-                                    });
-                                    if !errors.is_empty() {
-                                        notice.set(Some(errors.join(" ")));
-                                    }
-                                })
-                                .placeholder(move || composer_placeholder(store, session))
-                                .hint(move || {
-                                    tr(
-                                        "Enter to send, Shift+Enter for a new line",
-                                        "Enter 发送，Shift+Enter 换行",
-                                    )
-                                })
-                                .label(move || {
-                                    let name =
-                                        session.meta.with(|meta| meta.provider.display_name());
-                                    SharedString::from(if chinese() {
-                                        format!("向 {name} 发送消息")
-                                    } else {
-                                        format!("Message {name}")
-                                    })
-                                })
-                                .role(AccessibilityRole::Textbox)
-                                .multiline(true)
-                                .submit_behavior(SubmitBehavior::Submit)
-                                .auto_capitalize(AutoCapitalize::None)
-                                .auto_correct(false)
-                                .text_base()
-                                .caret_color(move || nsh_core::element::color(theme().ring))
-                                .text_color(move || theme().foreground)
-                                .placeholder_color(move || {
-                                    nsh_core::element::color(theme().muted_foreground)
-                                })
-                                .bg(AdaptiveColor::TRANSPARENT)
-                                .w_full()
-                                .h(move || height.get().min(px(180.0)).max(px(22.0)))
-                                .element_ref(&input_ref)
-                                .on_content_size_change(move |size: &Size<Points>| {
-                                    height.set(size.height);
-                                })
-                                .on_submit(move |_: &str| {
-                                    handle_submit(
-                                        store,
-                                        session,
-                                        draft_sig,
-                                        config_open,
-                                        highlight,
-                                        dismissed,
-                                        input_ref,
-                                        notice,
-                                    );
-                                }),
-                        ),
-                ),
-        )
-        // Controls row: attach and permissions on the left; the combined
-        // agent/model/thinking picker and send/stop right-aligned together.
-        .child(
-            view()
-                .w_full()
-                .px(px(15.0))
-                .pt(px(11.0))
-                .pb(px(11.0))
-                .flex_row()
-                .items_center()
-                .gap(px(6.0))
-                .child(add_menu(store, session, notice, input_ref))
-                .child(when(
-                    move || session.permission_modes.with(|modes| modes.len() > 1),
-                    move || permission_select(store, session, permission_open),
-                ))
-                .child(
-                    view()
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .flex_row()
-                        .items_center()
-                        .justify_end()
-                        .gap(px(6.0))
-                        .child(session_config_picker(store, session, config_open))
-                        .child(voice::voice_controls(store, session, voice, input_ref))
-                        // One trailing slot: typing a follow-up replaces Stop with Queue or Steer.
-                        .child(
-                            when(
-                                move || {
-                                    status.get() != SessionStatus::Idle
-                                        && draft_sig.with(ComposerDraft::is_empty)
-                                },
-                                move || transport_button(store, session, notice, true),
-                            )
-                            .otherwise(move || transport_button(store, session, notice, false)),
-                        ),
-                ),
-        )
-        .child(trigger_menu(
-            store, session, draft_sig, highlight, dismissed, input_ref, card_ref,
-        ))
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum SendAction {
-    Send,
-    Queue,
-    Steer,
-}
-
-fn send_action(store: Store, session: SessionModel) -> SendAction {
-    if session.meta.with(|meta| meta.status) == SessionStatus::Idle {
-        return SendAction::Send;
-    }
-    let behavior = store.follow_up_behavior_signal().get();
-    if behavior == FollowUpBehavior::Steer && session.can_steer.get() {
-        SendAction::Steer
-    } else {
-        SendAction::Queue
-    }
-}
-
-fn send_button_label(store: Store, session: SessionModel) -> String {
-    match send_action(store, session) {
-        SendAction::Send => tr("Send", "发送").to_owned(),
-        SendAction::Queue => tr("Queue", "排队").to_owned(),
-        SendAction::Steer => tr("Steer", "插入").to_owned(),
-    }
-}
-
-fn send_button_tooltip(store: Store, session: SessionModel) -> String {
-    match send_action(store, session) {
-        SendAction::Send => tr("Send message", "发送消息").to_owned(),
-        SendAction::Queue => tr(
-            "Queue for after the current turn",
-            "排队，当前回合结束后发送",
-        )
-        .to_owned(),
-        SendAction::Steer => {
-            if session.meta.with(|meta| meta.provider) == ProviderKind::Claude {
-                tr(
-                    "Interrupt the current reply and steer",
-                    "中断当前回复并插入这条消息",
-                )
-                .to_owned()
-            } else {
-                tr("Steer the running turn", "插入当前回合").to_owned()
-            }
-        }
-    }
-}
-
-fn composer_placeholder(store: Store, session: SessionModel) -> String {
-    let meta = session.meta.get();
-    let name = meta.provider.display_name();
-    match meta.status {
-        SessionStatus::WaitingPermission => {
-            tr("Reply after reviewing this request…", "审核请求后再回复…")
-        }
-        SessionStatus::Running if !session.queue.with(Vec::is_empty) => {
-            tr("Add another follow-up…", "继续添加后续消息…")
-        }
-        SessionStatus::Running => {
-            if chinese() {
-                format!("在 {name} 工作时添加后续消息…")
-            } else {
-                format!("Add a follow-up while {name} works…")
-            }
-        }
-        SessionStatus::Idle => {
-            if let Some(id) = meta.bot_id
-                && let Some(bot) = store
-                    .bots_signal()
-                    .with(|bots| bots.iter().find(|b| b.id == id).map(|b| b.name.clone()))
-            {
-                if chinese() {
-                    format!("向 {bot} 提问…")
-                } else {
-                    format!("Ask {bot} about this workspace…")
-                }
-            } else if meta.draft {
-                if chinese() {
-                    format!("向 {name} 描述任务…")
-                } else {
-                    format!("Describe a task for {name}…")
-                }
-            } else if chinese() {
-                format!("向 {name} 发送消息…")
-            } else {
-                format!("Message {name}…")
-            }
-        }
-    }
-}
-
-fn transport_button(
-    store: Store,
-    session: SessionModel,
-    notice: Signal<Option<String>>,
-    stop: bool,
-) -> impl IntoElement {
-    let disabled = computed(move || !stop && session.draft.with(ComposerDraft::is_empty));
-    let tooltip_id = if stop {
-        "composer-stop-tooltip"
-    } else {
-        "composer-send-tooltip"
-    };
-    view()
-        .flex_none()
-        .tooltip(
-            tooltip()
-                .placement(Placement::Top)
-                .offset(Points(6.0))
-                .child(view().test_id(tooltip_id).child(tooltip_bubble(move || {
-                    if stop {
-                        tr("Stop the current turn", "停止当前回合")
-                    } else {
-                        send_button_tooltip(store, session)
-                    }
-                }))),
-        )
-        .child(
-            button()
-                .test_id(if stop {
-                    "composer-stop"
-                } else {
-                    "composer-send"
-                })
-                .accessibility_label(move || {
-                    let label = if stop {
-                        tr("Stop", "停止")
-                    } else {
-                        send_button_label(store, session)
-                    };
-                    Some(SharedString::from(label))
-                })
-                .disabled(disabled)
-                .flex_none()
-                .size(px(40.0))
-                .rounded_full()
-                .items_center()
-                .justify_center()
-                .bg(move || {
-                    if disabled.get() {
-                        theme().muted
-                    } else {
-                        theme().primary
-                    }
-                })
-                .text_color(move || {
-                    if disabled.get() {
-                        theme().muted_foreground
-                    } else {
-                        theme().primary_foreground
-                    }
-                })
-                .transition_colors()
-                .transition_transform()
-                .duration(move || if reduce_motion() { 0.0_f32 } else { 150.0_f32 })
-                .hover(|s| s.opacity(0.9))
-                .active(|s| {
-                    s.opacity(0.8)
-                        .scale(if reduce_motion() { 1.0 } else { 0.95 })
-                })
-                .disabled_style(|s| s.opacity(1.0).scale(1.0))
-                .focus_visible(|s| s.outline(px(2.0)).outline_color(move || theme().ring))
-                .on_press(move || {
-                    if stop {
-                        store.voice_control().stop_internal();
-                        store.stop_active();
-                    } else {
-                        submit_draft(store, session, notice);
-                    }
-                })
-                .child(dynamic(move || {
-                    let icon = if stop {
-                        STOP_ICON
-                    } else {
-                        match send_action(store, session) {
-                            SendAction::Send => SEND_ICON,
-                            SendAction::Queue => QUEUE_ICON,
-                            SendAction::Steer => STEER_ICON,
-                        }
-                    };
-                    control_icon(icon, 21.0).into_element()
-                })),
-        )
 }

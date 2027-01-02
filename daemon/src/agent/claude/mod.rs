@@ -10,9 +10,7 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use super::events::{
-    AttachmentKind, EffortOption, EffortState, InputAttachment, ModelInfo, PermissionMode,
-};
+use super::events::{AttachmentKind, InputAttachment, ModelInfo, PermissionMode};
 use super::provider::{
     LoadedHistory, PermissionAnswer, Provider, ProviderKind, QuestionAnswer, SessionAdapter,
     SteerMode, TitleInvocation,
@@ -88,12 +86,7 @@ pub fn launch_args(
     args
 }
 
-const PERMISSION_MODES: &[PermissionMode] = &[
-    PermissionMode::Ask,
-    PermissionMode::AcceptEdits,
-    PermissionMode::Auto,
-    PermissionMode::FullAccess,
-];
+use peno_daemon_api::provider::PERMISSION_MODES_ALL as PERMISSION_MODES;
 
 fn encode(value: &Value) -> String {
     serde_json::to_string(value).unwrap_or_default()
@@ -328,25 +321,6 @@ impl Provider for ClaudeProvider {
 
     fn turn_usage_is_cumulative(&self) -> bool {
         true
-    }
-
-    fn default_effort_state(&self) -> EffortState {
-        let level = |id: &str| EffortOption {
-            id: id.to_owned(),
-            label: id.to_owned(),
-        };
-        EffortState {
-            options: vec![
-                level("low"),
-                level("medium"),
-                level("high"),
-                level("xhigh"),
-                level("max"),
-            ],
-            selected: None,
-            allow_default: true,
-            config_id: None,
-        }
     }
 
     fn title_invocation(

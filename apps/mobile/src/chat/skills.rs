@@ -112,7 +112,6 @@ fn suggestions(catalog: &Catalog, query: &str) -> Vec<CommandItem> {
 #[derive(Clone, Copy)]
 pub(super) struct Picker {
     chat: Chat,
-    pub input: ElementRef,
     pub focused: Signal<bool>,
     pub composing: Signal<bool>,
     pub caret: Signal<Option<u32>>,
@@ -155,9 +154,23 @@ impl Picker {
             let Some(offset) = chat.skills.with(|c| (!c.complete).then_some(c.items.len())) else {
                 return;
             };
-            if let Some(session) = chat.current.with_untracked(|s| s.as_ref().map(|s| s.id)) {
+            let Some(session) = chat.current.with_untracked(|s| s.as_ref().map(|s| s.id)) else {
+                return;
+            };
+            // `request` writes `error`/`sending`/`pending`, so dispatch it outside
+            // the reactive run instead of writing signals from inside an effect.
+            spawn(async move {
+                if chat.pending.get_untracked()
+                    || !chat.error.with_untracked(String::is_empty)
+                    || !chat
+                        .skills
+                        .with_untracked(|c| !c.complete && c.items.len() == offset)
+                    || chat.current.with_untracked(|s| s.as_ref().map(|s| s.id)) != Some(session)
+                {
+                    return;
+                }
                 chat.request(Command::Skills { session, offset });
-            }
+            });
         });
         let items = computed(move || {
             active.with(|t| match t {
@@ -167,7 +180,6 @@ impl Picker {
         });
         Self {
             chat,
-            input: element_ref(),
             focused,
             composing,
             caret,
@@ -206,8 +218,7 @@ impl Picker {
         self.chat.set_draft(draft);
         self.chat.picked_skill.set(picked_skill);
         self.caret.set(Some(caret));
-        self.input.set_selection(caret, caret);
-        self.input.focus();
+        self.chat.focus_composer(Some(caret));
     }
 
     pub fn has_matches(self) -> bool {
@@ -511,6 +522,54 @@ mod tests {
         assert!(app.screen().sent(&nsh_core::Command::Blur));
         app.wait_for_gone("Sending…", Duration::from_secs(2))?;
         assert!(!app.screen().sent(&nsh_core::Command::Focus));
+        Ok(())
+    }
+
+    #[test]
+    fn loading_skills_does_not_write_signals_inside_an_effect() -> Result<(), String> {
+        use std::sync::{Mutex, Once};
+
+        static INIT: Once = Once::new();
+        static WARNINGS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+        struct ReactiveLogger;
+        impl log::Log for ReactiveLogger {
+            fn enabled(&self, metadata: &log::Metadata) -> bool {
+                metadata.target() == "nsh_core::reactive" && metadata.level() <= log::Level::Warn
+            }
+            fn log(&self, record: &log::Record) {
+                if self.enabled(record.metadata()) {
+                    WARNINGS
+                        .lock()
+                        .unwrap_or_else(|error| error.into_inner())
+                        .push(record.args().to_string());
+                }
+            }
+            fn flush(&self) {}
+        }
+        INIT.call_once(|| {
+            let _ = log::set_logger(&ReactiveLogger);
+            log::set_max_level(log::LevelFilter::Warn);
+        });
+        WARNINGS
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .clear();
+
+        let mut app = start();
+        app.wait_for(INPUT)?;
+        app.type_text(INPUT, "/")?;
+        app.wait_for("/help")?;
+        app.wait_for("$ship")?;
+
+        let warnings = WARNINGS
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .clone();
+        assert!(
+            warnings.is_empty(),
+            "reactive warnings while loading skills: {}",
+            warnings.join("; ")
+        );
         Ok(())
     }
 }

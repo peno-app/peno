@@ -8,7 +8,7 @@
 - Desktop UI lives in `apps/desktop/`, mobile UI in `apps/mobile/`; `daemon/` is the Rust
   session/process owner, `relay/` the Go blind forwarder, and `protocol/` the Link v2 spec and
   Rust/TS contracts. Shared Link and chat-presentation crates live in `apps/peno-link/` and
-  `apps/peno-chat-presentation/`.
+  `apps/peno-chat-presentation/`; shared TSX controls live in `apps/peno-ui/`.
 - Run desktop commands via `scripts/desktop <cmd>` (or from `apps/desktop/`): `scripts/desktop nsh check`
   before delivering, `scripts/desktop nsh test` for behavior changes.
 
@@ -23,6 +23,10 @@
 - `state.json` (`daemon/src/state/persist.rs`) must stay backward compatible: new fields use `#[serde(default)]`.
 
 ## NSH UI
+
+- New screens are written in TSX (`apps/*/app/`); Rust owns state and exposes it through
+  `src/bridge/<feature>.rs`. TSX strings use `tr()` from `app/lib/i18n.ts`. Run UI tests with
+  the `nsh` CLI installed: they build `App.tsx` with `nsh build`.
 
 - Read nsh.dev/llms.txt docs first (each page has a `.md` version); signals are not hooks.
 - Prefer built-in nsh components (Button, Menu, Select, Tabs, Switch, Collapsible) over hand-written controls.

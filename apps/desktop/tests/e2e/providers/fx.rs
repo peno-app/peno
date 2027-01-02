@@ -1,8 +1,5 @@
 //! fx provider (ACP) end-to-end tests.
-
-use nsh_app_peno::App;
 use nsh_core::prelude::*;
-use nsh_engine::EngineConfig;
 use nsh_testing::DialogAnswer;
 
 use super::super::support::*;
@@ -357,7 +354,7 @@ fn fx_restores_history_through_session_load_and_cli_json() {
         unsafe {
             std::env::set_var("NSH_FAKE_ACP_LOG", log);
         }
-        let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+        let mut config = app_config();
         config.viewport = Size {
             width: px(1180.0),
             height: px(780.0),
@@ -401,7 +398,7 @@ fn fx_restores_history_through_session_load_and_cli_json() {
     assert!(state.contains("\"title\": \"Hello\""), "{state}");
 
     {
-        peno_daemon::local::shutdown_blocking(&data_dir);
+        stop_daemon(&data_dir);
         let mut app = start(&log2);
         app.wait_for("Hello").unwrap();
         app.wait_for("Hello, I'm fake fx.").unwrap();

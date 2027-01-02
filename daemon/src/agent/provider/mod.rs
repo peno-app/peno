@@ -7,7 +7,6 @@
 
 use std::path::Path;
 
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::events::{
@@ -17,183 +16,9 @@ use super::events::{
 use super::reducer::{Item, Reducer};
 use crate::proxy::ProxyConfig;
 
-/// Identifies a provider (stored on sessions and in persisted state).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum ProviderKind {
-    Claude,
-    Pi,
-    Codex,
-    Qoder,
-    CodeBuddy,
-    Antigravity,
-    CommandCode,
-    OpenCode,
-    Dsh,
-    Fx,
-}
-
-/// Every provider the app knows about.
-pub const ALL_PROVIDERS: &[ProviderKind] = &[
-    ProviderKind::Claude,
-    ProviderKind::Pi,
-    ProviderKind::Codex,
-    ProviderKind::Qoder,
-    ProviderKind::CodeBuddy,
-    ProviderKind::Antigravity,
-    ProviderKind::CommandCode,
-    ProviderKind::OpenCode,
-    ProviderKind::Dsh,
-    ProviderKind::Fx,
-];
-
-/// The provider used for new sessions unless the user picks another.
-pub const DEFAULT_PROVIDER: ProviderKind = ProviderKind::Claude;
-
-impl ProviderKind {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            ProviderKind::Claude => "claude",
-            ProviderKind::Pi => "pi",
-            ProviderKind::Codex => "codex",
-            ProviderKind::Qoder => "qoder",
-            ProviderKind::CodeBuddy => "codebuddy",
-            ProviderKind::Antigravity => "antigravity",
-            ProviderKind::CommandCode => "commandcode",
-            ProviderKind::OpenCode => "opencode",
-            ProviderKind::Dsh => "dsh",
-            ProviderKind::Fx => "fx",
-        }
-    }
-
-    pub fn display_name(self) -> &'static str {
-        match self {
-            ProviderKind::Claude => "Claude Code",
-            ProviderKind::Pi => "Pi",
-            ProviderKind::Codex => "Codex",
-            ProviderKind::Qoder => "Qoder",
-            ProviderKind::CodeBuddy => "CodeBuddy",
-            ProviderKind::Antigravity => "Antigravity",
-            ProviderKind::CommandCode => "Command Code",
-            ProviderKind::OpenCode => "OpenCode",
-            ProviderKind::Dsh => "DeepSeek Harness",
-            ProviderKind::Fx => "fx",
-        }
-    }
-
-    /// Default CLI command name on the local machine.
-    pub fn command(self) -> &'static str {
-        match self {
-            ProviderKind::Claude => "claude",
-            ProviderKind::Pi => "pi",
-            ProviderKind::Codex => "codex",
-            ProviderKind::Qoder => "qodercli",
-            ProviderKind::CodeBuddy => "codebuddy",
-            ProviderKind::Antigravity => "agy",
-            ProviderKind::CommandCode => "command-code",
-            ProviderKind::OpenCode => "opencode",
-            ProviderKind::Dsh => "dsh",
-            ProviderKind::Fx => "fx",
-        }
-    }
-
-    pub fn from_name(name: &str) -> Option<Self> {
-        ALL_PROVIDERS
-            .iter()
-            .copied()
-            .find(|kind| kind.as_str() == name)
-    }
-
-    /// How long a listed catalog is trusted before another probe is due.
-    /// Dynamic agents list models from external configs/accounts/services, so
-    /// they need a shorter window than static local CLI catalogs.
-    pub fn model_catalog_ttl_ms(self) -> u64 {
-        match self {
-            ProviderKind::Pi | ProviderKind::Codex | ProviderKind::OpenCode => 15 * 60 * 1000,
-            ProviderKind::CommandCode | ProviderKind::Antigravity => 60 * 60 * 1000,
-            ProviderKind::Claude
-            | ProviderKind::Qoder
-            | ProviderKind::CodeBuddy
-            | ProviderKind::Dsh
-            | ProviderKind::Fx => 6 * 60 * 60 * 1000,
-        }
-    }
-
-    /// Exponential backoff after a failed/empty catalog probe, capped at 15m.
-    pub fn catalog_failure_delay_ms(self, consecutive_failures: u32) -> u64 {
-        const BASE_MS: u64 = 30 * 1000;
-        const MAX_MS: u64 = 15 * 60 * 1000;
-        let exponent = consecutive_failures.saturating_sub(1).min(10);
-        BASE_MS.saturating_mul(1u64 << exponent).min(MAX_MS)
-    }
-
-    /// Launch and handshake capability flags for this provider kind.
-    pub fn capabilities(self) -> ProviderCapabilities {
-        match self {
-            ProviderKind::Claude => ProviderCapabilities {
-                permission_mode_at_start: true,
-                effort_in_launch_args: true,
-                ..ProviderCapabilities::NONE
-            },
-            ProviderKind::Pi => ProviderCapabilities::NONE,
-            ProviderKind::Codex => ProviderCapabilities {
-                permission_mode_at_start: true,
-                ..ProviderCapabilities::NONE
-            },
-            ProviderKind::Qoder | ProviderKind::CodeBuddy => ProviderCapabilities {
-                effort_tracks_model_config: true,
-                ..ProviderCapabilities::ACP
-            },
-            ProviderKind::Antigravity => ProviderCapabilities::ACP,
-            ProviderKind::CommandCode
-            | ProviderKind::OpenCode
-            | ProviderKind::Dsh
-            | ProviderKind::Fx => ProviderCapabilities {
-                effort_tracks_model_config: true,
-                ..ProviderCapabilities::ACP
-            },
-        }
-    }
-}
-
-/// Launch and handshake capabilities shared by every provider of one kind.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ProviderCapabilities {
-    pub reports_effort_with_models: bool,
-    pub permission_mode_at_start: bool,
-    pub defers_permission_mode_until_session: bool,
-    pub effort_in_launch_args: bool,
-    pub defers_effort_until_session: bool,
-    pub effort_tracks_model_config: bool,
-    pub defers_model_until_session: bool,
-    pub defers_prompt_until_session_ready: bool,
-}
-
-impl ProviderCapabilities {
-    const NONE: Self = Self {
-        reports_effort_with_models: false,
-        permission_mode_at_start: false,
-        defers_permission_mode_until_session: false,
-        effort_in_launch_args: false,
-        defers_effort_until_session: false,
-        effort_tracks_model_config: false,
-        defers_model_until_session: false,
-        defers_prompt_until_session_ready: false,
-    };
-
-    /// ACP profile: the catalog probe also lists efforts and every session
-    /// mutation waits for the session handshake.
-    const ACP: Self = Self {
-        reports_effort_with_models: true,
-        permission_mode_at_start: false,
-        defers_permission_mode_until_session: true,
-        effort_in_launch_args: false,
-        defers_effort_until_session: true,
-        effort_tracks_model_config: false,
-        defers_model_until_session: true,
-        defers_prompt_until_session_ready: true,
-    };
-}
+pub use peno_daemon_api::provider::{
+    ALL_PROVIDERS, DEFAULT_PROVIDER, ProviderCapabilities, ProviderKind,
+};
 
 /// One-shot command that generates a short session title without opening a
 /// session or exposing tools.
@@ -320,7 +145,9 @@ pub trait Provider: Send + Sync {
 
     /// Permission modes this provider offers for a session. Empty hides the
     /// composer's permission selector (e.g. Pi has no approval protocol yet).
-    fn permission_modes(&self) -> &'static [PermissionMode];
+    fn permission_modes(&self) -> &'static [PermissionMode] {
+        peno_daemon_api::provider::permission_modes(self.kind())
+    }
 
     /// Map a provider-native permission mode id (for example from an approval's
     /// permission suggestions) back to the provider-neutral mode.
@@ -330,7 +157,7 @@ pub trait Provider: Send + Sync {
 
     /// Permission mode for new sessions unless the user picks another.
     fn default_permission_mode(&self) -> PermissionMode {
-        PermissionMode::Auto
+        peno_daemon_api::provider::default_permission_mode(self.kind())
     }
 
     /// Whether the permission mode is applied when the process starts (launch
@@ -571,12 +398,12 @@ pub trait Provider: Send + Sync {
     /// Whether the effort option is tied to the active model, so a model
     /// switch invalidates the old options until the agent reports new ones.
     fn effort_tracks_model_config(&self) -> bool {
-        self.kind().capabilities().effort_tracks_model_config
+        peno_daemon_api::provider::effort_tracks_model_config(self.kind())
     }
 
     /// The effort choices known before the provider reports any.
     fn default_effort_state(&self) -> EffortState {
-        EffortState::default()
+        peno_daemon_api::provider::default_effort_state(self.kind())
     }
 
     /// Whether a selected model has to wait until the provider has created or

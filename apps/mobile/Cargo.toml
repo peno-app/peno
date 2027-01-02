@@ -7,6 +7,8 @@ publish = false
 [workspace]
 
 [dependencies]
+nsh-icon-lucide = "0.2.6"
+nsh-icon = "0.2.6"
 nsh-extra = { version = "0.11.0", features = ["push", "speech"] }
 nsh-scanner = "0.3.0"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
@@ -14,7 +16,7 @@ peno-chat-presentation = { path = "../peno-chat-presentation" }
 peno-provider-icons = { path = "../peno-provider-icons" }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 nsh-base = "0.11"
-nsh-core = { version = "0.11", features = ["svg", "updater"] }
+nsh-core = { version = "0.11", features = ["svg"] }
 base64 = "0.22"
 sha2 = "0.11"
 peno-link = { path = "../peno-link" }
@@ -31,9 +33,11 @@ objc2-ui-kit = { version = "0.3.2", default-features = false, features = ["std",
 
 [target.'cfg(target_os = "android")'.dependencies]
 libc = "0.2"
+nsh-core = { version = "0.11", features = ["updater"] }
 
 [dev-dependencies]
+log = "0.4"
 tempfile = "3"
 qrcode = "0.15"
-nsh-engine = { version = "0.11", default-features = false, features = ["updater"] }
+nsh-engine = { version = "0.11", default-features = false, features = ["js", "updater"] }
 nsh-testing = { version = "0.11", default-features = false }

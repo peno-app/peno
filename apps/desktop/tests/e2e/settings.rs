@@ -1,9 +1,7 @@
 //! Settings, appearance, language and mobile diagnostics end-to-end tests.
 
 use super::support::*;
-use nsh_app_peno::App;
 use nsh_core::prelude::*;
-use nsh_engine::EngineConfig;
 use nsh_testing::DialogAnswer;
 
 #[test]
@@ -143,7 +141,7 @@ fn with_mobile_session(
     setup: impl FnOnce(&std::path::Path),
     run: impl FnOnce(&mut Headless, &mut Headless),
 ) {
-    use nsh_app_peno_mobile::App as Phone;
+    use crate::mobile_tsx_app::app_config as phone_config;
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let daemon_dir = temp_dir(&format!("agent-daemon-{tag}"));
     let _ = std::fs::remove_dir_all(&daemon_dir);
@@ -244,7 +242,7 @@ fn with_mobile_session(
             })
         }
     }
-    let mut config = EngineConfig::new(nsh_testing::windowed_root::<Phone>());
+    let mut config = phone_config();
     config.picker = Some(std::sync::Arc::new(Picker));
     let mut phone = {
         prepare_desktop_engine_config(&mut config);
@@ -661,7 +659,7 @@ fn exercise_mobile_session(desktop: &mut Headless, phone: &mut Headless) {
 #[test]
 fn agent_disclosure_covers_the_header_but_not_the_enable_switch() -> Result<(), String> {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let (mut app, _, _) = start_app_direct("agent-row", Some(nsh_core::platform::Os::MacOs));
+    let (mut app, _, _) = start_app_with_os("agent-row", Some(nsh_core::platform::Os::MacOs));
     app.wait_for("id:settings-open")?;
     app.press("id:settings-open")?;
     app.press("id:settings-nav-agents")?;
@@ -819,7 +817,7 @@ fn agent_launch_overrides_persist_and_apply_to_sessions() {
         std::env::remove_var("NSH_FAKE_PI_LOG");
         std::env::remove_var("NSH_FAKE_CODEX_LOG");
     }
-    let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+    let mut config = app_config();
     config.viewport = Size {
         width: px(1180.0),
         height: px(780.0),
@@ -905,7 +903,7 @@ fn disabled_agent_persists_across_restarts() {
         std::env::remove_var("NSH_FAKE_CODEX_LOG");
     }
     let start = || {
-        let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+        let mut config = app_config();
         config.viewport = Size {
             width: px(1180.0),
             height: px(780.0),
@@ -966,7 +964,7 @@ fn default_agent_for_new_sessions_can_be_set_and_persists() {
         std::env::remove_var("NSH_FAKE_CODEX_LOG");
     }
     let start = || {
-        let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+        let mut config = app_config();
         config.viewport = Size {
             width: px(1180.0),
             height: px(780.0),
@@ -1029,7 +1027,7 @@ fn default_model_for_new_sessions_follows_agent_and_persists() {
         std::env::remove_var("NSH_FAKE_TITLE_FAIL");
     }
     let start = || {
-        let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+        let mut config = app_config();
         config.viewport = Size {
             width: px(1180.0),
             height: px(780.0),
@@ -1135,7 +1133,7 @@ fn default_thinking_and_permission_for_new_sessions_persist() {
         std::env::remove_var("NSH_FAKE_TITLE_FAIL");
     }
     let start = || {
-        let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+        let mut config = app_config();
         config.viewport = Size {
             width: px(1180.0),
             height: px(780.0),
@@ -1246,6 +1244,14 @@ fn default_config_selects_model_and_thinking_together() {
     app.press("id:model-effort-trigger-sonnet").unwrap();
     app.wait_for("id:model-effort-menu-sonnet").unwrap();
     app.wait_for("id:effort-option-high").unwrap();
+    // The flyout clears the panel it belongs to.
+    let bounds = |id: &str| app.screen().layout(id).unwrap().unwrap().bounds;
+    let panel = bounds("id:session-config-panel");
+    let menu = bounds("id:model-effort-menu-sonnet");
+    assert!(
+        menu.origin.x >= panel.right() || menu.right() <= panel.origin.x,
+        "{menu:?} overlaps {panel:?}"
+    );
     app.press("id:effort-option-high").unwrap();
     app.wait_for("Claude Code · Sonnet · High").unwrap();
     app.press("id:settings-close").unwrap();
@@ -1255,6 +1261,59 @@ fn default_config_selects_model_and_thinking_together() {
     app.press("id:workspace-new-session-0").unwrap();
     wait_for_picker(&mut app, "Model: Sonnet");
     wait_for_picker(&mut app, "Thinking: High");
+}
+
+/// Refreshes a provider's model catalog from a second daemon client, as a
+/// background load finishing while the picker is open would.
+fn refresh_models_from_another_client(provider: &str) {
+    use nsh_app_peno::agent::provider::ProviderKind;
+    use peno_daemon::local::{DesktopMessage, connect_or_spawn_blocking};
+    use std::io::{BufRead, BufReader, Write};
+
+    let dir = std::path::PathBuf::from(std::env::var_os("NSH_PENO_DAEMON_DIR").unwrap());
+    let (mut stream, token) = connect_or_spawn_blocking(&dir).unwrap();
+    let call = DesktopMessage::Call {
+        id: 1,
+        method: "refresh_agent_models".to_owned(),
+        args: serde_json::json!({ "provider": ProviderKind::from_name(provider).unwrap() }),
+    };
+    for message in [DesktopMessage::Hello { token }, call] {
+        writeln!(stream, "{}", serde_json::to_string(&message).unwrap()).unwrap();
+    }
+    let mut lines = BufReader::new(stream).lines();
+    assert!(lines.any(|line| line.unwrap().contains("\"call_result\"")));
+}
+
+/// A catalog update that leaves the models alone must not close the open
+/// thinking-level flyout or replace its rows: a press on either is lost.
+#[test]
+fn thinking_level_flyout_survives_a_model_catalog_update() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _project, _log) = start_app("effort-rows-stable");
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+
+    app.press("id:settings-open").unwrap();
+    app.press("id:settings-nav-agents").unwrap();
+    app.wait_for("text:Default configuration").unwrap();
+    app.press("id:default-config-select").unwrap();
+    app.wait_for("3 models").unwrap();
+    app.press("id:model-effort-trigger-sonnet").unwrap();
+    app.wait_for("id:effort-option-high").unwrap();
+    let row = app.screen().press_target("id:effort-option-high").unwrap();
+
+    refresh_models_from_another_client("claude");
+    app.wait(std::time::Duration::from_secs(2)).unwrap();
+
+    assert_eq!(
+        app.screen()
+            .press_target("id:effort-option-high")
+            .expect("the flyout stays open"),
+        row
+    );
+    app.press("id:effort-option-high").unwrap();
+    app.wait_for("Claude Code · Sonnet · High").unwrap();
 }
 
 #[test]
@@ -1310,7 +1369,7 @@ fn switching_agent_applies_configured_default_model() {
         std::env::remove_var("NSH_FAKE_CODEX_LOG");
         std::env::remove_var("NSH_FAKE_ACP_LOG");
     }
-    let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+    let mut config = app_config();
     config.viewport = Size {
         width: px(1180.0),
         height: px(780.0),
@@ -1369,7 +1428,7 @@ fn model_catalog_is_shared_across_sessions_and_persisted() {
         std::env::remove_var("NSH_FAKE_TITLE_FAIL");
     }
     let start = || {
-        let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+        let mut config = app_config();
         config.viewport = Size {
             width: px(1180.0),
             height: px(780.0),
@@ -1460,7 +1519,7 @@ fn appearance_setting_switches_and_persists() {
         std::env::remove_var("NSH_FAKE_PI_LOG");
         std::env::remove_var("NSH_FAKE_CODEX_LOG");
     }
-    let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+    let mut config = app_config();
     config.viewport = Size {
         width: px(1180.0),
         height: px(780.0),
@@ -1514,7 +1573,7 @@ fn language_switching_and_auto_persist() {
     // UI preferences live in local Storage, not the incoming daemon snapshot.
     let storage = nsh_testing::MemoryStorage::new([]);
     let start = || {
-        let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+        let mut config = app_config();
         config.viewport = Size {
             width: px(1180.0),
             height: px(780.0),
@@ -1596,7 +1655,7 @@ fn prevent_sleep_setting_toggles_helper_and_persists() {
         std::env::set_var("NSH_FAKE_KEEP_AWAKE_LOG", &log);
     }
     let start = || {
-        let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+        let mut config = app_config();
         config.viewport = Size {
             width: px(1180.0),
             height: px(780.0),
@@ -1710,7 +1769,7 @@ fn prevent_sleep_setting_toggles_helper_and_persists() {
         pid = second_pid;
         drop(app);
     }
-    peno_daemon::local::shutdown_blocking(&data_dir);
+    stop_daemon(&data_dir);
     wait_dead(pid);
 
     {
@@ -1782,7 +1841,7 @@ fn http_proxy_setting_validates_persists_and_reaches_agent_processes() {
         }
     };
 
-    let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+    let mut config = app_config();
     config.viewport = Size {
         width: px(1180.0),
         height: px(780.0),

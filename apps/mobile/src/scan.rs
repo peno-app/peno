@@ -1,23 +1,30 @@
 //! Live camera and photo-library QR scanning for Link v2 desktop invitations.
-use crate::ui::{self, ActionStyle, action_button, icon, icon_control};
+use crate::ui::{self, icon, icon_control};
+#[cfg(test)]
+use crate::ui::{ActionStyle, action_button};
 use crate::{BRAND_ORANGE, FOG, HERO_DARK, IVORY, VIEWER, i18n, tr};
+#[cfg(test)]
 use nsh_base::{dialog, nav_page, nav_stack};
+#[cfg(test)]
 use nsh_core::LiveRegion;
 use nsh_core::animation::Easing;
 use nsh_core::element::{ImageSrc, svg};
-use nsh_core::mobile::{app_settings_available, open_app_settings};
+#[cfg(test)]
+use nsh_core::mobile::app_settings_available;
+use nsh_core::mobile::open_app_settings;
 use nsh_core::picker::{PickRequest, PickedStatus};
 use nsh_core::prelude::*;
 use nsh_scanner::{
     BarcodeFormat, CameraFacing, DENIED, Decoder, DecoderOptions, Effort, LumaImage, Region,
     ScannerViewEvent, UNAVAILABLE, scan_area, scanner_view,
 };
+#[cfg(test)]
 use std::time::Duration;
 
 const SWEEP_MS: f32 = 2400.;
 
 #[derive(Clone, Copy, PartialEq)]
-enum ScanStatus {
+pub(crate) enum ScanStatus {
     Starting,
     Ready,
     Denied,
@@ -147,7 +154,7 @@ impl ScanSheet {
         }
     }
 
-    fn pick_from_photos(self) {
+    pub(crate) fn pick_from_photos(self) {
         if self.picking.get_untracked() {
             return;
         }
@@ -176,6 +183,7 @@ impl ScanSheet {
         });
     }
 
+    #[cfg(test)]
     pub(crate) fn sheet(self) -> impl IntoElement {
         when(self.open, move || {
             effect(move || {
@@ -253,7 +261,7 @@ impl ScanSheet {
         })
     }
 
-    fn viewport(self) -> impl IntoElement {
+    pub(crate) fn viewport(self) -> impl IntoElement {
         let available =
             move || matches!(self.status.get(), ScanStatus::Starting | ScanStatus::Ready);
         let shade = move || {
@@ -449,10 +457,33 @@ impl ScanSheet {
             }))
     }
 
-    fn show_settings(self) -> bool {
+    pub(crate) fn status(&self) -> ScanStatus {
+        self.status.get()
+    }
+
+    pub(crate) fn notice(&self) -> Option<&'static str> {
+        self.notice.get()
+    }
+
+    pub(crate) fn picking(&self) -> bool {
+        self.picking.get()
+    }
+
+    pub(crate) fn can_open_settings(&self) -> bool {
+        self.can_open_settings.get()
+    }
+
+    pub(crate) fn open_settings(self) {
+        spawn(async {
+            let _ = open_app_settings().await;
+        });
+    }
+
+    pub(crate) fn show_settings(self) -> bool {
         self.status.get() == ScanStatus::Denied && self.can_open_settings.get()
     }
 
+    #[cfg(test)]
     fn guidance(self) -> impl IntoElement {
         let settings = move || self.show_settings();
         view()
@@ -564,7 +595,7 @@ fn frame_svg(shade: Hsla) -> String {
     )
 }
 
-fn compact() -> bool {
+pub(crate) fn compact() -> bool {
     window().height < px(740.) || font_scale() > 1.3
 }
 fn viewport_height() -> Points {

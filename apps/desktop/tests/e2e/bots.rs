@@ -1,13 +1,10 @@
 //! Local bots end-to-end: create a bot, chat with its hidden preamble,
 //! restart, edit its docs and delete it.
 
+use nsh_core::prelude::*;
+use nsh_testing::DialogAnswer;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-
-use nsh_app_peno::App;
-use nsh_core::prelude::*;
-use nsh_engine::EngineConfig;
-use nsh_testing::DialogAnswer;
 
 use super::support::*;
 
@@ -44,7 +41,7 @@ fn start_bot_app(tag: &str) -> (Headless, TestTemp, PathBuf, PathBuf) {
 }
 
 fn start_headless(data_dir: &Path) -> Headless {
-    let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+    let mut config = app_config();
     config.environment.os = nsh_core::platform::Os::MacOs;
     config.environment.idiom = nsh_core::platform::Idiom::Desktop;
     config.viewport = Size {
@@ -103,14 +100,18 @@ fn wait_for_user_text(_app: &mut Headless, log: &Path, needle: &str) {
     }
 }
 
+/// The newest session launch's directory. Background model probes share the
+/// log and run from the home directory, so they are skipped.
 fn last_claude_cwd(log: &Path) -> Option<String> {
+    let home = std::env::var("HOME").ok();
     std::fs::read_to_string(log)
         .ok()?
         .lines()
         .rev()
         .find_map(|line| {
             let value: serde_json::Value = serde_json::from_str(line).ok()?;
-            value.get("cwd")?.as_str().map(str::to_owned)
+            let cwd = value.get("cwd")?.as_str()?;
+            (Some(cwd) != home.as_deref()).then(|| cwd.to_owned())
         })
 }
 
@@ -881,7 +882,7 @@ fn corrupt_bots_json_backs_up_and_keeps_bot_sessions() {
     wait_for_user_text(&mut app, &log, "hello corrupt");
     wait_for_state(&mut app, &data_dir, "\"bot_home\": true");
     drop(app);
-    peno_daemon::local::shutdown_blocking(&data_dir);
+    stop_daemon(&data_dir);
 
     std::fs::write(data_dir.join("bots.json"), "{broken").unwrap();
     let mut app = start_headless(&data_dir);
@@ -906,7 +907,7 @@ fn bootstrap_keeps_orphan_bot_sessions_in_regular_workspaces() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let (app, data_dir, project, _log) = start_bot_app("orphan-session");
     drop(app);
-    peno_daemon::local::shutdown_blocking(&data_dir);
+    stop_daemon(&data_dir);
     let project = std::fs::canonicalize(&project).unwrap();
     let state = serde_json::json!({
         "workspaces": [{

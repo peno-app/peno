@@ -18,28 +18,6 @@ impl Chat {
         });
     }
 
-    pub(in crate::chat) fn devices_button(self) -> impl IntoElement {
-        icon_control("chat-devices")
-            .h(px(56.))
-            .accessibility_label(i18n::my_desktops())
-            .accessibility_hint(move || {
-                Some(if self.has_devices() {
-                    i18n::saved_desktops_hint(self.device_count()).into()
-                } else {
-                    i18n::switch_desktop().into()
-                })
-            })
-            .disabled(move || !matches!(self.phase.get(), Phase::Offline | Phase::Reconnecting))
-            .on_press(move || self.open_devices())
-            .child(
-                when(
-                    move || self.phase.get() == Phase::Reconnecting,
-                    || icon(ui::ICON_BACK, 24., INK),
-                )
-                .otherwise(|| icon(ui::ICON_MONITOR, 22., INK)),
-            )
-    }
-
     pub(in crate::chat) fn has_active_device(self) -> bool {
         self.devices
             .with(|d| d.entries.iter().any(|e| Some(e.id) == d.active))
@@ -63,6 +41,7 @@ impl Chat {
         self.devices.with(|d| d.entries.len())
     }
 
+    #[cfg(test)]
     pub(in crate::chat) fn desktop_card(self, entry: ReadSignal<Device>) -> impl IntoElement {
         let id = entry.with_untracked(|entry| entry.id);
         let active = move || self.devices.with(|d| d.active == Some(id));
@@ -177,13 +156,14 @@ impl Chat {
             );
         view()
             .w_full()
+            .style_when(active, |s| s.bg(ACCENT_TINT))
             .child(
                 view()
+                    .w_full()
                     .flex_row()
                     .items_center()
                     .pr_4()
                     .child(select)
-                    .child(self.alias_edit_button(id, label))
                     .child(
                         view()
                             .flex_none()
@@ -204,6 +184,7 @@ impl Chat {
             )
     }
 
+    #[cfg(test)]
     pub(in crate::chat) fn unpair_footer(self) -> impl IntoElement {
         when(
             move || self.has_active_device(),
@@ -232,36 +213,42 @@ impl Chat {
         )
     }
 
+    #[cfg(test)]
     pub(crate) fn devices_page(self) -> NavPage {
         header_style(
             nav_page()
                 .title(i18n::my_desktops)
                 .on_dismiss(move || self.routes.update(|r| r.retain(|v| *v != Route::Devices))),
         )
-        .child(
-            view()
-                .flex_1()
-                .w_full()
-                .items_center()
-                .bg(PAPER)
-                .child(
-                    view().flex_1().w_full().max_w(px(620.)).child(
-                        scroll()
-                            .test_id("devices-scroll")
-                            .flex_1()
-                            .w_full()
-                            .keyboard_taps(KeyboardTaps::Handled)
-                            .keyboard_dismiss_mode(KeyboardDismissMode::OnDrag)
-                            .child(devices_list_content(self)),
-                    ),
-                )
-                .child(self.unpair_footer())
-                .child(speech_language_sheet(self)),
-        )
-        .child(self.add_desktop_sheet())
+        .child(self.devices_content())
+    }
+
+    /// The devices screen's content, kept for Rust layout tests.
+    #[cfg(test)]
+    pub(crate) fn devices_content(self) -> impl IntoElement {
+        view()
+            .flex_1()
+            .w_full()
+            .items_center()
+            .bg(PAPER)
+            .child(
+                view().flex_1().w_full().max_w(px(620.)).child(
+                    scroll()
+                        .test_id("devices-scroll")
+                        .flex_1()
+                        .w_full()
+                        .keyboard_taps(KeyboardTaps::Handled)
+                        .keyboard_dismiss_mode(KeyboardDismissMode::OnDrag)
+                        .child(devices_list_content(self)),
+                ),
+            )
+            .child(self.unpair_footer())
+            .child(speech_language_sheet(self))
+            .child(self.add_desktop_sheet())
     }
 }
 
+#[cfg(test)]
 fn speech_language_row(chat: Chat) -> impl IntoElement {
     use peno_chat_presentation::speech::SpeechLanguage;
     let open = chat.voice_lang_sheet_open;
@@ -282,10 +269,9 @@ fn speech_language_row(chat: Chat) -> impl IntoElement {
     };
     let trigger = row_control("voice-lang-row")
         .w_full()
-        .min_h(px(56.))
-        .rounded_xl()
+        .min_h(px(64.))
         .px_4()
-        .py_2()
+        .py_3()
         .gap_4()
         .accessibility_label(move || {
             Some(format!("{} · {}", i18n::voice_language_title(), current_label()).into())
@@ -318,7 +304,8 @@ fn speech_language_row(chat: Chat) -> impl IntoElement {
 }
 
 // Keep the sheet outside the settings scroll view, just like the Add desktop dialog.
-fn speech_language_sheet(chat: Chat) -> impl IntoElement {
+#[cfg(test)]
+pub(in crate::chat) fn speech_language_sheet(chat: Chat) -> impl IntoElement {
     use peno_chat_presentation::speech::{SPEECH_LANGUAGE_OPTIONS, SpeechLanguage};
     let open = chat.voice_lang_sheet_open;
     let options = nsh_base::radio_group()
@@ -393,6 +380,7 @@ fn speech_language_sheet(chat: Chat) -> impl IntoElement {
         )
 }
 
+#[cfg(test)]
 fn settings_group(title: &'static str, rows: impl IntoElement) -> impl IntoElement {
     view()
         .w_full()
@@ -417,6 +405,7 @@ fn settings_group(title: &'static str, rows: impl IntoElement) -> impl IntoEleme
         )
 }
 
+#[cfg(test)]
 fn notification_rows(chat: Chat) -> impl IntoElement {
     let divider = || view().h(px(1.)).ms(px(52.)).me_4().bg(BORDER);
     view()
@@ -503,6 +492,7 @@ fn notification_rows(chat: Chat) -> impl IntoElement {
         }))
 }
 
+#[cfg(test)]
 fn device_name_row(chat: Chat) -> impl IntoElement {
     row_control("device-name-row")
         .w_full()
@@ -541,6 +531,7 @@ fn device_name_row(chat: Chat) -> impl IntoElement {
         .child(icon(ICON_CHEVRON_RIGHT, 18., MUTED))
 }
 
+#[cfg(test)]
 fn devices_list_content(chat: Chat) -> impl IntoElement {
     let computers = view()
         .w_full()
@@ -624,12 +615,21 @@ fn devices_list_content(chat: Chat) -> impl IntoElement {
                     },
                 )),
         )
-        .child(speech_language_row(chat))
+        .child(
+            view()
+                .w_full()
+                .bg(SOFT)
+                .rounded_2xl()
+                .overflow_hidden()
+                .border_1()
+                .border_color(BORDER)
+                .child(speech_language_row(chat)),
+        )
         .child(settings_group(i18n::about_title(), about_rows()))
         .child(chat.error_view())
 }
 
-fn mobile_version() -> String {
+pub(in crate::chat) fn mobile_version() -> String {
     let manifest = serde_json::from_str::<serde_json::Value>(include_str!("../../../nsh.json"))
         .unwrap_or_default();
     let info = app_info();
@@ -644,6 +644,7 @@ fn mobile_version() -> String {
     i18n::version_label(&version, build)
 }
 
+#[cfg(test)]
 fn about_rows() -> impl IntoElement {
     let version = mobile_version();
     let divider = || view().h(px(1.)).ms(px(52.)).me_4().bg(BORDER);
@@ -702,6 +703,7 @@ fn about_rows() -> impl IntoElement {
         }))
 }
 
+#[cfg(test)]
 fn lang_test_id(lang: peno_chat_presentation::speech::SpeechLanguage) -> &'static str {
     use peno_chat_presentation::speech::SpeechLanguage::*;
     match lang {
@@ -715,6 +717,7 @@ fn lang_test_id(lang: peno_chat_presentation::speech::SpeechLanguage) -> &'stati
     }
 }
 
+#[cfg(test)]
 fn latency_color(ms: u32) -> AdaptiveColor {
     use peno_chat_presentation::latency::{LatencyQuality, latency_quality};
     match latency_quality(ms) {

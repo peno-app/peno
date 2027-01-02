@@ -81,17 +81,7 @@ use crate::agent::runtime::{RuntimeEvent, spawn_process};
 use crate::agent::title::{TITLE_MAX_CHARS, seed_title};
 use crate::i18n::{LanguagePreference, tr};
 
-pub type SessionId = u64;
-pub type WorkspaceId = u64;
-
-pub const DEFAULT_SIDEBAR_WIDTH: f32 = 244.0;
-pub const MIN_SIDEBAR_WIDTH: f32 = 220.0;
-pub const MAX_SIDEBAR_WIDTH: f32 = 520.0;
-
-pub fn clamp_sidebar_width(width: f32) -> f32 {
-    if width.is_finite() {
-        width.clamp(MIN_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH)
-    } else {
-        DEFAULT_SIDEBAR_WIDTH
-    }
-}
+pub use peno_daemon_api::state::{
+    DEFAULT_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH, MIN_SIDEBAR_WIDTH, SessionId, WorkspaceId,
+    clamp_sidebar_width,
+};

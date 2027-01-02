@@ -1,5 +1,7 @@
 use super::*;
-use peno_daemon::state::snapshot::StateSnapshot;
+use peno_daemon_api::state::snapshot::StateSnapshot;
+
+type TestServerMessage = ServerMessage<Value>;
 
 fn empty_snapshot() -> StateSnapshot {
     StateSnapshot {
@@ -46,7 +48,7 @@ fn stale_daemon_is_replaced_during_debug_handshake() {
     let dir = crate::test_support::temp_dir("stale-daemon-test");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
-        dir.join(peno_daemon::state::ENDPOINT_FILE),
+        dir.join(peno_daemon_api::local::ENDPOINT_FILE),
         serde_json::to_string(&serde_json::json!({
             "port": port,
             "token": "stale-token",
@@ -63,7 +65,7 @@ fn stale_daemon_is_replaced_during_debug_handshake() {
         assert!(matches!(hello, DesktopMessage::Hello { token } if token == "stale-token"));
         write_frame(
             &mut stream,
-            &ServerMessage::Welcome {
+            &TestServerMessage::Welcome {
                 saved_address: None,
                 build: Some("stale-build".to_owned()),
             },
@@ -76,14 +78,14 @@ fn stale_daemon_is_replaced_during_debug_handshake() {
         assert!(matches!(hello, DesktopMessage::Hello { token } if token == "stale-token"));
         let shutdown = read_client_line(&mut reader);
         assert!(matches!(shutdown, DesktopMessage::Shutdown));
-        std::fs::remove_file(server_dir.join(peno_daemon::state::ENDPOINT_FILE)).unwrap();
+        std::fs::remove_file(server_dir.join(peno_daemon_api::local::ENDPOINT_FILE)).unwrap();
         drop(listener);
     });
     let reader = connect_verified_daemon_blocking(&dir, Duration::from_secs(2), true)
         .expect("debug handshake replaces stale daemon");
     drop(reader);
     server.join().unwrap();
-    peno_daemon::local::shutdown_blocking(&dir);
+    peno_daemon_api::local::shutdown_blocking(&dir);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -94,7 +96,7 @@ async fn call_method_async_does_not_block_executor_thread() {
     let dir = crate::test_support::temp_dir("async-call-test");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
-        dir.join(peno_daemon::state::ENDPOINT_FILE),
+        dir.join(peno_daemon_api::local::ENDPOINT_FILE),
         serde_json::to_string(&serde_json::json!({
             "port": port,
             "token": "test-token",
@@ -111,9 +113,9 @@ async fn call_method_async_does_not_block_executor_thread() {
         assert!(matches!(hello, DesktopMessage::Hello { token } if token == "test-token"));
         write_frame(
             &mut stream,
-            &ServerMessage::Welcome {
+            &TestServerMessage::Welcome {
                 saved_address: None,
-                build: Some(peno_daemon::local::BUILD_ID.to_owned()),
+                build: Some(peno_daemon_api::transport::BUILD_ID.to_owned()),
             },
         )
         .unwrap();
@@ -130,10 +132,10 @@ async fn call_method_async_does_not_block_executor_thread() {
         std::thread::sleep(Duration::from_millis(600));
         write_frame(
             &mut stream,
-            &ServerMessage::CallResult {
+            &TestServerMessage::CallResult {
                 id,
                 result: Ok(json!(true)),
-                snapshot: Some(empty_snapshot()),
+                snapshot: Some(json!(empty_snapshot())),
             },
         )
         .unwrap();
@@ -172,9 +174,9 @@ fn temp_test_dir(tag: &str) -> crate::test_support::TestTemp {
 
 fn write_endpoint_for_listener(dir: &Path, listener: &std::net::TcpListener, token: &str) {
     std::fs::create_dir_all(dir).unwrap();
-    peno_daemon::local::write_endpoint(
+    peno_daemon_api::local::write_endpoint(
         dir,
-        &peno_daemon::local::Endpoint {
+        &peno_daemon_api::local::Endpoint {
             port: listener.local_addr().unwrap().port(),
             token: token.to_owned(),
             pid: std::process::id(),
@@ -198,9 +200,9 @@ fn accept_subscribed_reader(
     ));
     write_frame(
         &mut stream,
-        &ServerMessage::Welcome {
+        &TestServerMessage::Welcome {
             saved_address: None,
-            build: Some(peno_daemon::local::BUILD_ID.to_owned()),
+            build: Some(peno_daemon_api::transport::BUILD_ID.to_owned()),
         },
     )
     .unwrap();
@@ -230,9 +232,9 @@ fn call_method_uses_unique_ids_skips_unrelated_replies_and_dedups_environment() 
         ));
         write_frame(
             &mut stream,
-            &ServerMessage::Welcome {
+            &TestServerMessage::Welcome {
                 saved_address: None,
-                build: Some(peno_daemon::local::BUILD_ID.to_owned()),
+                build: Some(peno_daemon_api::transport::BUILD_ID.to_owned()),
             },
         )
         .unwrap();
@@ -251,19 +253,19 @@ fn call_method_uses_unique_ids_skips_unrelated_replies_and_dedups_environment() 
             ids.push(id);
             write_frame(
                 &mut stream,
-                &ServerMessage::CallResult {
+                &TestServerMessage::CallResult {
                     id: id.wrapping_add(10_000),
                     result: Ok(json!("unrelated")),
-                    snapshot: Some(empty_snapshot()),
+                    snapshot: Some(json!(empty_snapshot())),
                 },
             )
             .unwrap();
             write_frame(
                 &mut stream,
-                &ServerMessage::CallResult {
+                &TestServerMessage::CallResult {
                     id,
                     result: Ok(json!(index)),
-                    snapshot: Some(empty_snapshot()),
+                    snapshot: Some(json!(empty_snapshot())),
                 },
             )
             .unwrap();
@@ -337,7 +339,13 @@ fn subscription_reconnects_after_disconnect_and_reports_daemon_error() {
             http_proxy: "first-proxy".to_owned(),
             ..empty_snapshot()
         };
-        write_frame(&mut stream1, &ServerMessage::State { snapshot: first }).unwrap();
+        write_frame(
+            &mut stream1,
+            &TestServerMessage::State {
+                snapshot: json!(first),
+            },
+        )
+        .unwrap();
         // Wait until the probe observed the first snapshot before disconnecting,
         // so the reconnect test cannot coalesce the two snapshots.
         drop_first_rx.recv().unwrap();
@@ -350,7 +358,13 @@ fn subscription_reconnects_after_disconnect_and_reports_daemon_error() {
             http_proxy: "second-proxy".to_owned(),
             ..empty_snapshot()
         };
-        write_frame(&mut stream2, &ServerMessage::State { snapshot: second }).unwrap();
+        write_frame(
+            &mut stream2,
+            &TestServerMessage::State {
+                snapshot: json!(second),
+            },
+        )
+        .unwrap();
         hold_open_rx.recv().unwrap();
     });
 
@@ -517,6 +531,24 @@ fn daemon_dir_uses_canonical_default_and_migrates_legacy_files_once() {
 }
 
 #[test]
+fn only_test_engines_are_kept_off_the_users_daemon() {
+    let temp = std::path::Path::new("/tmp");
+    assert!(is_test_engine(None, temp));
+    assert!(is_test_engine(Some(&temp.join("nsh-test-42-0")), temp));
+    // The e2e suite names its own data directory and drives a daemon there.
+    assert!(!is_test_engine(
+        Some(&temp.join("default-model-data")),
+        temp
+    ));
+    assert!(!is_test_engine(
+        Some(std::path::Path::new(
+            "/home/u/.local/share/app.peno.desktop"
+        )),
+        temp
+    ));
+}
+
+#[test]
 fn reconnect_backoff_is_bounded_exponential_and_resets_after_success() {
     let mut backoff = ReconnectBackoff::default();
     let delays: Vec<Duration> = (0..8).map(|_| backoff.next_delay()).collect();
@@ -557,6 +589,35 @@ fn draft_sync_gate_coalesces_keystrokes_and_dedups_unchanged_drafts() {
         !gate.should_send(&ComposerDraft::default()),
         "consumed draft clears back to default without a redundant set_draft"
     );
+    assert!(gate.should_send(&first));
+}
+
+#[test]
+fn draft_sync_gate_debounce_cancels_on_send_and_tracks_generation() {
+    let mut gate = DraftSyncGate::default();
+    let first = ComposerDraft {
+        text: "a".into(),
+        ..ComposerDraft::default()
+    };
+    let due = !gate.pending && gate.should_send(&first);
+    assert!(due);
+    gate.pending = true;
+    gate.generation = 1;
+    let second = ComposerDraft {
+        text: "ab".into(),
+        ..first.clone()
+    };
+    assert!(
+        !(!gate.pending && gate.should_send(&second)),
+        "pending sync coalesces further keystrokes"
+    );
+    assert_eq!(gate.last_sent, first);
+    gate.mark_consumed();
+    assert!(
+        !gate.pending,
+        "consuming the draft cancels the pending sync"
+    );
+    assert_eq!(gate.generation, 2);
     assert!(gate.should_send(&first));
 }
 
@@ -638,9 +699,9 @@ fn spawn_fake_call_server(
                         }
                         if write_frame(
                             reader.get_mut(),
-                            &ServerMessage::Welcome {
+                            &TestServerMessage::Welcome {
                                 saved_address: None,
-                                build: Some(peno_daemon::local::BUILD_ID.to_owned()),
+                                build: Some(peno_daemon_api::transport::BUILD_ID.to_owned()),
                             },
                         )
                         .is_err()
@@ -701,10 +762,10 @@ fn spawn_fake_call_server(
                                 let snapshot = shared.snapshot.lock().unwrap().clone();
                                 if write_frame(
                                     reader.get_mut(),
-                                    &ServerMessage::CallResult {
+                                    &TestServerMessage::CallResult {
                                         id,
                                         result,
-                                        snapshot: Some(snapshot),
+                                        snapshot: Some(json!(snapshot)),
                                     },
                                 )
                                 .is_err()

@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use rustix::process::{Pid, Signal, geteuid, kill_process_group};
 
 use super::{InstallError, ProviderKind, ProxyConfig, npm};
-use crate::agent::detect;
+use peno_daemon_api::agent::detect;
 
 pub(super) fn io_error(error: io::Error) -> InstallError {
     match error.kind() {
@@ -41,7 +41,7 @@ pub(super) fn install(
     #[cfg(unix)]
     let elevated = geteuid().is_root();
     #[cfg(windows)]
-    let elevated = peno_daemon::windows::is_elevated().map_err(io_error)?;
+    let elevated = peno_daemon_api::windows::is_elevated().map_err(io_error)?;
     if elevated {
         return Err(InstallError::Permission);
     }
@@ -121,7 +121,7 @@ impl Attempt {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(stderr.try_clone().map_err(io_error)?);
-        let (mut child, tree) = peno_daemon::process_tree::spawn(command).map_err(io_error)?;
+        let (mut child, tree) = peno_daemon_api::process_tree::spawn(command).map_err(io_error)?;
         let error = loop {
             match child.try_wait() {
                 Ok(Some(status)) => {

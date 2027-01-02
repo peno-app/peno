@@ -2,8 +2,8 @@
 //! from `peno-daemon` so UI previews share the scheduler's exact rules. The
 //! daemon owns evaluation, persistence and run dispatch; the UI mirrors snapshots.
 
-pub use peno_daemon::state::automations::model::*;
-pub use peno_daemon::state::automations::schedule::{
+pub use peno_daemon_api::state::automations::model::*;
+pub use peno_daemon_api::state::automations::schedule::{
     SchedulePreset, classify_cron, local_timezone, next_occurrence_ms, normalize_timezone,
     previous_occurrence_ms, validate_cron,
 };
@@ -23,7 +23,7 @@ mod tests {
             Ok(SchedulePreset::Daily { hour: 9, minute: 0 })
         );
         assert_eq!(
-            peno_daemon::state::next_occurrence_ms("0 9 * * *", "UTC", base),
+            peno_daemon_api::state::next_occurrence_ms("0 9 * * *", "UTC", base),
             next_occurrence_ms("0 9 * * *", "UTC", base)
         );
     }

@@ -188,6 +188,7 @@ impl Chat {
 }
 
 impl Chat {
+    #[cfg(test)]
     pub(super) fn attachment_sheet(self) -> impl IntoElement {
         let row = move |id: &'static str,
                         title: &'static str,
@@ -241,6 +242,7 @@ impl Chat {
             ))
     }
 
+    #[cfg(test)]
     pub(super) fn attachment_strip(self) -> impl IntoElement {
         when(
             move || !self.attachments.with(Vec::is_empty),

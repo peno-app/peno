@@ -374,9 +374,7 @@ fn claude_allow_for_session_applies_suggestion_and_updates_permission_selector()
 
 #[test]
 fn claude_always_allow_mode_persists_across_restart() {
-    use nsh_app_peno::App;
     use nsh_core::prelude::*;
-    use nsh_engine::EngineConfig;
 
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let root = temp_dir("claude-allow-persist");
@@ -397,7 +395,7 @@ fn claude_always_allow_mode_persists_across_restart() {
         unsafe {
             std::env::set_var("NSH_FAKE_CLAUDE_LOG", log);
         }
-        let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+        let mut config = app_config();
         config.viewport = Size {
             width: px(1180.0),
             height: px(780.0),
@@ -427,7 +425,7 @@ fn claude_always_allow_mode_persists_across_restart() {
     }
     wait_for_state_text(&state_dir, "\"permission_mode\": \"accept-edits\"");
 
-    peno_daemon::local::shutdown_blocking(&state_dir);
+    stop_daemon(&state_dir);
     let mut app = start(&log2);
     app.wait_for("Permissions: Auto accept edits").unwrap();
     app.type_text(input_selector(), "please write note.txt again")

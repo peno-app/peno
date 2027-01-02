@@ -22,11 +22,7 @@ pub const BASE_ARGS: &[&str] = &["acp"];
 
 /// Command Code has no classifier "auto" mode: its raw `plan` and `dont-ask`
 /// ids stay unoffered like Qoder's `dontAsk`.
-const PERMISSION_MODES: &[PermissionMode] = &[
-    PermissionMode::Ask,
-    PermissionMode::AcceptEdits,
-    PermissionMode::FullAccess,
-];
+use peno_daemon_api::provider::PERMISSION_MODES_ACP as PERMISSION_MODES;
 
 /// Raw ACP mode ids advertised by Command Code, mapped to neutral modes.
 pub(crate) fn permission_mode_from_agent(value: &str) -> Option<PermissionMode> {

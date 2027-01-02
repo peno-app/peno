@@ -29,6 +29,7 @@ pub use bots::{
     default_bot_soul,
 };
 pub(crate) use client::install::{InstallError, InstallPhase, can_install};
+pub(crate) use client::under_test_runner;
 pub use client::{Store, clamp_sidebar_width};
 pub use git::{
     BranchBlocker, BranchChoices, BranchEnvironment, BranchRow, BranchSwitchError, BranchTarget,
@@ -41,7 +42,7 @@ pub use mobile::{
     RelayLine, RelaySelection, RouteInputError, load_mobile_settings, mobile_settings_path,
     next_route_id, normalize_device_name_text, save_mobile_settings, validate_route_input,
 };
-pub use peno_daemon::state::{FallbackReason, FollowUpBehavior, SendMode, SendOutcome};
+pub use peno_daemon_api::state::{FallbackReason, FollowUpBehavior, SendMode, SendOutcome};
 pub use types::*;
 
 pub(crate) use helpers::tool_action_text;
@@ -50,4 +51,4 @@ pub type SessionId = u64;
 pub type WorkspaceId = u64;
 
 // Width describes the resizable directory, excluding the fixed navigation rail.
-pub use peno_daemon::state::{DEFAULT_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH, MIN_SIDEBAR_WIDTH};
+pub use peno_daemon_api::state::{DEFAULT_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH, MIN_SIDEBAR_WIDTH};

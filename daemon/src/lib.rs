@@ -9,15 +9,13 @@ pub mod api;
 pub mod approval;
 pub mod compat;
 pub mod env_overrides;
-pub mod host_name;
+pub use peno_daemon_api::{host_name, private_file, proxy};
 pub mod i18n;
 pub mod link;
 mod link_state;
 pub mod local;
 mod power;
-pub mod private_file;
 pub mod process_tree;
-pub mod proxy;
 pub mod quota;
 pub mod server;
 pub mod session;
@@ -26,5 +24,5 @@ pub mod state;
 #[cfg(test)]
 pub(crate) mod test_support;
 #[cfg(windows)]
-pub mod windows;
+pub use peno_daemon_api::windows;
 pub mod workspace;

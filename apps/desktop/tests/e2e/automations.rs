@@ -5,9 +5,6 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use nsh_core::prelude::*;
-use nsh_engine::EngineConfig;
-
-use nsh_app_peno::App;
 
 use super::support::*;
 
@@ -37,7 +34,7 @@ fn start_automation_app(tag: &str) -> (Headless, TestTemp, PathBuf, PathBuf) {
         std::env::remove_var("NSH_FAKE_CLAUDE_FIRST_DELAY");
         std::env::remove_var("NSH_FAKE_CLAUDE_SLOW");
     }
-    let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+    let mut config = app_config();
     config.environment.os = nsh_core::platform::Os::MacOs;
     config.environment.idiom = nsh_core::platform::Idiom::Desktop;
     config.viewport = Size {
@@ -126,6 +123,25 @@ fn create_automation_and_run_now() {
     app.press("id:sidebar-search-clear").unwrap();
     app.press("id:sidebar-automation-all").unwrap();
     app.wait_for("id:automation-card-2").unwrap();
+    // A rename reaches the sidebar row that already exists.
+    app.press("id:automation-edit-1").unwrap();
+    app.wait_for("id:automation-name").unwrap();
+    app.clear("id:automation-name").unwrap();
+    app.type_text("id:automation-name", "Nightly Audit")
+        .unwrap();
+    app.press("id:automation-save").unwrap();
+    app.wait_for_gone("id:automation-editor-overlay", Duration::from_secs(2))
+        .unwrap();
+    app.wait_for("id:sidebar-automation-1 >> text:Nightly Audit")
+        .unwrap();
+    app.press("id:automation-edit-1").unwrap();
+    app.wait_for("id:automation-name").unwrap();
+    app.clear("id:automation-name").unwrap();
+    app.type_text("id:automation-name", "Nightly Check")
+        .unwrap();
+    app.press("id:automation-save").unwrap();
+    app.wait_for_gone("id:automation-editor-overlay", Duration::from_secs(2))
+        .unwrap();
     app.press("id:sidebar-automation-1").unwrap();
 
     let saved =
@@ -181,7 +197,7 @@ fn scheduled_catch_up_runs_after_restart() {
     open_folder(&mut app, &project);
     create_automation_via_ui(&mut app, "Scheduled Check", "scheduled hello");
     drop(app);
-    peno_daemon::local::shutdown_blocking(&data_dir);
+    stop_daemon(&data_dir);
 
     // Rewrite the stored schedule into a missed every-minute occurrence inside
     // the grace window, as if the app had been closed when it was due.
@@ -197,7 +213,7 @@ fn scheduled_catch_up_runs_after_restart() {
     file["automations"][0]["next_run_at"] = serde_json::json!(now_ms - 120_000);
     std::fs::write(&path, serde_json::to_string_pretty(&file).unwrap()).unwrap();
 
-    let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+    let mut config = app_config();
     config.environment.os = nsh_core::platform::Os::MacOs;
     config.environment.idiom = nsh_core::platform::Idiom::Desktop;
     config.viewport = Size {

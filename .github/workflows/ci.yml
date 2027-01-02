@@ -86,6 +86,8 @@ jobs:
             cargo_args: --locked
           - crate: apps/peno-link
             cargo_args: --locked
+          - crate: daemon-api
+            cargo_args: --locked
           - crate: daemon
             cargo_args: --locked
           - crate: apps/mobile
@@ -103,6 +105,16 @@ jobs:
           workspaces: ${{ matrix.crate }} -> target
           # main warms the cache; pull requests only restore it.
           save-if: ${{ github.ref == 'refs/heads/main' && matrix.crate != 'apps/mobile' }}
+      # The mobile UI tests build App.tsx with `nsh build`.
+      - name: Read NSH version
+        if: matrix.crate == 'apps/mobile'
+        id: nsh-version
+        run: echo "version=$(tr -d '[:space:]' < .nsh_version)" >> "$GITHUB_OUTPUT"
+      - name: Set up NSH
+        if: matrix.crate == 'apps/mobile'
+        uses: native-shell/setup-nsh@1c198b17b9d7af36855917cf8c1934652c70e54c # v1.0.0
+        with:
+          version: ${{ steps.nsh-version.outputs.version }}
       - name: Test
         run: cargo test --manifest-path ${{ matrix.crate }}/Cargo.toml ${{ matrix.cargo_args }}
       - name: Clippy
@@ -258,6 +270,14 @@ jobs:
         with:
           toolchain: stable
           components: clippy
+      - name: Read NSH version
+        id: nsh-version
+        run: echo "version=$(tr -d '[:space:]' < .nsh_version)" >> "$GITHUB_OUTPUT"
+      # The e2e suite builds App.tsx with `nsh build`.
+      - name: Set up NSH
+        uses: native-shell/setup-nsh@1c198b17b9d7af36855917cf8c1934652c70e54c # v1.0.0
+        with:
+          version: ${{ steps.nsh-version.outputs.version }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: apps/desktop -> target
@@ -361,6 +381,7 @@ jobs:
             protocol/rust/Cargo.toml \
             apps/peno-chat-presentation/Cargo.toml \
             apps/peno-link/Cargo.toml \
+            daemon-api/Cargo.toml \
             daemon/Cargo.toml \
             apps/mobile/Cargo.toml \
             apps/desktop/Cargo.toml; do

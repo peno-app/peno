@@ -7,19 +7,20 @@ use std::io::{BufRead, BufReader, Write};
 use std::net::{Shutdown, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use nsh_core::prelude::*;
 use nsh_core::{DialogButton, DialogButtonStyle};
-use peno_daemon::local::{DesktopMessage, ServerMessage};
-use peno_daemon::quota::ProviderQuota;
-use peno_daemon::state::snapshot::{
+use peno_daemon_api::local::DesktopMessage;
+use peno_daemon_api::local::ServerMessage;
+use peno_daemon_api::quota::ProviderQuota;
+use peno_daemon_api::state::snapshot::{
     ItemSnapshot as DaemonItemSnapshot, SessionSnapshot as DaemonSessionSnapshot,
     StateSnapshot as DaemonStateSnapshot, TimelineItemData as DaemonTimelineItemData,
     WorkspaceSnapshot as DaemonWorkspaceSnapshot,
 };
-use peno_daemon::state::{FollowUpBehavior, SendMode, SendOutcome};
+use peno_daemon_api::state::{FollowUpBehavior, SendMode, SendOutcome};
 use serde_json::{Value, json};
 
 use crate::agent::events::{EffortOption, ModelInfo, PermissionMode};
@@ -41,6 +42,7 @@ pub(crate) mod install;
 
 mod convert;
 mod store;
+pub(crate) use store::under_test_runner;
 #[cfg(test)]
 mod tests;
 mod transport;

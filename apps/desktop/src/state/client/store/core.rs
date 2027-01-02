@@ -1,10 +1,22 @@
 use super::*;
 
+/// Whether this app runs in `nsh test`. Call inside the reactive runtime.
+pub(crate) fn under_test_runner() -> bool {
+    is_test_engine(data_dir().as_deref(), &std::env::temp_dir())
+}
+
 impl Store {
     pub fn new() -> Self {
+        // `nsh test` cannot pass an environment to the app, so a test engine
+        // without an explicit daemon directory must not reach the user's daemon.
+        if std::env::var_os("NSH_PENO_DAEMON_DIR").is_none() && under_test_runner() {
+            let isolated =
+                std::env::temp_dir().join(format!("peno-test-daemon-{}", std::process::id()));
+            return Self::build(isolated, false);
+        }
         let daemon_dir = resolve_and_migrate_daemon_dir(
             std::env::var_os("NSH_PENO_DAEMON_DIR"),
-            peno_daemon::local::state_dir(),
+            peno_daemon_api::local::state_dir(),
             data_dir(),
         );
         Self::build(daemon_dir, true)
@@ -241,6 +253,7 @@ impl Store {
     }
 
     pub(crate) async fn call_method(&self, method: &str, args: Value) -> Result<Value, String> {
+        self.flush_all_pending_drafts();
         let guard = self.next_rpc_snapshot_guard(false);
         match self.ipc_worker().call(method, args).await {
             Ok((result, snapshot)) => {
@@ -260,6 +273,7 @@ impl Store {
         method: &str,
         args: Value,
     ) -> Result<Value, String> {
+        self.flush_all_pending_drafts();
         // A synchronous reply can be applied before a previously submitted
         // async command (such as an install rescan) resumes on the UI thread.
         let guard = self.next_rpc_snapshot_guard(false);
@@ -331,8 +345,8 @@ impl Store {
                 tool_use_id: pending.tool_use_id,
                 options: pending.options,
                 kind: match pending.kind {
-                    peno_daemon::state::PermissionKind::Approval => PermissionKind::Approval,
-                    peno_daemon::state::PermissionKind::Question => PermissionKind::Question,
+                    peno_daemon_api::state::PermissionKind::Approval => PermissionKind::Approval,
+                    peno_daemon_api::state::PermissionKind::Question => PermissionKind::Question,
                 },
                 multi_select: pending.multi_select,
                 header: pending.header,
@@ -571,7 +585,7 @@ impl Store {
         owner.run(|| {
             spawn(async move {
                 let _ = tokio::task::spawn_blocking(move || {
-                    peno_daemon::local::shutdown_blocking(&daemon_dir);
+                    peno_daemon_api::local::shutdown_blocking(&daemon_dir);
                 })
                 .await;
                 nsh_core::element::desktop::restart();
@@ -740,7 +754,7 @@ impl Store {
                     Ok(()) => {
                         phase.set(UpdatePhase::Restarting);
                         let _ = tokio::task::spawn_blocking(move || {
-                            peno_daemon::local::shutdown_blocking(&daemon_dir);
+                            peno_daemon_api::local::shutdown_blocking(&daemon_dir);
                         })
                         .await;
                         nsh_core::element::desktop::restart();

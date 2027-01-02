@@ -21,12 +21,7 @@ pub struct AntigravityProvider;
 /// ACP server over stdio.
 pub const BASE_ARGS: &[&str] = &["acp"];
 
-const PERMISSION_MODES: &[PermissionMode] = &[
-    PermissionMode::Ask,
-    PermissionMode::AcceptEdits,
-    PermissionMode::Auto,
-    PermissionMode::FullAccess,
-];
+use peno_daemon_api::provider::PERMISSION_MODES_ALL as PERMISSION_MODES;
 
 /// Raw ACP mode ids advertised by Antigravity, mapped to neutral modes.
 pub(crate) fn permission_mode_from_agent(value: &str) -> Option<PermissionMode> {

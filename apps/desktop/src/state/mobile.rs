@@ -56,7 +56,7 @@ pub fn load_mobile_settings(dir: &Path) -> MobileSettingsFile {
 pub fn save_mobile_settings(dir: &Path, file: &MobileSettingsFile) -> std::io::Result<()> {
     let bytes = serde_json::to_vec_pretty(file)
         .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
-    peno_daemon::private_file::write(&mobile_settings_path(dir), &bytes)
+    peno_daemon_api::private_file::write(&mobile_settings_path(dir), &bytes)
 }
 
 impl MobileSettingsFile {

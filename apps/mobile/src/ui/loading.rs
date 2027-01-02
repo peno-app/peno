@@ -1,12 +1,19 @@
 //! Conversation progress, from the small process mark to the empty history placeholder.
+#[cfg(test)]
 use super::*;
+#[cfg(test)]
 use nsh_core::LiveRegion;
 
-const SIGNAL: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"><path d="M14.5 3.65A8.6 8.6 0 1 0 20.4 11"/></svg>"#;
+/// Peno brand open-ring artwork as an SVG data URI (artwork, not a UI icon).
+#[cfg(test)]
+const SIGNAL: &str = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2.3' stroke-linecap='round'%3E%3Cpath d='M14.5 3.65A8.6 8.6 0 1 0 20.4 11'/%3E%3C/svg%3E";
+#[cfg(test)]
 const SKELETON_MS: f32 = 1200.;
+#[cfg(test)]
 const SKELETON_STAGGER_MS: f32 = 120.;
 
 /// The broken ring and orange point move as one. Settled processes keep the same mark at rest.
+#[cfg(test)]
 pub(crate) fn signal_mark(size: f32, foreground: AdaptiveColor, running: bool) -> impl IntoElement {
     let spin = motion();
     if running && !reduce_motion() {
@@ -30,6 +37,7 @@ pub(crate) fn signal_mark(size: f32, foreground: AdaptiveColor, running: bool) -
         )
 }
 
+#[cfg(test)]
 fn accessible_status(
     label: impl Fn() -> String + 'static,
     content: impl IntoElement,
@@ -46,6 +54,7 @@ fn accessible_status(
         .child(content)
 }
 
+#[cfg(test)]
 pub(crate) fn loading_status(
     test_id: &'static str,
     label: impl Fn() -> String + Copy + 'static,
@@ -61,6 +70,7 @@ pub(crate) fn loading_status(
     ))
 }
 
+#[cfg(test)]
 pub(crate) fn conversation_loading(
     test_id: &'static str,
     label: impl Fn() -> &'static str + Copy + 'static,
@@ -97,6 +107,7 @@ pub(crate) fn conversation_loading(
         ))
 }
 
+#[cfg(test)]
 fn skeleton_bubble(outgoing: bool, fraction: f32, index: usize) -> impl IntoElement {
     view()
         .w_full()
@@ -117,6 +128,7 @@ fn skeleton_bubble(outgoing: bool, fraction: f32, index: usize) -> impl IntoElem
         )
 }
 
+#[cfg(test)]
 fn skeleton_bar(fraction: f32, order: usize) -> impl IntoElement {
     let pulse = motion();
     if !reduce_motion() {

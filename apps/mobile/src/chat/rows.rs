@@ -1,13 +1,17 @@
 use super::*;
 use crate::i18n::{process_labels, tool_description};
-use crate::ui::process::{self, Header, Indicator, Kind};
+#[cfg(test)]
+use crate::ui::process;
+use crate::ui::process::{Header, Indicator, Kind};
+#[cfg(test)]
 use nsh_base::text_view::{
     Block, CodeBlock, Document, TextViewClasses, TextViewPart, TextViewParts,
 };
+#[cfg(test)]
 use peno_chat_presentation::{
-    PREVIEW_STEPS, ProcessStats, ProcessStep, ToolAction, effective_open, group_live,
-    message_preview, row_spans, tool_action,
+    PREVIEW_STEPS, ToolAction, effective_open, group_live, message_preview,
 };
+use peno_chat_presentation::{ProcessStats, ProcessStep, row_spans, tool_action};
 
 #[derive(Clone, Default, PartialEq)]
 pub(super) struct Disclosures {
@@ -16,7 +20,7 @@ pub(super) struct Disclosures {
 }
 
 impl Chat {
-    fn set_disclosure(self, open: bool, update: impl FnOnce(&mut Disclosures)) {
+    pub(super) fn set_disclosure(self, open: bool, update: impl FnOnce(&mut Disclosures)) {
         // Expanding an existing row is not incoming content. Skip end-following
         // for this layout commit only, even if the tapped cell is recycled.
         if open {
@@ -28,6 +32,7 @@ impl Chat {
     }
 }
 
+#[cfg(test)]
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum MessageKind {
     User,
@@ -37,6 +42,7 @@ enum MessageKind {
     Notice,
 }
 
+#[cfg(test)]
 impl MessageKind {
     fn of(message: &Message) -> Self {
         match message {
@@ -54,21 +60,21 @@ impl MessageKind {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) struct TimelineRow {
     pub id: u64,
-    start: usize,
-    end: usize,
-    heading: bool,
-    reply: Option<Reply>,
+    pub(super) start: usize,
+    pub(super) end: usize,
+    pub(super) heading: bool,
+    pub(super) reply: Option<Reply>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-struct Reply {
-    first: usize,
-    last: usize,
-    trailing: bool,
+pub(super) struct Reply {
+    pub(super) first: usize,
+    pub(super) last: usize,
+    pub(super) trailing: bool,
 }
 
 impl Reply {
-    fn prose<'a>(&self, messages: &'a [Message]) -> impl Iterator<Item = &'a str> {
+    pub(super) fn prose<'a>(&self, messages: &'a [Message]) -> impl Iterator<Item = &'a str> {
         messages
             .get(self.first..=self.last)
             .unwrap_or_default()
@@ -131,6 +137,7 @@ pub(super) fn project(messages: &[Message]) -> Vec<TimelineRow> {
     rows
 }
 
+#[cfg(test)]
 fn markdown_options(streaming: bool) -> MarkdownOptions {
     MarkdownOptions {
         streaming,
@@ -140,6 +147,7 @@ fn markdown_options(streaming: bool) -> MarkdownOptions {
     }
 }
 
+#[cfg(test)]
 pub(super) fn timeline_row(chat: Chat, row: Memo<Option<TimelineRow>>) -> impl IntoElement {
     let group = computed(move || row.get().is_some_and(|r| r.end - r.start > 1));
     let reply = computed(move || row.get().and_then(|r| r.reply));
@@ -202,7 +210,7 @@ pub(super) fn timeline_row(chat: Chat, row: Memo<Option<TimelineRow>>) -> impl I
         }))
 }
 
-fn group_stats(messages: &[Message]) -> ProcessStats {
+pub(super) fn group_stats(messages: &[Message]) -> ProcessStats {
     let labels = process_labels();
     let mut stats = ProcessStats::default();
     for message in messages {
@@ -223,7 +231,7 @@ fn group_stats(messages: &[Message]) -> ProcessStats {
     stats
 }
 
-fn group_header(stats: &ProcessStats) -> Header {
+pub(super) fn group_header(stats: &ProcessStats) -> Header {
     let labels = process_labels();
     let title = labels.group_title(stats);
     // A snapshot has per-thought durations, not the wall-clock span of the group.
@@ -255,6 +263,7 @@ fn group_header(stats: &ProcessStats) -> Header {
     }
 }
 
+#[cfg(test)]
 fn group_row(chat: Chat, row: Memo<Option<TimelineRow>>) -> impl IntoElement {
     let stats = computed(move || {
         let Some(row) = row.get() else {
@@ -307,6 +316,7 @@ fn group_row(chat: Chat, row: Memo<Option<TimelineRow>>) -> impl IntoElement {
     )
 }
 
+#[cfg(test)]
 fn group_members(chat: Chat, row: Memo<Option<TimelineRow>>, preview: bool) -> impl IntoElement {
     // Inline rows are keyed too: paging backward moves every member's source index.
     let members = computed(move || {
@@ -369,7 +379,7 @@ fn group_members(chat: Chat, row: Memo<Option<TimelineRow>>, preview: bool) -> i
     )
 }
 
-fn step_header(item: &Option<Message>) -> Header {
+pub(super) fn step_header(item: &Option<Message>) -> Header {
     let labels = process_labels();
     match item {
         Some(Message::Tool {
@@ -430,6 +440,7 @@ fn step_header(item: &Option<Message>) -> Header {
     }
 }
 
+#[cfg(test)]
 fn step_row(row: Memo<Option<Message>>, chat: Chat, tool: bool) -> impl IntoElement {
     let header = computed(move || row.with(step_header));
     let terminal = computed(move || header.with(|h| h.kind == Kind::Tool(ToolAction::Run)));
@@ -552,6 +563,7 @@ pub(super) fn agent_mark(chat: Chat, size: f32) -> impl IntoElement {
         }))
 }
 
+#[cfg(test)]
 fn code_body(code: CodeBlock) -> impl IntoElement {
     nsh_base::text_view()
         .w_full()
@@ -564,6 +576,7 @@ fn code_body(code: CodeBlock) -> impl IntoElement {
         })
 }
 
+#[cfg(test)]
 fn compact_changes(source: &str) -> bool {
     !source.is_empty()
         && source.lines().enumerate().all(|(index, line)| {
@@ -574,6 +587,7 @@ fn compact_changes(source: &str) -> bool {
         })
 }
 
+#[cfg(test)]
 fn code_panel(code: &CodeBlock) -> impl IntoElement + use<> {
     // A fenced fragment isn't necessarily a complete patch. Keep the original selectable
     // code when DiffView cannot produce hunks, e.g. after a truncated history response.
@@ -678,6 +692,7 @@ fn code_panel(code: &CodeBlock) -> impl IntoElement + use<> {
         .child(content)
 }
 
+#[cfg(test)]
 fn agent_heading(chat: Chat) -> impl IntoElement {
     view()
         .test_id("chat-assistant-agent")
@@ -706,6 +721,7 @@ fn agent_heading(chat: Chat) -> impl IntoElement {
         )
 }
 
+#[cfg(test)]
 fn assistant(row: Memo<Option<Message>>) -> impl IntoElement {
     provide_context(
         TextViewParts::new()
@@ -757,6 +773,7 @@ fn assistant(row: Memo<Option<Message>>) -> impl IntoElement {
         }))
 }
 
+#[cfg(test)]
 fn message_row(row: Memo<Option<Message>>, chat: Chat) -> impl IntoElement {
     let kind = computed(move || row.with(|item| item.as_ref().map(MessageKind::of)));
     view()
@@ -809,7 +826,7 @@ fn message_row(row: Memo<Option<Message>>, chat: Chat) -> impl IntoElement {
 }
 
 /// The divider label when this row is a model-switch notice.
-fn model_switch(row: &Option<Message>) -> Option<String> {
+pub(super) fn model_switch(row: &Option<Message>) -> Option<String> {
     match row {
         Some(Message::Notice { text, .. }) => {
             peno_chat_presentation::parse_model_switch_notice(text).map(str::to_owned)
@@ -818,6 +835,7 @@ fn model_switch(row: &Option<Message>) -> Option<String> {
     }
 }
 
+#[cfg(test)]
 fn model_switch_divider(label: String) -> impl IntoElement {
     let line = || view().h(px(1.)).flex_grow(1.).bg(BORDER);
     view()
@@ -831,6 +849,7 @@ fn model_switch_divider(label: String) -> impl IntoElement {
         .child(line())
 }
 
+#[cfg(test)]
 fn notice(row: Memo<Option<Message>>) -> impl IntoElement {
     text(move || match row.get() {
         Some(Message::Notice { text, .. }) => text,

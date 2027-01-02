@@ -4,7 +4,6 @@
   "version": "1.2.0",
   "build": 1,
   "rust": ".",
-  "root": "App",
   "icon": "icon.png",
   "updater": {
     "github": "peno-app/peno",
@@ -32,6 +31,9 @@
       "features": [
         "speech"
       ]
-    }
-  }
+    },
+    "nsh-icon": "0.2.6",
+    "nsh-icon-lucide": "^0.2.6"
+  },
+  "theme": "../peno-ui/theme.json"
 }

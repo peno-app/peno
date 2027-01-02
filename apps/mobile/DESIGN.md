@@ -46,8 +46,9 @@ available models and quota windows come from the connected desktop.
   keeping the tapped row in place instead of following the new end. Do not animate
   deltas, history pages or recycled rows. Keep the native two-line title stable: active
   or unavailable states take precedence over the idle workspace and provider subtitle.
-  Use the system ellipsis on iOS. The fallback More icon uses 120 ms opacity feedback
-  without a background, instant with reduced motion. Omit ellipses from action labels.
+  Use the system ellipsis on iOS via `ios.headerRightItems` (`ellipsis` + native
+  `UIMenu`). The fallback More icon uses 120 ms opacity feedback without a background,
+  instant with reduced motion. Omit ellipses from action labels.
 - Copy: confirm in the original action slot for 1.6 s, with a check or warning and a
   spoken result. Replace the reply label in place; keep the code action icon-only.
   Cross-fade glyphs over 120 ms. Reduced motion makes both feedback and chevrons instant.
@@ -65,7 +66,11 @@ available models and quota windows come from the connected desktop.
   Use the daemon's signed-in accounts, not the session agent picker. Keep each account's
   last reading during refresh and show an inline warning on failure. Show the shared
   progress ring beside it (alone on first load, static with reduced motion). Replace readings
-  in place without animating the numbers or bar. Confirm destructive actions.
+  in place without animating the numbers or bar. Confirm destructive actions. Pin refresh-all
+  at the trailing edge beside the scrolling chip strip so it never overlaps a reading. Keep
+  the composer surface neutral on focus with roomy vertical input padding and 12 pt card side
+  and bottom inset so the action buttons and pill never sit on the rim; model and reasoning
+  choice lists stay text-only without leading icons.
 - Honor reduced motion: no custom selection travel, pulsing, looping or spatial
   transitions. Indicators and labels still describe the state. No sound.
 
@@ -85,8 +90,28 @@ available models and quota windows come from the connected desktop.
   Keep notices, progress and voice feedback above the keyboard. Restore the
   draft and its focus after closing a picker, photo or suggestion surface.
 - 52–58: put the paired computer list, notification settings and speech language
-  above the safe-area footer. Use native dialogs for alias, switching and unpairing;
+  above the safe-area footer. Use native dialogs for switching and unpairing;
   switch status text in place, not by rebuilding the navigation stack.
+
+## Native iOS chrome and Liquid Glass
+
+On iOS, `NavStack`/`NavPage` uses UIKit's own navigation bar: leave `headerStyle`,
+`headerClass` and `headerShadowVisible` unset so iOS 26+ draws Liquid Glass
+automatically (an opaque header override veils the native material). Trailing
+actions use `ios.headerRightItems` with SF symbols (`ellipsis` for session
+actions, `close` for the Add desktop page sheet), giving native `UIMenu` and
+glass capsules; the `headerRight` slot is omitted on iOS (native bar items take
+precedence, so passing both would be redundant) and remains the fallback where
+native bar items are not drawn. The Add desktop `pageSheet` carries a
+`NavStack`/`NavPage` for its native title and close button.
+
+Floating chrome — the composer pill and bottom `Sheet` popups — uses
+`app/lib/glass.ts`: on iOS 26+ bare `glassEffect: "regular"` (`"regular
+interactive"` for the composer unless reduced motion) with a transparent
+background, no border and no shadow; on earlier iOS a `backdropFilter:
+"blur(20px)"` with a ~0.92 opaque tinted fill keeps text legible; other platforms
+keep their existing opaque theme surface. Conversation rows and full-screen
+pages stay opaque so message text never competes with glass.
 
 ## Palette and geometry
 
@@ -96,7 +121,9 @@ insets from controls. Use `BORDER` for hairlines and `OUTLINE` for fields. `FOCU
 is deep amber `#AD5509` or light orange `#FF9F44`.
 
 Logo charcoal `#312F2C` and ivory `#FFF9EF` invert for primary actions. `BLUE_BUTTON`
-and `BUTTON_TEXT` are the existing semantic action tokens, with 12.7:1 contrast.
+and `BUTTON_TEXT` are the existing semantic action tokens, with 12.7:1 contrast;
+icons on `bg-primary` must use `BUTTON_TONE` (`primary-foreground`), never
+`INK_TONE`, so the glyph stays visible in both appearances and while disabled.
 `BRAND_ORANGE` (`#FF8001`) marks activity and progress, never small light-background
 text. `BLUE` (`#8C4306` / `#FFB369`) is the accessible accent ink, `MUTED` is
 `#68645D` / `#C3BDB3`, and `ACCENT_TINT` is `#FFEBD2` / `#4A3523`. Use `GREEN`
@@ -122,19 +149,23 @@ validated `peno://pair` invitation flow. Keep QR controls usable on camera denia
 simulators. Compare the exact code supplied by the handshake; do not format or replace
 it with sample digits. Waiting preserves the confirmed code only for that attempt.
 
-My desktops shows aliases, route type, status, notification access and speech language.
-Keep the unpair action above the bottom safe area. Do not display relay credentials or
-endpoints. Adding a desktop opens an independent sheet; cancellation leaves the active
-pairing in place. Keep per-desktop drafts and in-memory files separate across switches.
-A blank alias restores the desktop name. Unpair removes local drafts and notifies the
-connected computer to revoke the pairing. It does not delete desktop sessions.
+My desktops shows route type, status, notification access and speech language in one
+grouped-card surface. Paired rows use the full card width with a full-bleed selected wash and
+no alias action. Keep the unpair action above the bottom safe area. Do not display relay
+credentials or endpoints. Adding a desktop opens an independent sheet; cancellation leaves
+the active pairing in place. Keep per-desktop drafts and in-memory files separate across
+switches. Unpair removes local drafts and notifies the connected computer to revoke the
+pairing. It does not delete desktop sessions.
 
 ## Directory and usage
 
-`chat-sessions` is the scroll owner. Workspace headers and session lists share the parent
-viewport. Publish the complete directory snapshot together. The first snapshot expands the
+`chat-sessions` is the scroll owner. The directory toolbar's 28 pt title uses a leading
+18 pt inset (`items-start` inside the flex-1 area); only the search bar swaps into that
+slot. Workspace headers and session lists share the parent viewport. Publish the complete
+directory snapshot together. The first snapshot expands the
 active workspace and any workspace open on the desktop. Later refreshes preserve local folds.
-Workspace headers show only the icon, name and disclosure chevron; the session count stays in the
+Workspace headers show only the icon, name and disclosure chevron; image icons keep a 5 pt
+rounded clip, titles are vertically centered in the row, the session count stays in the
 spoken label, and the current workspace is not visually highlighted. Workspace actions live in a
 long-press context sheet (new session here, settings, remove); session rows open the same style of
 long-press sheet for rename, pin, archive and delete. Workspace and session rows use edge-to-edge
@@ -169,9 +200,10 @@ Cancel, Escape and Android back return to the same browsing state. Loading, no w
 empty workspace, missing agent and no matches each have distinct recovery actions.
 
 The compact horizontal usage strip shows the most constrained reported percentage for each
-provider. No percentage means no filled meter, not zero. The detail sheet exposes all windows,
-reset times, balances, errors and retry. A timeout releases the busy state without erasing data.
-Dismissing details preserves search text, session selection and directory scroll.
+provider. No percentage means no filled meter, not zero. Refresh-all sits right-aligned outside
+the scrolling strip. The detail sheet exposes all windows, reset times, balances, errors and
+retry. A timeout releases the busy state without erasing data. Dismissing details preserves
+search text, session selection and directory scroll.
 
 All sheets share `src/ui/sheet.rs`: one NSH sheet surface, backdrop, grabber, 19 pt title header,
 safe-area insets, 64 pt list rows and menu rows, so the chat options, attachments, workspace

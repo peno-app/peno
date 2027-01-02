@@ -52,6 +52,33 @@ impl Chat {
         }
     }
 
+    /// The single inline trigger picker, shared by the TSX composer and Rust layout tests.
+    pub(in crate::chat) fn picker(self) -> skills::Picker {
+        if let Some(picker) = self.picker.with(|slot| *slot) {
+            return picker;
+        }
+        let picker = skills::Picker::new(self);
+        self.picker.replace(Some(picker));
+        picker
+    }
+
+    /// Asks the composer's TSX input to blur (or a Rust input in layout tests).
+    pub(in crate::chat) fn blur_composer(self) {
+        self.voice.blur_generation.update(|g| *g += 1);
+    }
+
+    /// Asks the composer's TSX input to focus with the optional UTF-16 caret.
+    pub(in crate::chat) fn focus_composer(self, caret: Option<u32>) {
+        self.voice.focus_caret.set(caret);
+        self.voice.focus_generation.update(|g| *g += 1);
+    }
+
+    /// Asks the composer's TSX input to move its caret.
+    pub(in crate::chat) fn set_composer_selection(self, caret: Option<u32>) {
+        self.voice.selection_caret.set(caret);
+        self.voice.selection_generation.update(|g| *g += 1);
+    }
+
     pub(in crate::chat) fn start_voice(self) {
         if self.voice.is_active() {
             self.voice.finish();
@@ -63,16 +90,11 @@ impl Chat {
         let draft = self.draft.get_untracked();
         let caret = self.draft_caret.with(|v| *v);
         dismiss_keyboard();
-        let input_ref = self.voice_input_ref.with(|v| *v);
-        if let Some(input_ref) = input_ref {
-            input_ref.blur();
-        }
+        self.blur_composer();
         let apply: voice::ApplyDraft = std::rc::Rc::new(move |text, caret| {
             self.set_draft(text);
             self.draft_caret.replace(caret);
-            if let (Some(caret), Some(input_ref)) = (caret, self.voice_input_ref.with(|v| *v)) {
-                input_ref.set_selection(caret, caret);
-            }
+            self.set_composer_selection(caret);
         });
         let lang = self.voice_lang.get_untracked();
         let current_draft = std::rc::Rc::new(move || self.draft.get_untracked());
@@ -83,9 +105,7 @@ impl Chat {
         let apply: voice::ApplyDraft = std::rc::Rc::new(move |text, caret| {
             self.set_draft(text);
             self.draft_caret.replace(caret);
-            if let (Some(caret), Some(input_ref)) = (caret, self.voice_input_ref.with(|v| *v)) {
-                input_ref.set_selection(caret, caret);
-            }
+            self.set_composer_selection(caret);
         });
         self.voice.cancel(apply);
         self.composer_height.set(px(44.));
@@ -574,13 +594,7 @@ impl Chat {
                 self.draft_caret
                     .replace(Some(merged.encode_utf16().count() as u32));
                 self.set_draft(merged);
-                if let (Some(caret), Some(input)) = (
-                    self.draft_caret.with(|caret| *caret),
-                    self.voice_input_ref.with(|slot| *slot),
-                ) {
-                    input.set_selection(caret, caret);
-                    input.focus();
-                }
+                self.focus_composer(self.draft_caret.with(|caret| *caret));
             }
             View::Usage {
                 quotas,

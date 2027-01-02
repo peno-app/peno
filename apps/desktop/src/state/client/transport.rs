@@ -1,5 +1,9 @@
 use super::*;
 
+#[cfg(any(test, feature = "in-process-daemon"))]
+use std::sync::LazyLock;
+
+#[cfg(any(test, feature = "in-process-daemon"))]
 static IN_PROCESS_DAEMONS: LazyLock<Mutex<Vec<peno_daemon::local::Background>>> =
     LazyLock::new(|| Mutex::new(Vec::new()));
 static NEXT_CALL_ID: AtomicU64 = AtomicU64::new(1);
@@ -18,27 +22,40 @@ pub(super) fn set_if_changed<T: PartialEq + 'static>(signal: Signal<T>, value: T
     }
 }
 
+#[cfg(any(test, feature = "in-process-daemon"))]
 fn in_process_test_daemon_allowed() -> bool {
     cfg!(test)
         || std::env::var_os("NSH_PENO_ALLOW_IN_PROCESS_DAEMON").is_some_and(|value| value == "1")
 }
 
 fn connect_daemon(dir: &Path) -> Result<(TcpStream, String), String> {
-    match peno_daemon::local::connect_or_spawn_blocking(dir) {
+    match peno_daemon_api::transport::connect_or_spawn_blocking(dir) {
         Ok(found) => Ok(found),
+        #[cfg(any(test, feature = "in-process-daemon"))]
         Err(error) if error.contains("binary not found") && in_process_test_daemon_allowed() => {
             let background = peno_daemon::local::spawn_background(dir.to_path_buf())?;
             IN_PROCESS_DAEMONS
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .push(background);
-            peno_daemon::local::connect_or_spawn_blocking(dir)
+            peno_daemon_api::transport::connect_or_spawn_blocking(dir)
         }
         Err(error) if error.contains("binary not found") => Err(format!(
             "{error}; the desktop app no longer runs an embedded daemon — start the peno-daemon service first"
         )),
         Err(error) => Err(error),
     }
+}
+
+/// Whether the engine is one `nsh test` made: headless it has no data directory,
+/// and with `--target` a throwaway `nsh-test-*` one. A user's app has neither.
+pub(super) fn is_test_engine(data_dir: Option<&Path>, temp_dir: &Path) -> bool {
+    data_dir.is_none_or(|dir| {
+        dir.starts_with(temp_dir)
+            && dir
+                .file_name()
+                .is_some_and(|name| name.to_string_lossy().starts_with("nsh-test-"))
+    })
 }
 
 pub(super) fn resolve_and_migrate_daemon_dir(
@@ -76,7 +93,8 @@ fn migrate_legacy_state_files(legacy_dir: &Path, canonical_dir: &Path) -> std::i
         if !source.is_file() || target.exists() {
             continue;
         }
-        if let Err(error) = peno_daemon::private_file::write_new(&target, &std::fs::read(source)?)
+        if let Err(error) =
+            peno_daemon_api::private_file::write_new(&target, &std::fs::read(source)?)
             && error.kind() != std::io::ErrorKind::AlreadyExists
         {
             return Err(error);
@@ -116,7 +134,9 @@ impl ReconnectBackoff {
 
 #[derive(Default)]
 pub(crate) struct DraftSyncGate {
-    last_sent: ComposerDraft,
+    pub(super) last_sent: ComposerDraft,
+    pub(super) pending: bool,
+    pub(super) generation: u64,
 }
 
 impl DraftSyncGate {
@@ -130,6 +150,8 @@ impl DraftSyncGate {
 
     pub(super) fn mark_consumed(&mut self) {
         self.last_sent = ComposerDraft::default();
+        self.pending = false;
+        self.generation = self.generation.wrapping_add(1);
     }
 }
 
@@ -202,7 +224,7 @@ fn open_subscribed_reader(
                     .get_mut()
                     .set_read_timeout(Some(Duration::from_secs(2)))
                     .map_err(|error| error.to_string())?;
-                return Ok((reader, snapshot));
+                return Ok((reader, decode_snapshot(snapshot)?));
             }
             Some(_) => continue,
             None => return Err("daemon closed before initial snapshot".to_owned()),
@@ -219,11 +241,14 @@ fn read_subscription_frames(
             return None;
         }
         match read_frame(reader) {
-            Ok(Some(ServerMessage::State { snapshot })) => {
-                if !snapshots.publish(Box::new(snapshot)) {
-                    return None;
+            Ok(Some(ServerMessage::State { snapshot })) => match decode_snapshot(snapshot) {
+                Ok(snapshot) => {
+                    if !snapshots.publish(Box::new(snapshot)) {
+                        return None;
+                    }
                 }
-            }
+                Err(error) => return Some(error),
+            },
             Ok(Some(_)) => {}
             Ok(None) => return Some("daemon closed the subscription connection".to_owned()),
             Err(error)
@@ -330,7 +355,7 @@ fn open_verified_daemon_blocking(dir: &Path, timeout: Duration) -> Result<Verifi
     loop {
         match read_frame(&mut reader).map_err(|error| error.to_string())? {
             Some(ServerMessage::Welcome { build, .. }) => {
-                if build.as_deref() == Some(peno_daemon::local::BUILD_ID) {
+                if build.as_deref() == Some(peno_daemon_api::transport::BUILD_ID) {
                     return Ok(VerifiedDaemon::Ready(reader));
                 }
                 return Ok(VerifiedDaemon::BuildMismatch { actual: build });
@@ -359,12 +384,12 @@ pub(super) fn connect_verified_daemon_blocking(
         VerifiedDaemon::BuildMismatch { actual } => {
             eprintln!(
                 "peno desktop: daemon build mismatch (expected {}, found {})",
-                peno_daemon::local::BUILD_ID,
+                peno_daemon_api::transport::BUILD_ID,
                 actual.as_deref().unwrap_or("legacy"),
             );
             if cfg!(debug_assertions) && allow_debug_restart {
                 eprintln!("peno desktop: restarting background daemon");
-                peno_daemon::local::shutdown_blocking(dir);
+                peno_daemon_api::local::shutdown_blocking(dir);
                 match open_verified_daemon_blocking(dir, timeout)? {
                     VerifiedDaemon::Ready(reader) => {
                         eprintln!("peno desktop: replaced outdated background daemon");
@@ -397,6 +422,10 @@ pub(super) fn environment_delta(last: &mut Option<EnvStamp>, stamp: EnvStamp) ->
     true
 }
 
+fn decode_snapshot(value: Value) -> Result<DaemonStateSnapshot, String> {
+    serde_json::from_value(value).map_err(|error| format!("invalid daemon snapshot: {error}"))
+}
+
 fn read_call_result(
     reader: &mut BufReader<TcpStream>,
     id: u64,
@@ -413,6 +442,7 @@ fn read_call_result(
                 result,
                 snapshot,
             }) if reply_id == id => {
+                let snapshot = snapshot.map(decode_snapshot).transpose()?;
                 return Ok((result, snapshot));
             }
             // Skip unrelated replies and unprompted frames (Devices, State, etc.).
@@ -613,7 +643,7 @@ fn run_ipc_work_item(
             return Err("daemon IPC connection unavailable".to_owned());
         };
         let vars: HashMap<String, String> = std::env::vars().collect();
-        let stamp = peno_daemon::local::read_endpoint(dir).map(|endpoint| EnvStamp {
+        let stamp = peno_daemon_api::local::read_endpoint(dir).map(|endpoint| EnvStamp {
             port: endpoint.port,
             pid: endpoint.pid,
             token: endpoint.token,

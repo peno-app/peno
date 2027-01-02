@@ -1,14 +1,21 @@
 //! Shared controls for the workspace and its session list.
 use super::*;
+#[cfg(test)]
 use nsh_base::ButtonElement;
-use probe::app::{AgentOption, Session, Status};
+#[cfg(test)]
+use probe::app::Status;
+#[cfg(test)]
+use probe::app::{AgentOption, Session};
 
-pub(crate) const ICON_PLUS: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>"#;
-pub(crate) const ICON_SEARCH: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="10.3" cy="10.3" r="6.8"/><path d="M15.5 15.5 21 21"/></svg>"#;
-const ICON_PIN: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12M8 3v7l-4 5h16l-4-5V3M12 15v7"/></svg>"#;
-const ICON_CHAT: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 18V6a3 3 0 0 1 3-3h11a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3H9l-5 3zM8 8h9m-9 5h5"/></svg>"#;
-pub(super) const ICON_SIGNAL: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M14.5 3.65A8.6 8.6 0 1 0 20.4 11"/><circle cx="18.6" cy="6.2" r="2.4" stroke="none" fill="currentColor"/></svg>"#;
+pub(crate) const ICON_PLUS: &str = nsh_icon_lucide::Lucide::Plus.data_uri();
+pub(crate) const ICON_SEARCH: &str = nsh_icon_lucide::Lucide::Search.data_uri();
+#[cfg(test)]
+const ICON_PIN: &str = nsh_icon_lucide::Lucide::Pin.data_uri();
+const ICON_CHAT: &str = nsh_icon_lucide::Lucide::MessageSquare.data_uri();
+/// Peno brand mark: the open ring and signal dot as an SVG data URI (artwork, not a UI icon).
+pub(crate) const SIGNAL_MARK: &str = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M14.5 3.65A8.6 8.6 0 1 0 20.4 11'/%3E%3Ccircle cx='18.6' cy='6.2' r='2.4' stroke='none' fill='currentColor'/%3E%3C/svg%3E";
 
+#[cfg(test)]
 pub(crate) fn status_color(status: Status) -> AdaptiveColor {
     match status {
         Status::Idle => MUTED,
@@ -18,11 +25,15 @@ pub(crate) fn status_color(status: Status) -> AdaptiveColor {
     }
 }
 
+#[cfg(test)]
 const TILE: f32 = 40.;
+#[cfg(test)]
 const ROW_GAP: f32 = 14.;
 /// Align session content after the workspace icon column (18 pt inset + 20 pt icon + 12 pt gap).
+#[cfg(test)]
 const SESSION_INSET: f32 = 50.;
 
+#[cfg(test)]
 fn agent_tile(
     source: impl Fn() -> Option<ImageSrc> + 'static,
     initial: impl Fn() -> String + Copy + 'static,
@@ -50,7 +61,7 @@ fn agent_tile(
         }))
 }
 
-fn monogram(name: &str) -> String {
+pub(crate) fn monogram(name: &str) -> String {
     name.trim()
         .chars()
         .next()
@@ -58,6 +69,7 @@ fn monogram(name: &str) -> String {
         .unwrap_or_else(|| "?".into())
 }
 
+#[cfg(test)]
 fn flag(glyph: &'static str, label: &'static str) -> impl IntoElement {
     view()
         .flex_row()
@@ -81,6 +93,7 @@ fn flag(glyph: &'static str, label: &'static str) -> impl IntoElement {
         )
 }
 
+#[cfg(test)]
 pub(crate) fn session_row(
     session: ReadSignal<Session>,
     source: Memo<Option<ImageSrc>>,
@@ -115,7 +128,7 @@ pub(crate) fn session_row(
             i18n::session_badge_label(s.status, s.writable).map(|label| {
                 let glyph = match s.status {
                     Status::Approval => ICON_SHIELD_CHECK,
-                    Status::Running | Status::Loading => ICON_SIGNAL,
+                    Status::Running | Status::Loading => SIGNAL_MARK,
                     Status::Idle => ICON_WARNING,
                 };
                 (glyph, label)
@@ -218,6 +231,7 @@ pub(crate) fn session_row(
         )
 }
 
+#[cfg(test)]
 pub(super) fn hairline() -> View {
     view()
         .accessibility_elements_hidden(true)
@@ -225,6 +239,7 @@ pub(super) fn hairline() -> View {
         .bg(BORDER)
 }
 
+#[cfg(test)]
 pub(crate) fn session_separator() -> impl IntoElement {
     view().pl(px(SESSION_INSET)).pr(px(18.)).w_full().child(
         hairline()
@@ -311,6 +326,16 @@ fn illustration(empty: Empty) -> impl IntoElement {
         })
 }
 
+/// The empty-state illustration, exposed to the TSX Home screen as a native slot.
+pub(crate) fn empty_illustration(kind: &'static str) -> impl IntoElement {
+    illustration(match kind {
+        "search" => Empty::Search,
+        "workspaces" => Empty::Workspaces,
+        _ => Empty::Sessions,
+    })
+}
+
+#[cfg(test)]
 pub(crate) fn empty_state(
     empty: Empty,
     title: impl Fn() -> &'static str + 'static,
@@ -345,6 +370,7 @@ pub(crate) fn empty_state(
         .child(action)
 }
 
+#[cfg(test)]
 pub(crate) fn compact_empty_sessions(workspace: u64) -> impl IntoElement {
     view()
         .test_id(&format!("workspace-empty-{workspace}"))
@@ -357,6 +383,7 @@ pub(crate) fn compact_empty_sessions(workspace: u64) -> impl IntoElement {
         .child(icon(ICON_CHAT, 32., MUTED))
 }
 
+#[cfg(test)]
 pub(crate) fn directory_loading() -> impl IntoElement {
     view()
         .test_id("chat-directory-loading")
@@ -406,25 +433,30 @@ pub(crate) fn directory_loading() -> impl IntoElement {
         }))
 }
 
+#[cfg(test)]
 fn primary_action(id: &str, glyph: &'static str, label: &'static str) -> ButtonElement {
     action_button(id, move || label, Some(glyph), || ActionStyle::Primary)
         .accessibility_label(label)
 }
 
+#[cfg(test)]
 pub(crate) fn empty_desktops(open: impl Fn() + 'static) -> impl IntoElement {
     primary_action("chat-empty-desktops", ICON_MONITOR, i18n::my_desktops()).on_press(open)
 }
 
+#[cfg(test)]
 pub(crate) fn clear_results(clear: impl Fn() + 'static) -> impl IntoElement {
     primary_action("chat-empty-search-clear", ICON_SEARCH, i18n::clear_search()).on_press(clear)
 }
 #[derive(Clone, Copy)]
+#[cfg(test)]
 pub(crate) enum NewSession {
     Header,
     Empty,
 }
 
 // Both new-session entries open a fresh draft chat page; workspace and agent are chosen there.
+#[cfg(test)]
 pub(crate) fn new_session_button(
     location: NewSession,
     agents: Signal<Vec<AgentOption>>,
@@ -463,6 +495,7 @@ pub(crate) fn new_session_button(
     .disabled(move || pending.get() || disabled.get() || agents.with(Vec::is_empty))
     .on_press(create)
 }
+#[cfg(test)]
 pub(crate) fn search_button(open: impl Fn() + 'static) -> impl IntoElement {
     row_control("chat-search-open")
         .w_12()
@@ -473,6 +506,7 @@ pub(crate) fn search_button(open: impl Fn() + 'static) -> impl IntoElement {
         .child(icon(ICON_SEARCH, 22., INK))
 }
 
+#[cfg(test)]
 pub(crate) fn cancel_button(cancel: impl Fn() + 'static) -> impl IntoElement {
     row_control("chat-search-cancel")
         .px_2()
@@ -481,6 +515,7 @@ pub(crate) fn cancel_button(cancel: impl Fn() + 'static) -> impl IntoElement {
         .child(text(i18n::cancel).text_base().text_color(BLUE))
 }
 
+#[cfg(test)]
 pub(crate) fn search_field(query: Signal<Option<String>>) -> impl IntoElement {
     let field = element_ref();
     // NavPage caps the title slot at the space left by the localized Cancel button.

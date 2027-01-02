@@ -57,6 +57,30 @@ pub fn svg(provider_id: &str) -> Option<&'static str> {
         .map(|(_, markup)| *markup)
 }
 
+/// Encodes `currentColor` SVG markup as a `data:image/svg+xml` URI with the
+/// same escaping as `nsh_core::element::ImageSrc::svg_markup`.
+fn to_data_uri(markup: &str) -> String {
+    use std::fmt::Write;
+
+    const UNRESERVED: &[u8] = b" -._~!$'()*+,;=:@/?";
+    let mut uri = String::with_capacity(markup.len() + 19);
+    uri.push_str("data:image/svg+xml,");
+    for byte in markup.bytes() {
+        if byte.is_ascii_alphanumeric() || UNRESERVED.contains(&byte) {
+            uri.push(byte as char);
+        } else {
+            let _ = write!(uri, "%{byte:02X}");
+        }
+    }
+    uri
+}
+
+/// Returns a bundled provider mark as a `data:image/svg+xml` URI ready for
+/// `<Icon>` or `<Image>` without further encoding.
+pub fn data_uri(provider_id: &str) -> Option<String> {
+    svg(provider_id).map(to_data_uri)
+}
+
 /// Resolves a provider mark from an optional stable ID, then an exact official
 /// display name when an older session summary omits `agent_id`.
 pub fn for_agent(agent_id: Option<&str>, display_name: &str) -> Option<&'static str> {
@@ -86,6 +110,21 @@ mod tests {
             assert!(!markup.contains("data:image"));
         }
         assert!(svg("unknown").is_none());
+    }
+
+    #[test]
+    fn data_uri_escapes_every_embedded_provider_mark() {
+        for id in PROVIDER_IDS {
+            let uri = data_uri(id).expect("bundled provider has a data URI");
+            assert!(uri.starts_with("data:image/svg+xml,"));
+            assert!(
+                !uri.contains('<') && !uri.contains('>'),
+                "{id} contains raw markup"
+            );
+            assert!(uri.contains("currentColor"), "{id} lost its tint");
+            assert!(uri.contains("%3Csvg "), "{id} lost its svg root");
+        }
+        assert!(data_uri("unknown").is_none());
     }
 
     #[test]

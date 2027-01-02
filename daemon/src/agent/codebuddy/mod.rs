@@ -22,12 +22,7 @@ pub struct CodeBuddyProvider;
 /// through session config options after the session id is known.
 pub const BASE_ARGS: &[&str] = &["--acp", "--permission-mode", "default"];
 
-const PERMISSION_MODES: &[PermissionMode] = &[
-    PermissionMode::Ask,
-    PermissionMode::AcceptEdits,
-    PermissionMode::Auto,
-    PermissionMode::FullAccess,
-];
+use peno_daemon_api::provider::PERMISSION_MODES_ALL as PERMISSION_MODES;
 
 /// Raw ACP mode ids advertised by CodeBuddy, mapped to neutral modes.
 /// Bypass Permissions is intentionally not Full access: it still asks before

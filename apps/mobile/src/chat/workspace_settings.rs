@@ -1,9 +1,11 @@
 //! Per-workspace name, built-in icon and removal controls.
 
 use super::*;
-use crate::ui::{self, ActionStyle, action_button, folders, row_control};
+#[cfg(test)]
+use crate::ui::{self, ActionStyle, action_button, row_control};
 use nsh_core::geometry::DevicePixels;
 use nsh_core::picker::PickRequest;
+#[cfg(test)]
 use probe::app::WorkspaceIcon as WireWorkspaceIcon;
 
 impl Chat {
@@ -12,30 +14,30 @@ impl Chat {
         self.workspace_settings.set(Some(id));
     }
 
-    fn workspace_setting(self, id: u64) -> Option<probe::app::Workspace> {
+    pub(super) fn workspace_setting(self, id: u64) -> Option<probe::app::Workspace> {
         self.workspaces
             .with_untracked(|items| items.iter().find(|w| w.id == id).cloned())
     }
 
-    fn rename_workspace(self, id: u64, name: Option<String>) {
+    pub(super) fn rename_workspace(self, id: u64, name: Option<String>) {
         self.request(Command::RenameWorkspace {
             workspace: id,
             name,
         });
     }
 
-    fn set_workspace_icon(self, id: u64, icon: Option<String>) {
+    pub(super) fn set_workspace_icon(self, id: u64, icon: Option<String>) {
         self.request(Command::SetWorkspaceIcon {
             workspace: id,
             icon,
         });
     }
 
-    fn refresh_workspace_icon(self, id: u64) {
+    pub(super) fn refresh_workspace_icon(self, id: u64) {
         self.request(Command::RefreshWorkspaceIcon { workspace: id });
     }
 
-    fn choose_workspace_icon(self, id: u64) {
+    pub(super) fn choose_workspace_icon(self, id: u64) {
         if self.pending.get_untracked() || self.picking.get_untracked() {
             return;
         }
@@ -45,7 +47,7 @@ impl Chat {
         self.workspace_settings.set(None);
     }
 
-    fn open_workspace_icon_picker(self) {
+    pub(super) fn open_workspace_icon_picker(self) {
         let Some(id) = self.workspace_icon_pick.replace(None) else {
             return;
         };
@@ -131,6 +133,7 @@ impl Chat {
         });
     }
 
+    #[cfg(test)]
     pub(super) fn workspace_settings_sheet(self) -> impl IntoElement {
         crate::ui::sheet::surface()
             .open(move || self.workspace_settings.with(Option::is_some))
@@ -147,6 +150,7 @@ impl Chat {
             ))
     }
 
+    #[cfg(test)]
     fn workspace_settings_content(self) -> impl IntoElement {
         let id = self.workspace_settings.get_untracked().unwrap_or_default();
         let initial = self
@@ -289,7 +293,7 @@ impl Chat {
                                             .child(dynamic(move || {
                                                 match current_icon.get() {
                                                     Some(WireWorkspaceIcon::Builtin { id }) => {
-                                                        let markup = folders::workspace_icon_markup(&id)
+                                                        let markup = ui::workspace_icons::workspace_icon_markup(&id)
                                                             .unwrap_or(ui::ICON_FOLDER);
                                                         icon(markup, 28., INK).into_element()
                                                     }
@@ -328,12 +332,12 @@ impl Chat {
                                             .items_center()
                                             .gap_2()
                                             .children(
-                                                folders::BUILTIN_WORKSPACE_ICONS.iter().map(
+                                                ui::workspace_icons::BUILTIN_WORKSPACE_ICONS.iter().map(
                                                     |&icon_id| {
                                                         let (en, zh) =
-                                                            folders::workspace_icon_label(icon_id);
+                                                            ui::workspace_icons::workspace_icon_label(icon_id);
                                                         let markup =
-                                                            folders::workspace_icon_markup(icon_id)
+                                                            ui::workspace_icons::workspace_icon_markup(icon_id)
                                                                 .unwrap_or(ui::ICON_FOLDER);
                                                         row_control(&format!(
                                                             "workspace-icon-{icon_id}"

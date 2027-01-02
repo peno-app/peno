@@ -111,11 +111,7 @@ fn with_permission_policy(mut params: Value, permission_mode: PermissionMode) ->
     params
 }
 
-const PERMISSION_MODES: &[PermissionMode] = &[
-    PermissionMode::Ask,
-    PermissionMode::Auto,
-    PermissionMode::FullAccess,
-];
+use peno_daemon_api::provider::PERMISSION_MODES_CODE as PERMISSION_MODES;
 
 impl Provider for CodexProvider {
     fn kind(&self) -> ProviderKind {

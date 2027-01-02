@@ -1,8 +1,11 @@
+#[path = "common/tsx_app.rs"]
+mod tsx_app;
+
 use sha2::{Digest, Sha256};
 use std::time::Duration;
+use tsx_app::{app_config, assert_no_js_errors, capture_js_errors};
 
-use nsh_app_peno_mobile::App;
-use nsh_engine::{CacheLocation, CacheOptions, EngineConfig};
+use nsh_engine::{CacheLocation, CacheOptions};
 use nsh_testing::Headless;
 
 const KEY: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
@@ -47,7 +50,7 @@ fn devices(entries: Vec<serde_json::Value>) -> String {
 
 #[test]
 fn pairing_form_has_no_relay_test_entry() {
-    let mut app = Headless::start(EngineConfig::new(nsh_testing::windowed_root::<App>())).unwrap();
+    let mut app = Headless::start(app_config()).unwrap();
     app.wait_for("id:chat-invite").unwrap();
     assert!(!app.shows("仅测试连接"));
     assert!(!app.shows("Test connection only"));
@@ -86,8 +89,7 @@ fn saved_pairing_restores_reconnect_and_forget_clears_it() {
         "credentials": credentials("ws://127.0.0.1:1/v2/ws"),
     })]);
     let storage = nsh_testing::MemoryStorage::new([("link_v2".to_owned(), stored)]);
-    let root = nsh_testing::windowed_root::<App>().url_schemes(["peno"]);
-    let mut config = EngineConfig::new(root);
+    let mut config = app_config();
     config.storage = Some(storage.clone());
     let mut app = Headless::start(config).unwrap();
     app.wait_for("Reconnecting to your desktop…").unwrap();
@@ -132,8 +134,7 @@ fn switching_and_unpairing_keep_other_desktops_and_drafts() {
         ),
         ("desktop_drafts_v2:2".into(), r#"{"7":"home draft"}"#.into()),
     ]);
-    let root = nsh_testing::windowed_root::<App>().url_schemes(["peno"]);
-    let mut config = EngineConfig::new(root);
+    let mut config = app_config();
     config.storage = Some(storage.clone());
     let mut app = Headless::start(config).unwrap();
     app.wait_for("id:chat-devices").unwrap();
@@ -165,8 +166,7 @@ fn reconnect_card_shows_reason_attempts_logs_and_retry() {
         "credentials": credentials("ws://127.0.0.1:1/v2/ws"),
     })]);
     let storage = nsh_testing::MemoryStorage::new([("link_v2".to_owned(), stored)]);
-    let root = nsh_testing::windowed_root::<App>().url_schemes(["peno"]);
-    let mut config = EngineConfig::new(root);
+    let mut config = app_config();
     config.storage = Some(storage.clone());
     let mut app = Headless::start(config).unwrap();
     app.wait_for("Reconnecting to your desktop…").unwrap();
@@ -204,7 +204,7 @@ fn reconnect_card_shows_reason_attempts_logs_and_retry() {
 #[test]
 fn relay_address_from_invitation_is_not_displayed() {
     let relay = "wss://relay.example.com/v2/ws";
-    let mut app = Headless::start(EngineConfig::new(nsh_testing::windowed_root::<App>())).unwrap();
+    let mut app = Headless::start(app_config()).unwrap();
     app.wait_for("id:chat-invite").unwrap();
     assert!(app.screen().matches("label:Pairing code").unwrap());
     assert!(!app.shows("Relay address"));
@@ -222,7 +222,7 @@ fn relay_address_from_invitation_is_not_displayed() {
         "credentials": credentials(relay),
     })]);
     let storage = nsh_testing::MemoryStorage::new([("link_v2".to_owned(), stored)]);
-    let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>().url_schemes(["peno"]));
+    let mut config = app_config();
     config.storage = Some(storage);
     let mut app = Headless::start(config).unwrap();
     app.wait_for("id:chat-devices").unwrap();
@@ -234,17 +234,14 @@ fn relay_address_from_invitation_is_not_displayed() {
 #[test]
 fn scanned_pairing_link_fills_the_fields_and_connects() {
     let link = invitation("ws://127.0.0.1:1/v2/ws");
-    let root = nsh_testing::windowed_root::<App>().url_schemes(["peno"]);
-    let mut app = Headless::start_with_link(EngineConfig::new(root), &link).unwrap();
+    let mut app = Headless::start_with_link(app_config(), &link).unwrap();
     app.wait_for("Disconnected. Check the desktop and relay, then use a new pairing code.")
         .unwrap();
 }
 
 #[test]
 fn invalid_pairing_link_leaves_the_pairing_form_visible() {
-    let root = nsh_testing::windowed_root::<App>().url_schemes(["peno"]);
-    let mut app =
-        Headless::start_with_link(EngineConfig::new(root), "peno://pair?v=2&host=host_01").unwrap();
+    let mut app = Headless::start_with_link(app_config(), "peno://pair?v=2&host=host_01").unwrap();
     app.wait_for("id:chat-invite").unwrap();
 }
 
@@ -263,7 +260,7 @@ fn my_desktops_labels_connection_type_as_official_or_custom() {
         }),
     ]);
     let storage = nsh_testing::MemoryStorage::new([("link_v2".to_owned(), stored)]);
-    let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>().url_schemes(["peno"]));
+    let mut config = app_config();
     config.storage = Some(storage);
     let mut app = Headless::start(config).unwrap();
     app.wait_for("id:chat-devices").unwrap();
@@ -294,8 +291,7 @@ fn direct_only_pairing_shows_lan_route_without_endpoint() {
         },
     })]);
     let storage = nsh_testing::MemoryStorage::new([("link_v2".to_owned(), stored)]);
-    let root = nsh_testing::windowed_root::<App>().url_schemes(["peno"]);
-    let mut config = EngineConfig::new(root);
+    let mut config = app_config();
     config.storage = Some(storage);
     let mut app = Headless::start(config).unwrap();
     app.wait_for("id:chat-devices").unwrap();
@@ -329,8 +325,7 @@ fn add_desktop_presents_modal_over_my_desktops_and_keeps_unpair_pinned() {
             .collect(),
     );
     let storage = nsh_testing::MemoryStorage::new([("link_v2".to_owned(), stored)]);
-    let root = nsh_testing::windowed_root::<App>().url_schemes(["peno"]);
-    let mut config = EngineConfig::new(root);
+    let mut config = app_config();
     config.storage = Some(storage);
     config.environment.os = Os::Ios;
     config.viewport =
@@ -415,8 +410,7 @@ fn in_app_scan_and_url_scheme_share_validated_pairing_flow() {
 
     // Unroutable loopback relay: scans validate + enter Connecting, then fail without crashing.
     let url = invitation("ws://127.0.0.1:9/v2/ws");
-    let root = nsh_testing::windowed_root::<App>().url_schemes(["peno"]);
-    let mut config = EngineConfig::new(root);
+    let mut config = app_config();
     config.environment.os = Os::Ios;
     config.environment.reduce_motion = true;
     config.viewport =
@@ -488,7 +482,7 @@ fn scan_from_add_desktop_sheet_and_large_type_layout_stay_usable() {
         "credentials": credentials("ws://127.0.0.1:1/v2/ws"),
     })]);
     let storage = nsh_testing::MemoryStorage::new([("link_v2".to_owned(), stored)]);
-    let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+    let mut config = app_config();
     config.storage = Some(storage);
     config.environment.os = Os::Ios;
     config.environment.reduce_motion = true;
@@ -515,7 +509,7 @@ fn scan_from_add_desktop_sheet_and_large_type_layout_stay_usable() {
     app.wait_for("id:add-invite").unwrap();
 
     // Narrow 320pt viewport with dark Chinese at 1.6x text stays scrollable and unclipped.
-    let mut narrow = EngineConfig::new(nsh_testing::windowed_root::<App>());
+    let mut narrow = app_config();
     narrow.environment.os = Os::Ios;
     narrow.environment.color_scheme = nsh_engine::ColorScheme::Dark;
     narrow.environment.locale = nsh_core::platform::Locale::parse("zh-CN").unwrap();
@@ -552,7 +546,7 @@ fn scan_from_add_desktop_sheet_and_large_type_layout_stay_usable() {
 
 #[test]
 fn pairing_form_shows_validity_hint_and_keeps_connect_reachable() {
-    let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+    let mut config = app_config();
     config.environment.locale = nsh_core::platform::Locale::parse("zh-CN").unwrap();
     config.environment.locale_settings.languages =
         nsh_core::platform::Languages::one(config.environment.locale);
@@ -585,7 +579,7 @@ fn pairing_form_shows_validity_hint_and_keeps_connect_reachable() {
 
 #[test]
 fn offline_pairing_prioritizes_scan_and_reveals_guide_on_demand() {
-    let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+    let mut config = app_config();
     config.environment.locale = nsh_core::platform::Locale::parse("zh-CN").unwrap();
     config.environment.locale_settings.languages =
         nsh_core::platform::Languages::one(config.environment.locale);
@@ -627,7 +621,7 @@ fn offline_pairing_prioritizes_scan_and_reveals_guide_on_demand() {
         "credentials": credentials("ws://127.0.0.1:1/v2/ws"),
     })]);
     let storage = nsh_testing::MemoryStorage::new([("link_v2".to_owned(), stored)]);
-    let mut cfg2 = EngineConfig::new(nsh_testing::windowed_root::<App>());
+    let mut cfg2 = app_config();
     cfg2.storage = Some(storage);
     cfg2.environment.locale = nsh_core::platform::Locale::parse("zh-CN").unwrap();
     cfg2.environment.locale_settings.languages =
@@ -674,7 +668,7 @@ fn cache_session_key(scope: &str, session: u64) -> String {
 fn seed_offline_cache(cache_root: &std::path::Path) {
     let scope = cache_scope_id("1:mobile_01:host_01");
     let desktop = cache_root
-        .join("default")
+        .join("app.peno.mobile")
         .join("offline-v1")
         .join("desktops")
         .join(&scope);
@@ -738,8 +732,7 @@ fn cold_start_restores_cached_directory_and_messages_offline() {
         "credentials": credentials("ws://127.0.0.1:1/v2/ws"),
     })]);
     let storage = nsh_testing::MemoryStorage::new([("link_v2".to_owned(), stored)]);
-    let root = nsh_testing::windowed_root::<App>().url_schemes(["peno"]);
-    let mut config = EngineConfig::new(root);
+    let mut config = app_config();
     config.storage = Some(storage);
     config.cache = CacheOptions::at(CacheLocation::Dir(cache.path().to_path_buf()));
     let mut app = Headless::start(config).unwrap();
@@ -751,5 +744,34 @@ fn cold_start_restores_cached_directory_and_messages_offline() {
     app.wait_for("Cached hello").unwrap();
     app.wait_for("Cached reply").unwrap();
     app.wait_for("id:chat-offline-messages").unwrap();
+    app.wait_for("id:chat-timeline").unwrap();
     app.wait_for("id:chat-input").unwrap();
+    app.back().unwrap();
+    app.wait_for("id:chat-sessions").unwrap();
+    app.wait_for("Cached session").unwrap();
+}
+
+#[test]
+fn cold_start_pairing_and_reconnect_render_without_js_errors() {
+    let _guard = capture_js_errors();
+
+    let mut app = Headless::start(app_config()).unwrap();
+    app.wait_for("id:chat-devices").unwrap();
+    app.wait_for("id:chat-connect").unwrap();
+    assert_no_js_errors();
+    drop(app);
+
+    let stored = devices(vec![serde_json::json!({
+        "id": 1,
+        "workspace": "Studio",
+        "credentials": credentials("ws://127.0.0.1:1/v2/ws"),
+    })]);
+    let mut config = app_config();
+    config.storage = Some(nsh_testing::MemoryStorage::new([(
+        "link_v2".to_owned(),
+        stored,
+    )]));
+    let mut app = Headless::start(config).unwrap();
+    app.wait_for("id:chat-forget").unwrap();
+    assert_no_js_errors();
 }

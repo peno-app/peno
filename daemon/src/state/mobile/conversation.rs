@@ -3,11 +3,10 @@
 use super::CAPABILITIES;
 use super::view::{controls, label, summary};
 
-use crate::agent::reducer::{NoticeTone as DesktopTone, ToolStatus as DesktopToolStatus};
+use crate::agent::reducer::NoticeTone as DesktopTone;
 use crate::state::{ItemData, SessionModel, Store, tool_action_text};
 use peno_link::app::{
-    Interaction, MAX_FRAME_BYTES, Message, NoticeTone, Problem, QueuedPrompt, ToolStatus, Update,
-    View,
+    Interaction, MAX_FRAME_BYTES, Message, NoticeTone, Problem, QueuedPrompt, Update, View,
 };
 
 // Fixed JSON fields, punctuation and the separator. Variable text is charged separately.
@@ -35,19 +34,6 @@ fn take_text(chars: impl Iterator<Item = char>, remaining: &mut usize) -> usize 
         size += ch.len_utf8();
     }
     size
-}
-
-impl From<DesktopToolStatus> for ToolStatus {
-    fn from(status: DesktopToolStatus) -> Self {
-        match status {
-            DesktopToolStatus::Running => Self::Running,
-            DesktopToolStatus::AwaitingPermission => Self::AwaitingPermission,
-            DesktopToolStatus::Denied => Self::Denied,
-            DesktopToolStatus::Done => Self::Done,
-            DesktopToolStatus::Failed => Self::Failed,
-            DesktopToolStatus::Interrupted => Self::Interrupted,
-        }
-    }
 }
 
 fn notice_tone(tone: DesktopTone) -> NoticeTone {

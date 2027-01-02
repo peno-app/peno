@@ -17,6 +17,8 @@ Environment variables:
   NSH_FAKE_CLAUDE_FIRST_DELAY  seconds to wait before the first turn output
   NSH_FAKE_CLAUDE_TOOL_RESULT_DELAY  seconds between a tool call and its image result
   NSH_FAKE_CLAUDE_OUTPUT_TOKENS  reported output tokens for a completed turn (default 500)
+  NSH_FAKE_CLAUDE_STREAM_CHARS  characters per text delta (default 2)
+  NSH_FAKE_CLAUDE_REPLY_WORDS  word count for a long streaming reply (default 0)
 """
 import json
 import os
@@ -103,7 +105,8 @@ def text_turn(text, slow=0.0):
     emit({"type": "message_start", "message": {"id": message_id, "model": MODEL}})
     emit({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}})
     # two characters per chunk to mimic a token stream
-    chunks = [text[i : i + 2] for i in range(0, len(text), 2)]
+    width = max(1, int(os.environ.get("NSH_FAKE_CLAUDE_STREAM_CHARS", "2") or "2"))
+    chunks = [text[i : i + width] for i in range(0, len(text), width)]
     # Use a fixed timeline: coalesced background timers on macOS can otherwise
     # add a full scheduling delay to every delta and outlast the turn timeout.
     next_delta = time.monotonic()
@@ -777,6 +780,9 @@ def main():
                 reply = "Here is the code:\n\n```rust\nfn main() {\n    println!(\"hi\");\n}\n```\n\nDone."
             else:
                 reply = "Hello, I'm fake claude." if "hello" in text.lower() else f"Received: {text}"
+            words = int(os.environ.get("NSH_FAKE_CLAUDE_REPLY_WORDS", "0") or "0")
+            if words > 0:
+                reply = "word " * words
             text_turn(reply, slow=slow if "slow" in text.lower() else 0.0)
         output_tokens = int(os.environ.get("NSH_FAKE_CLAUDE_OUTPUT_TOKENS", "500") or "500")
         send(

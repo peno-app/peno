@@ -484,6 +484,7 @@ impl Chat {
         if let Some(tx) = self.cancel.replace(None) {
             let _ = tx.send(());
         }
+        self.approval_code.set(String::new());
     }
 
     async fn finish_stopped(self, credentials: Option<&Credentials>) {

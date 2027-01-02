@@ -9,9 +9,7 @@ use std::sync::OnceLock;
 
 use serde_json::{Value, json};
 
-use super::events::{
-    AttachmentKind, EffortOption, EffortState, InputAttachment, ModelInfo, PermissionMode,
-};
+use super::events::{AttachmentKind, InputAttachment, ModelInfo, PermissionMode};
 use super::provider::{
     LoadedHistory, Provider, ProviderKind, QuestionAnswer, SessionAdapter, SteerMode,
     TitleInvocation,
@@ -289,21 +287,6 @@ impl Provider for PiProvider {
 
     fn efforts_request_line(&self) -> Option<String> {
         Some(efforts_request_line())
-    }
-
-    fn default_effort_state(&self) -> EffortState {
-        EffortState {
-            options: ["off", "minimal", "low", "medium", "high", "xhigh", "max"]
-                .into_iter()
-                .map(|id| EffortOption {
-                    id: id.to_owned(),
-                    label: id.to_owned(),
-                })
-                .collect(),
-            selected: None,
-            allow_default: false,
-            config_id: None,
-        }
     }
 
     fn title_invocation(

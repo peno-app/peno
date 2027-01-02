@@ -1,8 +1,5 @@
 //! DeepSeek Harness (dsh) provider (ACP) end-to-end tests.
-
-use nsh_app_peno::App;
 use nsh_core::prelude::*;
-use nsh_engine::EngineConfig;
 use nsh_testing::DialogAnswer;
 
 use super::super::support::*;
@@ -250,7 +247,7 @@ fn dsh_restored_session_resumes_with_acp_session_resume() {
         unsafe {
             std::env::set_var("NSH_FAKE_ACP_LOG", log);
         }
-        let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+        let mut config = app_config();
         config.viewport = Size {
             width: px(1180.0),
             height: px(780.0),
@@ -277,12 +274,14 @@ fn dsh_restored_session_resumes_with_acp_session_resume() {
     assert!(state.contains("\"provider\": \"dsh\""), "{state}");
 
     {
-        peno_daemon::local::shutdown_blocking(&data_dir);
+        stop_daemon(&data_dir);
         let mut app = start(&log2);
         app.wait_for("Hello").unwrap();
         app.wait_for("Hello, I'm fake dsh.").unwrap();
         app.type_text(input_selector(), "hello again").unwrap();
         app.submit(input_selector()).unwrap();
+        // Restored history already contains one reply; wait for the new turn
+        // itself before reading the ACP log.
         app.wait_until(
             "restored dsh history and new reply",
             std::time::Duration::from_secs(5),
@@ -292,7 +291,7 @@ fn dsh_restored_session_resumes_with_acp_session_resume() {
                     .iter()
                     .filter(|text| text.contains("Hello, I'm fake dsh."))
                     .count()
-                    >= 1
+                    >= 2
             },
         )
         .unwrap();

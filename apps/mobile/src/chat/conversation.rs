@@ -1,10 +1,18 @@
 use super::*;
-use crate::ui::{ICON_SHIELD_CHECK, feedback_ms as feedback, loading, process::chat_button};
+#[cfg(test)]
+use crate::ui::feedback_ms as feedback;
+#[cfg(test)]
+use crate::ui::loading;
+#[cfg(test)]
+use crate::ui::{ICON_SHIELD_CHECK, process::chat_button};
 
-const CLOCK: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 6v6l4 2"/></svg>"#;
-const EYE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12Q12-4 22 12 12 28 2 12ZM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0"/></svg>"#;
+#[cfg(test)]
+const CLOCK: &str = nsh_icon_lucide::Lucide::Clock.data_uri();
+#[cfg(test)]
+const EYE: &str = nsh_icon_lucide::Lucide::Eye.data_uri();
 
 impl Chat {
+    #[cfg(test)]
     fn decision_button(self, decision: Decision) -> impl IntoElement {
         let (id, label, fill, ink) = match decision {
             Decision::AllowOnce => (
@@ -47,6 +55,7 @@ impl Chat {
             )
     }
 
+    #[cfg(test)]
     fn approval_panel(self) -> impl IntoElement {
         when(
             move || self.interaction.with(Option::is_some),
@@ -124,6 +133,7 @@ impl Chat {
         )
     }
 
+    #[cfg(test)]
     fn queued_action_button(
         self,
         id: String,
@@ -149,6 +159,7 @@ impl Chat {
             )
     }
 
+    #[cfg(test)]
     fn queued_panel(self) -> impl IntoElement {
         let manage = move || self.capabilities.with(|c| c.queue_actions);
         when(
@@ -333,6 +344,7 @@ impl Chat {
         )
     }
 
+    #[cfg(test)]
     fn read_only_panel(self) -> impl IntoElement {
         view()
             .test_id("chat-read-only")
@@ -362,6 +374,7 @@ impl Chat {
             )
     }
 
+    #[cfg(test)]
     fn permission_panel(self) -> impl IntoElement {
         let notice = computed(move || {
             self.controls.with(|c| {
@@ -408,23 +421,23 @@ impl Chat {
         )
     }
 
-    fn writable(self) -> bool {
+    pub(super) fn writable(self) -> bool {
         self.current
             .with(|s| s.as_ref().is_some_and(|s| s.writable))
     }
 
-    fn running(self) -> bool {
+    pub(super) fn running(self) -> bool {
         self.current.with(|s| {
             s.as_ref()
                 .is_some_and(|s| matches!(s.status, Status::Running | Status::Approval))
         })
     }
 
-    fn waiting_files(self) -> bool {
+    pub(super) fn waiting_files(self) -> bool {
         !self.attachments.with(Vec::is_empty) && self.running()
     }
 
-    fn show_turn_waiting(self) -> bool {
+    pub(super) fn show_turn_waiting(self) -> bool {
         self.sending.get()
             || (self
                 .current
@@ -439,13 +452,14 @@ impl Chat {
                 }))
     }
 
-    fn loading_conversation(self) -> bool {
+    pub(super) fn loading_conversation(self) -> bool {
         self.current.with(|s| {
             s.as_ref()
                 .is_some_and(|s| s.status == Status::Loading || s.title.is_empty())
         }) && self.messages.with(Vec::is_empty)
     }
 
+    #[cfg(test)]
     fn empty_conversation(self) -> impl IntoElement {
         when(
             move || self.loading_conversation(),
@@ -507,7 +521,8 @@ impl Chat {
         })
     }
 
-    fn timeline(self) -> impl IntoElement {
+    #[cfg(test)]
+    pub(super) fn timeline(self) -> impl IntoElement {
         list(
             move || self.timeline_rows.with(Vec::len),
             move |at| {
@@ -591,6 +606,7 @@ impl Chat {
         .empty(self.empty_conversation())
     }
 
+    #[cfg(test)]
     fn draft_input(self, picker: skills::Picker) -> impl IntoElement {
         input()
             .test_id("chat-input")
@@ -611,7 +627,6 @@ impl Chat {
             .value(move || self.draft.get())
             .auto_capitalize(AutoCapitalize::None)
             .auto_correct(false)
-            .element_ref(&picker.input)
             .on_focus(move || picker.focused.set(true))
             .on_blur(move || picker.focused.set(false))
             .on_change(move |s: &str| {
@@ -664,6 +679,7 @@ impl Chat {
             .line_height(px(23.))
     }
 
+    #[cfg(test)]
     fn composer_tools(self) -> impl IntoElement {
         let attach = move || self.capabilities.with(|c| c.attachments);
         when(
@@ -692,6 +708,7 @@ impl Chat {
         )
     }
 
+    #[cfg(test)]
     fn composer_action(self) -> impl IntoElement {
         let empty = move || {
             self.draft.with(|s| s.trim().is_empty()) && self.attachments.with(Vec::is_empty)
@@ -799,10 +816,8 @@ impl Chat {
         )
     }
 
-    fn composer(self) -> impl IntoElement {
-        let picker = skills::Picker::new(self);
-        self.voice_input_ref.replace(Some(picker.input));
-        self.voice.input_ref.replace(Some(picker.input));
+    #[cfg(test)]
+    pub(super) fn composer(self, picker: skills::Picker) -> impl IntoElement {
         let active = self.voice.active;
         view().w_full().gap_3().child(picker.panel()).child(
             view()
@@ -857,6 +872,7 @@ impl Chat {
         )
     }
 
+    #[cfg(test)]
     fn file_status(self) -> impl IntoElement {
         when(
             move || {
@@ -885,7 +901,8 @@ impl Chat {
         )
     }
 
-    fn notices(self) -> impl IntoElement {
+    #[cfg(test)]
+    pub(super) fn notices(self) -> impl IntoElement {
         // An unbounded approval command or queue must not push the editable field off screen.
         scroll()
             .test_id("chat-notices")
@@ -927,6 +944,37 @@ impl Chat {
             )
     }
 
+    #[cfg(test)]
+    pub(super) fn attachment_sheet_host(self) -> impl IntoElement {
+        crate::ui::sheet::surface()
+            .open(move || Some(self.attach_sheet_open.get()))
+            .on_open_change(move |event: &SheetEvent| {
+                if let SheetEvent::OpenChange(open, _) = event {
+                    self.attach_sheet_open.set(*open);
+                }
+            })
+            .on_close(move || self.open_pending_picker())
+            .accessibility_label(tr("Add an attachment", "添加附件"))
+            .child(self.attachment_sheet())
+    }
+
+    #[cfg(test)]
+    pub(super) fn options_sheet_host(self) -> impl IntoElement {
+        crate::ui::sheet::surface()
+            .open(move || Some(self.sheet_open.get()))
+            .on_open_change(move |event: &SheetEvent| {
+                if let SheetEvent::OpenChange(open, _) = event {
+                    self.sheet_open.set(*open);
+                    if !*open {
+                        self.options_page.set(OptionsPage::Home);
+                    }
+                }
+            })
+            .accessibility_label(tr("Chat options", "聊天选项"))
+            .child(self.session_sheet())
+    }
+
+    #[cfg(test)]
     pub(super) fn conversation(self) -> impl IntoElement {
         view()
             .w_full()
@@ -973,34 +1021,13 @@ impl Chat {
                     .px(px(14.))
                     .gap_3()
                     .child(self.notices())
-                    .child(when(move || self.writable(), move || self.composer())),
+                    .child(when(
+                        move || self.writable(),
+                        move || self.composer(self.picker()),
+                    )),
             )
-            .child(
-                crate::ui::sheet::surface()
-                    .open(move || Some(self.attach_sheet_open.get()))
-                    .on_open_change(move |event: &SheetEvent| {
-                        if let SheetEvent::OpenChange(open, _) = event {
-                            self.attach_sheet_open.set(*open);
-                        }
-                    })
-                    .on_close(move || self.open_pending_picker())
-                    .accessibility_label(tr("Add an attachment", "添加附件"))
-                    .child(self.attachment_sheet()),
-            )
-            .child(
-                crate::ui::sheet::surface()
-                    .open(move || Some(self.sheet_open.get()))
-                    .on_open_change(move |event: &SheetEvent| {
-                        if let SheetEvent::OpenChange(open, _) = event {
-                            self.sheet_open.set(*open);
-                            if !*open {
-                                self.options_page.set(OptionsPage::Home);
-                            }
-                        }
-                    })
-                    .accessibility_label(tr("Chat options", "聊天选项"))
-                    .child(self.session_sheet()),
-            )
+            .child(self.attachment_sheet_host())
+            .child(self.options_sheet_host())
     }
 }
 

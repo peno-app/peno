@@ -1,8 +1,14 @@
 //! Compact Home quota meters and flat, scrollable usage details.
+#[cfg(test)]
 use super::*;
+#[cfg(test)]
+use crate::chat::usage::Reading;
+#[cfg(test)]
 use nsh_base::progress;
+#[cfg(test)]
 use probe::app::QuotaStatus;
 
+#[cfg(test)]
 pub(crate) fn provider_icon(
     source: impl Fn() -> Option<ImageSrc> + 'static,
     name: &str,
@@ -27,6 +33,7 @@ pub(crate) fn provider_icon(
 
 /// Only complete percentage windows are drawn. Missing measurements and balances
 /// are not zero usage. Progress exposes its exact value without a width tween.
+#[cfg(test)]
 pub(crate) fn usage_bar(value: u8, compact: bool, label: String) -> impl IntoElement {
     let tone = match value {
         90.. => RED,
@@ -53,12 +60,7 @@ pub(crate) fn usage_bar(value: u8, compact: bool, label: String) -> impl IntoEle
         .indicator_style(move |s| s.h_full().rounded_full().bg(tone))
 }
 
-#[derive(Clone, PartialEq)]
-pub(crate) enum Reading {
-    Percent(u8),
-    Balance(String),
-}
-
+#[cfg(test)]
 pub(crate) fn usage_chip(
     id: &str,
     label: impl Fn() -> String + 'static,
@@ -145,6 +147,7 @@ pub(crate) fn usage_chip(
         )))
 }
 
+#[cfg(test)]
 pub(crate) fn refresh_all(
     busy: impl Fn() -> bool + Copy + 'static,
     pending: Signal<bool>,
@@ -158,6 +161,7 @@ pub(crate) fn refresh_all(
         .child(when(busy, || link_progress(20.)).otherwise(|| icon(ICON_RETRY, 20., MUTED)))
 }
 
+#[cfg(test)]
 pub(crate) fn refresh_provider(
     provider: &str,
     status: impl Fn() -> QuotaStatus + Copy + 'static,

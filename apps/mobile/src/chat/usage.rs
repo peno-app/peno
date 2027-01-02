@@ -1,43 +1,49 @@
 //! Compact Home usage meters and per-provider details. Quota updates never replace the directory.
 use super::*;
-use crate::ui::usage as ui;
 use probe::app::{ProviderQuota, QuotaError, QuotaStatus, QuotaWindow};
 
 /// Mirror the daemon's 20s refresh timeout with a 2s grace window for its timeout push.
 const USAGE_LOADING_TIMEOUT: Duration = Duration::from_secs(22);
 
-fn now_ms() -> u64 {
+pub(super) fn now_ms() -> u64 {
     chrono::Utc::now().timestamp_millis().max(0) as u64
 }
 
-fn percent(window: &QuotaWindow) -> Option<u8> {
+pub(super) fn percent(window: &QuotaWindow) -> Option<u8> {
     window
         .used_percent
         .filter(|v| v.is_finite())
         .map(|v| v.round().clamp(0., 100.) as u8)
 }
 
-fn window_amount(window: &QuotaWindow) -> Option<String> {
+pub(super) fn window_amount(window: &QuotaWindow) -> Option<String> {
     window
         .remaining
         .map(|remaining| i18n::usage_amount(remaining, window.limit, window.unit.as_deref()))
 }
 
 /// Prefer the most constrained window, falling back to a balance for metered plans.
-fn chip_reading(quota: &ProviderQuota) -> Option<ui::Reading> {
+pub(super) fn chip_reading(quota: &ProviderQuota) -> Option<Reading> {
     quota
         .windows
         .iter()
         .filter_map(percent)
         .max()
-        .map(ui::Reading::Percent)
+        .map(Reading::Percent)
         .or_else(|| {
             quota
                 .windows
                 .iter()
                 .find_map(window_amount)
-                .map(ui::Reading::Balance)
+                .map(Reading::Balance)
         })
+}
+
+/// The most constrained percentage window, or a balance for metered plans.
+#[derive(Clone, PartialEq)]
+pub(crate) enum Reading {
+    Percent(u8),
+    Balance(String),
 }
 
 /// The daemon owns account discovery. The session picker lists launchable CLIs,
@@ -79,6 +85,7 @@ impl Chat {
             }
         });
         self.quotas.set(quotas);
+        self.usage_clock.set(now_ms());
         self.sync_usage_timeout();
     }
 
@@ -115,7 +122,7 @@ impl Chat {
         });
     }
 
-    fn refresh_quotas(self, provider: Option<String>) {
+    pub(super) fn refresh_quotas(self, provider: Option<String>) {
         if self.pending.get_untracked() {
             return;
         }
@@ -132,6 +139,7 @@ impl Chat {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn usage_carousel(self) -> impl IntoElement {
         let refreshing = move || {
             self.visible_quotas
@@ -158,19 +166,17 @@ impl Chat {
                                 peno_provider_icons::svg(&provider).map(ImageSrc::svg_markup);
                             let source = move || icon.clone();
                             let reading = computed(move || row.with(chip_reading));
-                            ui::usage_chip(
+                            crate::ui::usage::usage_chip(
                                 &format!("usage-chip-{provider}"),
                                 move || {
                                     row.with(|q| {
                                         let name = i18n::provider_display_name(&q.provider);
                                         let mut parts = vec![name.clone()];
                                         match reading.get() {
-                                            Some(ui::Reading::Percent(pct)) => {
+                                            Some(Reading::Percent(pct)) => {
                                                 parts.push(i18n::usage_percent_text(pct));
                                             }
-                                            Some(ui::Reading::Balance(amount)) => {
-                                                parts.push(amount)
-                                            }
+                                            Some(Reading::Balance(amount)) => parts.push(amount),
                                             None => {}
                                         }
                                         match q.status {
@@ -197,12 +203,15 @@ impl Chat {
                         },
                     ))
                     // Keep refresh-all reachable beyond the last provider without taking a meter slot.
-                    .child(ui::refresh_all(refreshing, self.pending, move || {
-                        self.refresh_quotas(None)
-                    })),
+                    .child(crate::ui::usage::refresh_all(
+                        refreshing,
+                        self.pending,
+                        move || self.refresh_quotas(None),
+                    )),
             )
     }
 
+    #[cfg(test)]
     pub(super) fn usage_detail_sheet(self) -> impl IntoElement {
         crate::ui::sheet::surface()
             .open(move || self.usage_sheet.with(|s| Some(s.is_some())))
@@ -218,6 +227,7 @@ impl Chat {
             ))
     }
 
+    #[cfg(test)]
     fn usage_detail_content(self) -> impl IntoElement {
         let clock = signal(now_ms());
         set_interval(Duration::from_secs(30), move || clock.set(now_ms()));
@@ -251,6 +261,7 @@ impl Chat {
             ))
     }
 
+    #[cfg(test)]
     fn provider_details(
         self,
         quota: ReadSignal<ProviderQuota>,
@@ -284,7 +295,7 @@ impl Chat {
             .flex_row()
             .items_center()
             .gap_3()
-            .child(ui::provider_icon(source, &name, 34.))
+            .child(crate::ui::usage::provider_icon(source, &name, 34.))
             .child(
                 view()
                     .flex_1()
@@ -379,7 +390,7 @@ impl Chat {
                     .min_h_0()
                     .child(windows),
             )
-            .child(ui::refresh_provider(
+            .child(crate::ui::usage::refresh_provider(
                 &provider,
                 status,
                 self.pending,
@@ -388,6 +399,7 @@ impl Chat {
     }
 }
 
+#[cfg(test)]
 fn window_row(
     id: &str,
     row: ReadSignal<QuotaWindow>,
@@ -433,7 +445,7 @@ fn window_row(
         )
         .child(dynamic(move || {
             value().map(|v| {
-                ui::usage_bar(
+                crate::ui::usage::usage_bar(
                     v,
                     false,
                     format!("{}: {}", label(), i18n::usage_percent_text(v)),

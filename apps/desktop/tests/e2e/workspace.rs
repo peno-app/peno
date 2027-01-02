@@ -1,16 +1,14 @@
 //! Workspace icons, restored history and session switching end-to-end tests.
 
 use super::support::*;
-use nsh_app_peno::App;
 use nsh_core::prelude::*;
-use nsh_engine::EngineConfig;
 use nsh_testing::DialogAnswer;
 
 #[test]
 fn can_open_another_folder_after_rescanning_agents_with_a_draft() -> Result<(), String> {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let (mut app, project, _) =
-        start_app_direct("rescan-folder", Some(nsh_core::platform::Os::MacOs));
+        start_app_with_os("rescan-folder", Some(nsh_core::platform::Os::MacOs));
     app.wait_for("id:welcome-open-folder")?;
     app.press("id:welcome-open-folder")?;
     app.wait_for(input_selector())?;
@@ -82,7 +80,7 @@ fn workspace_builtin_icon_persists_across_restarts() {
         std::env::remove_var("NSH_FAKE_CODEX_LOG");
     }
     let start = || {
-        let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+        let mut config = app_config();
         config.viewport = Size {
             width: px(1180.0),
             height: px(780.0),
@@ -160,7 +158,7 @@ fn workspace_icon_uploads_a_local_image() {
         std::env::remove_var("NSH_FAKE_PI_LOG");
         std::env::remove_var("NSH_FAKE_CODEX_LOG");
     }
-    let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+    let mut config = app_config();
     config.viewport = Size {
         width: px(1180.0),
         height: px(780.0),
@@ -253,7 +251,7 @@ fn restored_history_loads_in_background() {
         std::env::remove_var("NSH_FAKE_CODEX_LOG");
         std::env::remove_var("NSH_FAKE_PI_LOG");
     }
-    let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+    let mut config = app_config();
     config.viewport = Size {
         width: px(1180.0),
         height: px(780.0),
@@ -281,7 +279,7 @@ fn restored_history_loads_in_background() {
         "context usage saved: {saved}"
     );
     drop(app);
-    peno_daemon::local::shutdown_blocking(&data_dir);
+    stop_daemon(&data_dir);
 
     // The persisted context usage restores even when the transcript has no
     // token_count event (older rollouts).
@@ -296,7 +294,7 @@ fn restored_history_loads_in_background() {
     ]
     .join("\n");
     std::fs::write(&rollout_path, plain).unwrap();
-    let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+    let mut config = app_config();
     config.viewport = Size {
         width: px(1180.0),
         height: px(780.0),
@@ -382,7 +380,7 @@ fn switching_sessions_opens_transcript_at_latest_without_animated_scroll() {
         std::env::remove_var("NSH_FAKE_ACP_LOG");
         std::env::set_var("CODEX_HOME", &codex_home);
     }
-    let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+    let mut config = app_config();
     config.viewport = Size {
         width: px(1180.0),
         height: px(780.0),
@@ -453,7 +451,7 @@ fn workspace_delete_confirms_removes_from_sidebar_and_keeps_folder() {
         std::env::remove_var("NSH_FAKE_ACP_LOG");
     }
     let start = || {
-        let mut config = EngineConfig::new(nsh_testing::windowed_root::<App>());
+        let mut config = app_config();
         config.viewport = Size {
             width: px(1180.0),
             height: px(780.0),

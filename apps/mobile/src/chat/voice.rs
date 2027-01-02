@@ -1,6 +1,6 @@
 //! Voice input (dictation) into the message composer, built on `nsh-extra`'s
-//! `speech` module. The native input remains mounted between a recording
-//! status and the two actions throughout dictation.
+//! `speech` module. The TSX composer renders the recording status and actions
+//! from `Composer.state()`; this module owns dictation state and transcript insertion.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -10,9 +10,11 @@ use peno_chat_presentation::speech::{SpeechInsertSession, byte_index_from_utf16,
 
 use super::*;
 
-pub(crate) const ICON_MIC: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v5M8 22h8"/></svg>"#;
+#[cfg(test)]
+pub(crate) const ICON_MIC: &str = nsh_icon_lucide::Lucide::Mic.data_uri();
 
 impl Chat {
+    #[cfg(test)]
     pub(super) fn voice_notice(self) -> impl IntoElement {
         when(
             move || self.voice.notice.get().is_some(),
@@ -68,6 +70,7 @@ impl Chat {
         )
     }
 
+    #[cfg(test)]
     pub(super) fn recording_status(self) -> impl IntoElement {
         when(self.voice.active, move || {
             view()
@@ -124,6 +127,7 @@ impl Chat {
         })
     }
 
+    #[cfg(test)]
     pub(super) fn recording_actions(self) -> impl IntoElement {
         when(self.voice.active, move || {
             view()
@@ -174,7 +178,14 @@ pub(crate) struct VoiceInput {
     pub active: Signal<bool>,
     pub listening: Signal<bool>,
     pub transcript: Signal<String>,
-    pub input_ref: Stored<Option<ElementRef>>,
+    /// Incremented when the composer input should blur (TSX watches it).
+    pub blur_generation: Signal<u64>,
+    /// Incremented when the composer input should focus at `focus_caret`.
+    pub focus_generation: Signal<u64>,
+    pub focus_caret: Signal<Option<u32>>,
+    /// Incremented when the composer input should set its caret at `selection_caret`.
+    pub selection_generation: Signal<u64>,
+    pub selection_caret: Signal<Option<u32>>,
     pub notice: Signal<Option<String>>,
     pub permission_denied: Signal<bool>,
     prompting: Signal<bool>,
@@ -194,7 +205,11 @@ impl VoiceInput {
             active: signal(false),
             listening: signal(false),
             transcript: signal(String::new()),
-            input_ref: stored(None),
+            blur_generation: signal(0),
+            focus_generation: signal(0),
+            focus_caret: signal(None),
+            selection_generation: signal(0),
+            selection_caret: signal(None),
             notice: signal(None),
             permission_denied: signal(false),
             prompting: signal(false),
@@ -304,9 +319,7 @@ impl VoiceInput {
                                     if denied {
                                         // Dismiss the software keyboard so the
                                         // alert and any inline banner are unobstructed.
-                                        if let Some(input) = self.input_ref.with(|slot| *slot) {
-                                            input.blur();
-                                        }
+                                        self.blur_generation.update(|g| *g += 1);
                                         dismiss_keyboard();
                                         self.prompt_open_settings();
                                     }

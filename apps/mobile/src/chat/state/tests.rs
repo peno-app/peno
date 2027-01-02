@@ -4,7 +4,7 @@ use nsh_testing::Headless;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 // Bump together with view_reset_fields! when adding resettable view state.
-const EXPECTED_VIEW_RESET_FIELD_COUNT: usize = 43;
+const EXPECTED_VIEW_RESET_FIELD_COUNT: usize = 44;
 
 static RESET_TEST_OUTCOME: std::sync::Mutex<Option<Result<(), String>>> =
     std::sync::Mutex::new(None);
@@ -324,6 +324,7 @@ fn reset_view_restores_declared_view_defaults() {
             "steer_interrupts",
             "controls",
             "sheet_open",
+            "header_menu_open",
             "attach_sheet_open",
             "pending_open",
             "opening_new",

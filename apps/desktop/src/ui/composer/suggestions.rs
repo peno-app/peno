@@ -1,7 +1,7 @@
 use super::*;
 
 #[derive(Clone)]
-pub(super) enum Suggestion {
+pub(crate) enum Suggestion {
     Mention(String),
     Command {
         name: String,
@@ -15,14 +15,14 @@ pub(super) enum Suggestion {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum SuggestionGroup {
+pub(crate) enum SuggestionGroup {
     Local,
     Agent,
     Skill,
 }
 
 impl SuggestionGroup {
-    fn key(self) -> &'static str {
+    pub(crate) fn key(self) -> &'static str {
         match self {
             SuggestionGroup::Local => "local",
             SuggestionGroup::Agent => "agent",
@@ -30,7 +30,7 @@ impl SuggestionGroup {
         }
     }
 
-    fn label(self) -> (&'static str, &'static str) {
+    pub(crate) fn label(self) -> (&'static str, &'static str) {
         match self {
             SuggestionGroup::Local => ("Local", "本地"),
             SuggestionGroup::Agent => ("Agent", "智能体"),
@@ -39,29 +39,8 @@ impl SuggestionGroup {
     }
 }
 
-pub(super) const SUGGESTION_GROUP_HEIGHT: f32 = 20.0;
-
-pub(super) fn suggestion_group_heading(
-    group: SuggestionGroup,
-    prefix: &'static str,
-) -> impl IntoElement {
-    let (label_en, label_zh) = group.label();
-    let label = tr(label_en, label_zh);
-    view()
-        .test_id(&format!("{prefix}-group-{}", group.key()))
-        .h(px(SUGGESTION_GROUP_HEIGHT))
-        .items_center()
-        .px(px(8.0))
-        .child(
-            text(label)
-                .text_size(px(10.5))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(move || theme().muted_foreground),
-        )
-}
-
 impl Suggestion {
-    pub(super) fn group(&self) -> Option<SuggestionGroup> {
+    pub(crate) fn group(&self) -> Option<SuggestionGroup> {
         match self {
             Suggestion::Mention(_) => None,
             Suggestion::Command { local: true, .. } => Some(SuggestionGroup::Local),
@@ -70,14 +49,14 @@ impl Suggestion {
         }
     }
 
-    pub(super) fn name(&self) -> Option<&str> {
+    pub(crate) fn name(&self) -> Option<&str> {
         match self {
             Suggestion::Mention(_) => None,
             Suggestion::Command { name, .. } | Suggestion::Skill { name, .. } => Some(name),
         }
     }
 
-    pub(super) fn replacement(&self, provider: ProviderKind) -> String {
+    pub(crate) fn replacement(&self, provider: ProviderKind) -> String {
         match self {
             Suggestion::Mention(path) => format!("{} ", draft_model::format_mention(path)),
             Suggestion::Command { name, .. } => format!("/{name} "),
@@ -88,14 +67,14 @@ impl Suggestion {
     }
 }
 
-pub(super) const COMMAND_RESULT_LIMIT: usize = 12;
-pub(super) const SKILL_RESULT_LIMIT: usize = 30;
+pub(crate) const COMMAND_RESULT_LIMIT: usize = 12;
+pub(crate) const SKILL_RESULT_LIMIT: usize = 30;
 
 fn composer_catalog(store: Store, session: SessionModel) -> skills::Catalog {
     composer_catalog_impl(store, session, true)
 }
 
-pub(super) fn composer_catalog_snapshot(store: Store, session: SessionModel) -> skills::Catalog {
+pub(crate) fn composer_catalog_snapshot(store: Store, session: SessionModel) -> skills::Catalog {
     composer_catalog_impl(store, session, false)
 }
 
@@ -121,7 +100,7 @@ fn composer_catalog_impl(
     skills::build_catalog(provider, &reported, &scanned)
 }
 
-pub(super) fn command_suggestions(
+pub(crate) fn command_suggestions(
     store: Store,
     session: SessionModel,
     query: &str,
@@ -165,7 +144,7 @@ pub(super) fn command_suggestions(
     items
 }
 
-pub(super) fn skill_suggestions(
+pub(crate) fn skill_suggestions(
     store: Store,
     session: SessionModel,
     query: &str,
@@ -216,7 +195,7 @@ pub(super) fn skill_suggestions(
         .collect()
 }
 
-pub(super) fn suggestion_items(
+pub(crate) fn suggestion_items(
     store: Store,
     session: SessionModel,
     trigger: &Trigger,
@@ -275,7 +254,6 @@ fn apply_suggestion(
     trigger: &Trigger,
     replacement: &str,
     picked_skill: Option<&str>,
-    input_ref: ElementRef,
 ) {
     let draft = draft_sig.get();
     let (text, caret) = draft_model::apply_trigger(&draft.text, trigger, replacement);
@@ -289,34 +267,25 @@ fn apply_suggestion(
             None => previous.filter(|token| token == &leading),
         };
     });
-    input_ref.set_selection(caret, caret);
-    input_ref.focus();
+    crate::bridge::store().request_composer_focus(caret);
 }
 
-pub(super) fn apply_selected_suggestion(
+pub(crate) fn apply_selected_suggestion(
     draft_sig: Signal<ComposerDraft>,
     provider: ProviderKind,
     selected: &Suggestion,
     trigger: &Trigger,
-    input_ref: ElementRef,
 ) {
     let draft = draft_sig.get();
     let replacement = selected.replacement(provider);
     let picked = picked_skill_token(selected, provider, &draft.text, trigger);
-    apply_suggestion(
-        draft_sig,
-        trigger,
-        &replacement,
-        picked.as_deref(),
-        input_ref,
-    );
+    apply_suggestion(draft_sig, trigger, &replacement, picked.as_deref());
 }
 
-pub(super) fn apply_add_suggestion(
+pub(crate) fn apply_add_suggestion(
     draft_sig: Signal<ComposerDraft>,
     provider: ProviderKind,
     selected: &Suggestion,
-    input_ref: ElementRef,
 ) {
     if matches!(selected, Suggestion::Mention(_)) {
         return;
@@ -333,6 +302,5 @@ pub(super) fn apply_add_suggestion(
         draft.caret = caret;
         draft.picked_skill = picked;
     });
-    input_ref.set_selection(caret, caret);
-    input_ref.focus();
+    crate::bridge::store().request_composer_focus(caret);
 }
