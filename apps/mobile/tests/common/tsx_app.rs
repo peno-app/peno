@@ -6,6 +6,10 @@
 //! `arbitrary_precision` for the whole test build and changes how daemon
 //! frames deserialize.
 
+// Each integration test compiles this shared module into its own binary, and
+// not every binary exercises the JS-error capture helpers.
+#![allow(dead_code)]
+
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard, Once, OnceLock};
 

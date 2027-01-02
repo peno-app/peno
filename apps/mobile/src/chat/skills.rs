@@ -162,7 +162,9 @@ impl Picker {
             spawn(async move {
                 if chat.pending.get_untracked()
                     || !chat.error.with_untracked(String::is_empty)
-                    || !chat.skills.with_untracked(|c| !c.complete && c.items.len() == offset)
+                    || !chat
+                        .skills
+                        .with_untracked(|c| !c.complete && c.items.len() == offset)
                     || chat.current.with_untracked(|s| s.as_ref().map(|s| s.id)) != Some(session)
                 {
                     return;
