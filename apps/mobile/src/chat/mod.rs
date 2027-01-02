@@ -518,6 +518,7 @@ impl Chat {
         self.scan.close();
     }
 
+    #[cfg(test)]
     pub(super) fn scan_overlay(self) -> impl IntoElement {
         self.scan.sheet()
     }

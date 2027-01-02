@@ -17,6 +17,7 @@ mod home;
 mod notices;
 mod pairing;
 mod progress;
+mod scan;
 mod sheets;
 mod timeline;
 mod usage;
@@ -160,10 +161,10 @@ impl MobileShell {
     }
 }
 
-/// The Rust scanner sheet, mounted above the TSX navigation stack.
+/// The native QR scanner viewfinder, mounted inside the TSX scanner sheet.
 #[component]
-pub fn ScanHost() -> impl IntoElement {
-    chat().scan_overlay()
+pub fn ScanCamera() -> impl IntoElement {
+    chat().scan.viewport()
 }
 
 /// Registers the TSX-facing modules and native hosts.
@@ -179,12 +180,13 @@ pub(crate) fn register(registry: &mut Registry) {
         .register::<home::HomeEmptyIllustration>()
         .register::<pairing::PairingArt>()
         .register::<pairing::PairingGuide>()
-        .register::<ScanHost>();
+        .register::<ScanCamera>();
     conversation::register(registry);
     header::register(registry);
     composer::register(registry);
     timeline::register(registry);
     notices::register(registry);
     sheets::register(registry);
+    scan::register(registry);
     workspace_settings::register(registry);
 }

@@ -1,7 +1,8 @@
 import { effect } from "nsh";
 import { NavPage, NavStack, createNavStack } from "nsh/base";
 import { Window } from "nsh/desktop";
-import { MobileShell, ScanHost, Shell, type ShellState } from "peno-mobile/native";
+import { MobileShell, Shell, type ShellState } from "peno-mobile/native";
+import { ScanSheet } from "./ScanSheet";
 import {
   ConversationHeaderRight,
   ConversationHeaderTitle,
@@ -78,7 +79,7 @@ export function AppShell() {
         }}
       </NavStack>
       <Shell />
-      <ScanHost />
+      <ScanSheet />
     </Window>
   );
 }

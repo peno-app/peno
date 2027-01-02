@@ -34,6 +34,7 @@ pub(crate) const ICON_COPY_LOG: &str = stroke_icon!(
 #[cfg(test)]
 pub(crate) const ICON_UNPAIR: &str =
     stroke_icon!("M3 3l18 18M6 12l-2 2a4 4 0 1 0 6 6l2-2M12 6l2-2a4 4 0 1 1 6 6l-2 2");
+#[cfg(test)]
 pub(crate) const ICON_SETTINGS: &str = stroke_icon!(
     "m9.5 3 .7-1h3.6l.7 2 2 .9 2-.7 2.2 2.3-.6 2 1 2 1 .4v3.2l-1.8.7-.9 2 .5 2-2.4 2-2-.7-2 .9-.5 1H10l-.7-1.7-2-.9-2 .5-2.1-2.3.6-2-.9-2-1-.5V10l1.9-.8.9-1.9-.5-2 2.4-2 2 .6Z M15.5 12a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0"
 );
@@ -58,6 +59,7 @@ pub(crate) const ICON_LOCK: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" vi
 pub(crate) const ICON_CHECK: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>"#;
 pub(crate) const ICON_SPARK: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.4 6.6L21 12l-6.6 2.4L12 21l-2.4-6.6L3 12l6.6-2.4z"/></svg>"#;
 pub(crate) const ICON_WARNING: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 9v4m0 4h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/></svg>"#;
+#[cfg(test)]
 pub(crate) const ICON_IMAGE_PICK: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>"#;
 #[cfg(test)]
 pub(crate) const ICON_EDIT: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>"#;
@@ -135,6 +137,7 @@ pub(crate) fn header_icon_control(id: &str) -> nsh_base::ButtonElement {
 }
 
 #[derive(Clone, Copy, PartialEq)]
+#[cfg(test)]
 pub(crate) enum ActionStyle {
     #[cfg(test)]
     Primary,
@@ -149,6 +152,7 @@ pub(crate) enum ActionStyle {
     InverseGhost,
 }
 
+#[cfg(test)]
 impl ActionStyle {
     fn colors(self) -> (AdaptiveColor, AdaptiveColor) {
         match self {
@@ -168,6 +172,7 @@ impl ActionStyle {
 }
 
 /// Full-width mobile commands. A wrapping label can grow past the minimum target height.
+#[cfg(test)]
 pub(crate) fn action_button(
     id: &str,
     label: impl Fn() -> &'static str + 'static,

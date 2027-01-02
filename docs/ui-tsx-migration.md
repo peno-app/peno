@@ -630,8 +630,10 @@ dialogs and command dispatch. `WorkspaceSettingsSheet.tsx` renders the per-works
 `src/chat/bridge/workspace_settings.rs` (`WorkspaceSettings.state()` + commands for name editing,
 built-in icons, image upload, repository icon refresh, clear and removal); Rust owns the icon cache,
 image pick, native confirmation dialogs and command dispatch, with built-in icon markup/labels shared
-from `src/ui/workspace_icons.rs`. `ScanHost` and artwork/illustration hosts remain thin Rust
-components. The pre-TSX Rust `nav_stack` (`RustShell`), home directory,
+from `src/ui/workspace_icons.rs`. `ScanSheet.tsx` renders the QR scanner sheet chrome, guidance and actions over
+`src/chat/bridge/scan.rs` (`Scan.state()`, `close`, `pickFromPhotos`, `openSettings`); Rust keeps the
+native `ScanCamera` viewfinder (`scanner_view`, QR decoding, torch, photo picker and invite
+validation). Artwork/illustration hosts remain thin Rust components. The pre-TSX Rust `nav_stack` (`RustShell`), home directory,
 pairing form, usage meters and their shared UI helpers are gated `#[cfg(test)]` for Rust layout
 tests. Link v2/E2EE/Keychain/push/offline cache stay in Rust. All 15 `pairing_ui_flows.rs` tests
 and the contrast audit run against the TSX entry (`tests/common/tsx_app.rs`) and pass.
