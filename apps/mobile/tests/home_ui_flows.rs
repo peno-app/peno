@@ -216,3 +216,94 @@ fn tsx_navigation_routes_sync_without_reactive_warnings() {
 
     assert_no_js_errors();
 }
+
+#[test]
+fn tsx_home_workspace_rows_center_titles_and_round_icons() {
+    let (mut app, _cache) = start_app(ColorScheme::Light);
+    app.wait_for("id:workspace-7").unwrap();
+    let row = app
+        .screen()
+        .layout("id:workspace-7")
+        .unwrap()
+        .expect("workspace row is laid out")
+        .bounds;
+    let title = app
+        .screen()
+        .layout("id:workspace-7 >> text:Studio")
+        .unwrap()
+        .expect("workspace title is laid out")
+        .bounds;
+    let row_center = row.origin.y.0 + row.size.height.0 / 2.0;
+    let title_center = title.origin.y.0 + title.size.height.0 / 2.0;
+    assert!(
+        (row_center - title_center).abs() <= 1.0,
+        "workspace title center {title_center} vs row center {row_center}"
+    );
+    let icon = app
+        .screen()
+        .view_style("id:workspace-icon-7")
+        .unwrap()
+        .expect("workspace icon wrapper is styled");
+    assert!(
+        icon.corner_radii.iter().all(|radius| radius.0 >= 4.0),
+        "image workspace icon should be clipped to rounded corners: {:?}",
+        icon.corner_radii
+    );
+}
+
+#[test]
+fn tsx_devices_remove_alias_highlight_full_width_and_surface_voice_row() {
+    for scheme in [ColorScheme::Light, ColorScheme::Dark] {
+        let (mut app, _cache) = start_app(scheme);
+        app.wait_for("id:chat-online-status").unwrap();
+        app.press("id:chat-online-status").unwrap();
+        app.wait_for("id:devices-scroll").unwrap();
+        app.wait_for("id:desktop-1").unwrap();
+        assert!(!app.screen().matches("id:desktop-alias-1").unwrap());
+        assert!(!app.shows("别名") && !app.shows("Alias"));
+
+        let scroll = app
+            .screen()
+            .layout("id:devices-scroll")
+            .unwrap()
+            .expect("devices scroll is laid out")
+            .bounds;
+        let rows = app
+            .screen()
+            .layout("id:desktop-1")
+            .unwrap()
+            .expect("paired desktop row is laid out")
+            .bounds;
+        // Content inset is 18 pt on each side; the selected wash spans the full card
+        // interior (the card itself has a 1 pt border on each side).
+        let expected = scroll.size.width.0 - 38.0;
+        assert!(
+            (rows.size.width.0 - expected).abs() <= 1.0,
+            "{scheme:?}: desktop row width {} vs card interior width {expected}",
+            rows.size.width.0
+        );
+
+        let card = app
+            .screen()
+            .layout("id:voice-lang-card")
+            .unwrap()
+            .expect("speech language card is laid out")
+            .bounds;
+        let voice = app
+            .screen()
+            .layout("id:voice-lang-row")
+            .unwrap()
+            .expect("speech language row is laid out")
+            .bounds;
+        assert!((card.size.width.0 - voice.size.width.0).abs() <= 2.0);
+        let surface = app
+            .screen()
+            .view_style("id:voice-lang-card")
+            .unwrap()
+            .expect("speech language card has a style");
+        assert!(
+            surface.background_color.is_some(),
+            "{scheme:?}: speech language row needs the grouped card surface"
+        );
+    }
+}

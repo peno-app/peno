@@ -138,6 +138,35 @@ fn tsx_timeline_renders_rows_disclosures_and_copy_actions() {
     app.wait_for("id:chat-copy-message").unwrap();
     app.wait_for("id:chat-model-switch").unwrap();
     app.wait_for("id:chat-input").unwrap();
+    let input = app
+        .screen()
+        .layout("id:chat-input")
+        .unwrap()
+        .expect("composer input is laid out")
+        .bounds;
+    assert!(
+        input.size.height.0 >= 52.0,
+        "composer input keeps extra vertical padding: {input:?}"
+    );
+    let rest = app
+        .screen()
+        .view_style("id:chat-composer")
+        .unwrap()
+        .expect("composer is styled");
+    app.type_text("id:chat-input", "").unwrap();
+    let focused = app
+        .screen()
+        .view_style("id:chat-composer")
+        .unwrap()
+        .expect("composer is styled");
+    assert_eq!(
+        rest.border_colors, focused.border_colors,
+        "focusing the composer should not tint its border"
+    );
+    assert_eq!(
+        rest.background_color, focused.background_color,
+        "focusing the composer should not tint its background"
+    );
 
     app.press("id:chat-process").unwrap();
     app.wait_for("id:chat-thinking").unwrap();
