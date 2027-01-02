@@ -68,7 +68,7 @@ pub(crate) fn icon(
     size: f32,
     color: impl IntoReactive<AdaptiveColor> + 'static,
 ) -> impl IntoElement {
-    let image = if src.starts_with("data:image/svg+xml,") {
+    let image = if src.starts_with("data:") {
         ImageSrc::from(src)
     } else {
         ImageSrc::svg_markup(src)

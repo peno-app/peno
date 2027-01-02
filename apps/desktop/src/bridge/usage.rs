@@ -92,9 +92,8 @@ pub struct UsageState {
 }
 
 fn icon(provider: ProviderKind) -> String {
-    peno_provider_icons::svg(provider.as_str())
+    peno_provider_icons::data_uri(provider.as_str())
         .expect("every ProviderKind has a bundled provider icon")
-        .to_owned()
 }
 
 fn window_row(window: &QuotaWindow, now: u64) -> UsageWindow {

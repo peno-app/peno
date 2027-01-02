@@ -344,9 +344,8 @@ fn session_agent_catalog(store: Store, session: SessionModel, kind: ProviderKind
     AgentCatalog {
         kind: kind.as_str().to_owned(),
         name: kind.display_name().to_owned(),
-        icon: peno_provider_icons::svg(kind.as_str())
-            .expect("every ProviderKind has a bundled provider icon")
-            .to_owned(),
+        icon: peno_provider_icons::data_uri(kind.as_str())
+            .expect("every ProviderKind has a bundled provider icon"),
         selectable: store.agents_signal().with(|list| {
             list.iter()
                 .any(|s| s.kind == kind && store.is_status_selectable(s))

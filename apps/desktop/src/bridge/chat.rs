@@ -526,9 +526,7 @@ fn row_metas(
                     .map(format_clock_time)
                     .unwrap_or_default(),
                 icon: if avatar.is_empty() {
-                    peno_provider_icons::svg(provider.as_str())
-                        .unwrap_or_default()
-                        .to_owned()
+                    peno_provider_icons::data_uri(provider.as_str()).unwrap_or_default()
                 } else {
                     String::new()
                 },

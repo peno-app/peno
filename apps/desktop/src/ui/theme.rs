@@ -51,9 +51,9 @@ pub(crate) fn rail_foreground() -> AdaptiveColor {
     token_color("rail-foreground", IVORY)
 }
 
-/// Open ring and orange signal dot from the Peno mark.
+/// Open ring and orange signal dot from the Peno mark, as an SVG data URI.
 pub(crate) fn signal_icon() -> &'static str {
-    r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"><path d="M14.5 3.65A8.6 8.6 0 1 0 20.4 11" stroke="currentColor" stroke-linecap="round" stroke-width="2.3"/><circle cx="18.6" cy="6.24" r="2.4" fill="#FF8001"/></svg>"##
+    "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none'%3E%3Cpath d='M14.5 3.65A8.6 8.6 0 1 0 20.4 11' stroke='currentColor' stroke-linecap='round' stroke-width='2.3'/%3E%3Ccircle cx='18.6' cy='6.24' r='2.4' fill='%23FF8001'/%3E%3C/svg%3E"
 }
 
 /// Pure logo orange for non-text accents (dots, rings, progress tracks).
@@ -176,5 +176,14 @@ mod tests {
             // `code-foreground` is paired with `code-bg`, never with `muted`;
             // see the desktop message-rendering contrast audit.
         }
+    }
+
+    #[test]
+    fn signal_icon_is_a_valid_svg_data_uri() {
+        let uri = signal_icon();
+        assert!(uri.starts_with("data:image/svg+xml,"));
+        assert!(uri.contains("M14.5 3.65A8.6"));
+        assert!(uri.contains("fill='%23FF8001'"));
+        assert!(!uri.starts_with("<svg"));
     }
 }

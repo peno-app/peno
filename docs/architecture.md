@@ -975,6 +975,9 @@ Generic UI glyphs in both clients come from `nsh-icon` + `nsh-icon-lucide`: TSX 
 Rust bridges use `Lucide::Name.data_uri()` and `nsh_icon::icon`. Custom SVG markup stays only for
 artwork rather than UI icons: the Peno open-ring orange-dot mark, empty-state and orbit
 illustrations, bot avatars, progress rings, and provider marks in `apps/peno-provider-icons`.
+NSH's `svg` element accepts only `data:`, file, asset or HTTP sources, so bridges hand TSX a
+`data:image/svg+xml` URI (`peno_provider_icons::data_uri()`) and shared `iconSource()` /
+`rawIconData()` encode any remaining artwork markup before it reaches `<Icon>` or `<Image>`.
 Decorative icons are hidden from assistive technology; standalone meaningful icons set a label.
 The subtitle previews the latest user or assistant message. For unopened restored sessions, the
 engine reads provider history off-thread with bounded concurrency and caches only the preview in

@@ -161,9 +161,8 @@ fn agent_row(store: Store, status: &AgentStatus) -> AgentRow {
     AgentRow {
         kind: kind.as_str().to_owned(),
         name: kind.display_name().to_owned(),
-        icon: peno_provider_icons::svg(kind.as_str())
-            .expect("every ProviderKind has a bundled provider icon")
-            .to_owned(),
+        icon: peno_provider_icons::data_uri(kind.as_str())
+            .expect("every ProviderKind has a bundled provider icon"),
         version: status.version.clone(),
         available,
         enabled: available && status.enabled,

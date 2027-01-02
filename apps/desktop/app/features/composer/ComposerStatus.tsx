@@ -15,7 +15,7 @@ const status = live<ComposerStatusState>(() => ComposerStatusBridge.state());
 
 /// Peno brand mark: the open ring and orange signal dot (artwork, not a UI icon).
 const SIGNAL_ICON =
-  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"><path d="M14.5 3.65A8.6 8.6 0 1 0 20.4 11" stroke="currentColor" stroke-linecap="round" stroke-width="2.3"/><circle cx="18.6" cy="6.24" r="2.4" fill="#FF8001"/></svg>';
+  "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none'%3E%3Cpath d='M14.5 3.65A8.6 8.6 0 1 0 20.4 11' stroke='currentColor' stroke-linecap='round' stroke-width='2.3'/%3E%3Ccircle cx='18.6' cy='6.24' r='2.4' fill='%23FF8001'/%3E%3C/svg%3E";
 
 const TOKEN_UNITS: [number, string][] = [
   [1_000, "K"],
@@ -48,7 +48,8 @@ function contextRingMarkup(percent: number | null): string {
   const radius = 5.2;
   const circumference = 2 * Math.PI * radius;
   const filled = (circumference * Math.min(percent ?? 0, 100)) / 100;
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 14 14"><circle cx="${center}" cy="${center}" r="${radius}" fill="none" stroke="currentColor" stroke-opacity="0.22" stroke-width="1.8"/><circle cx="${center}" cy="${center}" r="${radius}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-dasharray="${filled.toFixed(2)} ${Math.max(circumference - filled, 0).toFixed(2)}" transform="rotate(-90 ${center} ${center})"/></svg>`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 14 14"><circle cx="${center}" cy="${center}" r="${radius}" fill="none" stroke="currentColor" stroke-opacity="0.22" stroke-width="1.8"/><circle cx="${center}" cy="${center}" r="${radius}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-dasharray="${filled.toFixed(2)} ${Math.max(circumference - filled, 0).toFixed(2)}" transform="rotate(-90 ${center} ${center})"/></svg>`;
+  return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
 }
 
 function contextTooltip(context: ContextView): string {

@@ -4,7 +4,7 @@ import { Button as BaseButton, ContextMenu, Menu } from "nsh/base";
 import { Sidebar, type SessionEntryRow, type TreeState, type WorkspaceEntry } from "peno/native";
 import { live } from "../../lib/live";
 import { share } from "../../lib/share";
-import { Button, Icon, IconButton, icons } from "../../ui";
+import { Button, iconSource as normalizeIconSource, Icon, IconButton, icons } from "../../ui";
 import { DropPreview } from "../overlays/FolderDrop";
 import { MENU, SessionMenuItems, WorkspaceMenuItems } from "./menus";
 import { resultCount, Row, SearchEmpty, SectionHeader } from "./parts";
@@ -17,9 +17,7 @@ const tree = computed<TreeState | undefined>((previous) => {
 });
 
 const iconSources = computed(() =>
-  Object.fromEntries(
-    (tree()?.icons ?? []).map((entry) => [entry.id, `data:image/svg+xml;utf8,${encodeURIComponent(entry.icon)}`]),
-  ),
+  Object.fromEntries((tree()?.icons ?? []).map((entry) => [entry.id, normalizeIconSource(entry.icon)])),
 );
 const iconSource = (agent: string) => iconSources()[agent] ?? "";
 

@@ -358,9 +358,8 @@ impl Sidebar {
                     .map(|quota| FilterEntry {
                         id: quota.provider.as_str().to_owned(),
                         name: quota.provider.display_name().to_owned(),
-                        icon: peno_provider_icons::svg(quota.provider.as_str())
-                            .expect("every ProviderKind has a bundled provider icon")
-                            .to_owned(),
+                        icon: peno_provider_icons::data_uri(quota.provider.as_str())
+                            .expect("every ProviderKind has a bundled provider icon"),
                     })
                     .collect()
             }),
@@ -380,9 +379,8 @@ impl Sidebar {
                 .map(|kind| FilterEntry {
                     id: kind.as_str().to_owned(),
                     name: kind.display_name().to_owned(),
-                    icon: peno_provider_icons::svg(kind.as_str())
-                        .expect("every ProviderKind has a bundled provider icon")
-                        .to_owned(),
+                    icon: peno_provider_icons::data_uri(kind.as_str())
+                        .expect("every ProviderKind has a bundled provider icon"),
                 })
                 .collect(),
             workspaces: store

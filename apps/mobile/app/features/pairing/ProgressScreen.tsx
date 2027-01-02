@@ -24,6 +24,10 @@ import {
 const state = live<ProgressState>(() => Progress.state());
 const current = (): ProgressState | undefined => state();
 
+/// Peno brand signal mark as an SVG data URI (artwork, not a UI icon).
+const SIGNAL_MARK =
+  "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M14.5 3.65A8.6 8.6 0 1 0 20.4 11' stroke='currentColor' stroke-linecap='round' stroke-width='2.3' fill='none'/%3E%3Ccircle cx='18.6' cy='6.24' r='2.42' fill='%23ff8001'/%3E%3C/svg%3E";
+
 function Spinner(props: { size: number; reduceMotion: boolean }) {
   const spin = createMotion();
   if (!props.reduceMotion) {
@@ -36,10 +40,7 @@ function Spinner(props: { size: number; reduceMotion: boolean }) {
       style={{ ...spin.style, width: props.size, height: props.size }}
     >
       <Image
-        src={rawIconData(
-          '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M14.5 3.65A8.6 8.6 0 1 0 20.4 11" stroke="currentColor" stroke-linecap="round" stroke-width="2.3" fill="none"/><circle cx="18.6" cy="6.24" r="2.42" fill="#ff8001"/></svg>',
-          INK_TONE
-        )}
+        src={rawIconData(SIGNAL_MARK, INK_TONE)}
         class="size-full"
         accessible={false}
       />
