@@ -24,7 +24,7 @@ impl Store {
     /// Default permission mode for new sessions of `kind`, falling back to
     /// the provider's own default when no supported preference is saved.
     pub fn default_permission_mode_for(&self, kind: ProviderKind) -> PermissionMode {
-        let supported = provider::provider(kind).permission_modes();
+        let supported = peno_daemon_api::provider::permission_modes(kind);
         if let Some(mode) = self
             .default_permission_modes_signal()
             .get()
@@ -34,7 +34,7 @@ impl Store {
         {
             return mode;
         }
-        let default = provider::provider(kind).default_permission_mode();
+        let default = peno_daemon_api::provider::default_permission_mode(kind);
         if supported.contains(&default) {
             default
         } else {
@@ -138,9 +138,9 @@ impl Store {
                 })
                 .unwrap_or_default();
         }
-        let provider_options = provider::provider(kind).default_effort_state().options;
+        let provider_options = peno_daemon_api::provider::default_effort_state(kind).options;
         let catalog = self.agent_model_catalog(kind);
-        if provider::provider(kind).effort_tracks_model_config() {
+        if peno_daemon_api::provider::effort_tracks_model_config(kind) {
             if let Some(model) = model {
                 if let Some(options) = catalog
                     .model_efforts
@@ -216,7 +216,7 @@ impl Store {
             return true;
         }
         let catalog = self.agent_model_catalog(kind);
-        if provider::provider(kind).effort_tracks_model_config() {
+        if peno_daemon_api::provider::effort_tracks_model_config(kind) {
             return match model {
                 Some(model) => {
                     catalog

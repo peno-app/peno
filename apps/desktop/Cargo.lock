@@ -2714,6 +2714,7 @@ dependencies = [
  "iana-time-zone",
  "image",
  "log",
+ "nsh-app-peno",
  "nsh-app-peno-mobile",
  "nsh-base",
  "nsh-core",

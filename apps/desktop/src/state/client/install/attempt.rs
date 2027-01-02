@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use rustix::process::{Pid, Signal, geteuid, kill_process_group};
 
 use super::{InstallError, ProviderKind, ProxyConfig, npm};
-use crate::agent::detect;
+use peno_daemon_api::agent::detect;
 
 pub(super) fn io_error(error: io::Error) -> InstallError {
     match error.kind() {

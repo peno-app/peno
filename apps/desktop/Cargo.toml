@@ -6,6 +6,12 @@ publish = false
 
 [workspace]
 
+[features]
+# Enables the in-process daemon used by integration tests when the standalone
+# `peno-daemon` binary is unavailable. Production builds depend only on the
+# contract crate.
+in-process-daemon = ["dep:peno-daemon"]
+
 [dependencies]
 nsh-extra = { version = "0.11.0", features = ["speech"] }
 peno-chat-presentation = { path = "../peno-chat-presentation" }
@@ -20,7 +26,7 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png"]
 sha2 = "0.11"
 tempfile = "3"
 peno-daemon-api = { path = "../../daemon-api" }
-peno-daemon = { path = "../../daemon" }
+peno-daemon = { path = "../../daemon", optional = true }
 nsh-core = "0.11"
 nsh-base = "0.11"
 nsh-updater = "0.11"
@@ -36,6 +42,7 @@ ureq = { version = "3.5", default-features = false, features = ["rustls", "gzip"
 zstd = "0.14"
 
 [dev-dependencies]
+nsh-app-peno = { path = ".", features = ["in-process-daemon"] }
 ed25519-dalek = { version = "3", default-features = false, features = ["fast", "zeroize"] }
 nsh-app-peno-mobile = { path = "../mobile" }
 nsh-scanner = "0.3.0"

@@ -378,3 +378,26 @@ pub fn default_effort_state(kind: ProviderKind) -> EffortState {
 pub fn effort_tracks_model_config(kind: ProviderKind) -> bool {
     kind.capabilities().effort_tracks_model_config
 }
+
+/// Environment variable that overrides the provider's CLI program.
+pub fn program_env_var(kind: ProviderKind) -> &'static str {
+    match kind {
+        ProviderKind::Claude => "NSH_CLAUDE_BIN",
+        ProviderKind::Pi => "NSH_PI_BIN",
+        ProviderKind::Codex => "NSH_CODEX_BIN",
+        ProviderKind::Qoder => "NSH_QODER_BIN",
+        ProviderKind::CodeBuddy => "NSH_CODEBUDDY_BIN",
+        ProviderKind::Antigravity => "NSH_ANTIGRAVITY_BIN",
+        ProviderKind::CommandCode => "NSH_COMMAND_CODE_BIN",
+        ProviderKind::OpenCode => "NSH_OPENCODE_BIN",
+        ProviderKind::Dsh => "NSH_DSH_BIN",
+        ProviderKind::Fx => "NSH_FX_BIN",
+    }
+}
+
+/// Executable to launch for `kind`, honoring its `NSH_*_BIN` override.
+pub fn program(kind: ProviderKind) -> String {
+    crate::env_overrides::var(program_env_var(kind))
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| kind.command().to_owned())
+}

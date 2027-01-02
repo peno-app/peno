@@ -1,5 +1,6 @@
 //! Provider-neutral agent DTOs and pure helpers shared by the daemon and its clients.
 
+pub mod detect;
 pub mod events;
 pub mod launch;
 pub mod reducer;

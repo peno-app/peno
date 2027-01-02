@@ -1,7 +1,7 @@
 //! The app's Rust: daemon client state and the native module the TSX entry
 //! (`App.tsx`) imports from `peno/native`.
 
-pub use peno_daemon::agent;
+pub use peno_daemon_api::agent;
 mod bridge;
 pub mod host_info;
 pub mod i18n;

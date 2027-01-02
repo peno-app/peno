@@ -154,7 +154,7 @@ fn levels(
             Some(options)
         }
     };
-    if kind == ProviderKind::Codex || !provider::provider(kind).effort_tracks_model_config() {
+    if kind == ProviderKind::Codex || !peno_daemon_api::provider::effort_tracks_model_config(kind) {
         return listed();
     }
     let Some(resolved) = resolved.as_ref() else {
@@ -279,8 +279,7 @@ fn agent_catalog(store: Store, kind: ProviderKind) -> AgentCatalog {
         loaded: catalog.loaded,
         loading: catalog.loading,
         failed: catalog.last_error.is_some(),
-        permission_modes: provider::provider(kind)
-            .permission_modes()
+        permission_modes: peno_daemon_api::provider::permission_modes(kind)
             .iter()
             .map(|mode| PermissionChoice {
                 value: mode.as_str().to_owned(),

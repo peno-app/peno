@@ -100,7 +100,7 @@ fn effort_menu_state(
                 allow_default: state.allow_default,
             };
         }
-        if provider::provider(kind).effort_tracks_model_config() {
+        if peno_daemon_api::provider::effort_tracks_model_config(kind) {
             let catalog = store.agent_model_catalog(kind);
             return match catalog.model_efforts.get(&key) {
                 Some(Some(options)) if options.is_empty() => EffortMenu::Unavailable,
@@ -119,7 +119,7 @@ fn effort_menu_state(
         };
     }
     let catalog = store.agent_model_catalog(kind);
-    if provider::provider(kind).effort_tracks_model_config() {
+    if peno_daemon_api::provider::effort_tracks_model_config(kind) {
         if !model.reasoning_efforts.is_empty() {
             return EffortMenu::Ready {
                 options: model.reasoning_efforts.clone(),
@@ -149,9 +149,7 @@ fn effort_menu_state(
         return EffortMenu::Unavailable;
     }
     let allow_default = if matches!(kind, ProviderKind::Claude | ProviderKind::Pi) {
-        provider::provider(kind)
-            .default_effort_state()
-            .allow_default
+        peno_daemon_api::provider::default_effort_state(kind).allow_default
     } else {
         catalog.effort_allow_default
     };
@@ -169,7 +167,7 @@ fn fallback_model_effort(
     peno_chat_presentation::fallback_model_effort(
         store.agent_default_effort(kind),
         store.agent_model_catalog(kind).effort_selected,
-        provider::provider(kind).effort_tracks_model_config(),
+        peno_daemon_api::provider::effort_tracks_model_config(kind),
         kind == ProviderKind::Codex,
         || session.effort.with(|state| state.selected.clone()),
     )
@@ -373,8 +371,7 @@ fn session_agent_catalog(store: Store, session: SessionModel, kind: ProviderKind
         loaded,
         loading,
         failed: catalog.last_error.is_some(),
-        permission_modes: provider::provider(kind)
-            .permission_modes()
+        permission_modes: peno_daemon_api::provider::permission_modes(kind)
             .iter()
             .map(|mode| PermissionChoice {
                 value: mode.as_str().to_owned(),

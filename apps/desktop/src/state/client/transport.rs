@@ -1,5 +1,9 @@
 use super::*;
 
+#[cfg(any(test, feature = "in-process-daemon"))]
+use std::sync::LazyLock;
+
+#[cfg(any(test, feature = "in-process-daemon"))]
 static IN_PROCESS_DAEMONS: LazyLock<Mutex<Vec<peno_daemon::local::Background>>> =
     LazyLock::new(|| Mutex::new(Vec::new()));
 static NEXT_CALL_ID: AtomicU64 = AtomicU64::new(1);
@@ -18,6 +22,7 @@ pub(super) fn set_if_changed<T: PartialEq + 'static>(signal: Signal<T>, value: T
     }
 }
 
+#[cfg(any(test, feature = "in-process-daemon"))]
 fn in_process_test_daemon_allowed() -> bool {
     cfg!(test)
         || std::env::var_os("NSH_PENO_ALLOW_IN_PROCESS_DAEMON").is_some_and(|value| value == "1")
@@ -26,6 +31,7 @@ fn in_process_test_daemon_allowed() -> bool {
 fn connect_daemon(dir: &Path) -> Result<(TcpStream, String), String> {
     match peno_daemon_api::transport::connect_or_spawn_blocking(dir) {
         Ok(found) => Ok(found),
+        #[cfg(any(test, feature = "in-process-daemon"))]
         Err(error) if error.contains("binary not found") && in_process_test_daemon_allowed() => {
             let background = peno_daemon::local::spawn_background(dir.to_path_buf())?;
             IN_PROCESS_DAEMONS

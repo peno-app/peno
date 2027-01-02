@@ -8,7 +8,7 @@ use std::process::Command;
 
 use super::attempt::{Attempt, io_error};
 use super::{InstallError, ProviderKind};
-use crate::agent::detect;
+use peno_daemon_api::agent::detect;
 
 fn npm_error(mut stderr: fs::File) -> InstallError {
     // Never show npm logs, registry credentials or full paths in the UI.

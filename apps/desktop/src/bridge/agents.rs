@@ -5,7 +5,7 @@ use nsh_core::prelude::*;
 
 use super::store;
 use crate::agent::events::PermissionMode;
-use crate::agent::provider::{self, LaunchConfig, ProviderKind};
+use crate::agent::provider::{LaunchConfig, ProviderKind};
 use crate::i18n::chinese;
 use crate::state::{AgentStatus, InstallError, InstallPhase, Store, can_install};
 
@@ -223,8 +223,7 @@ fn agents_state(store: Store) -> AgentsState {
             .default_permission_mode_for(default)
             .as_str()
             .to_owned(),
-        permissions: provider::provider(default)
-            .permission_modes()
+        permissions: peno_daemon_api::provider::permission_modes(default)
             .iter()
             .copied()
             .map(permission_choice)
