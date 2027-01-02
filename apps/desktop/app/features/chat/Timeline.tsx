@@ -24,15 +24,24 @@ function rowState(key: string): () => RowView | undefined {
   return read;
 }
 
+/** Same 92% / 792px centred column the composer and pre-migration timeline use. */
+const CHAT_COLUMN = "w-[92%] max-w-[792px] min-w-0 self-center";
+
 function Cell(props: { meta: RowMeta }) {
   const read = () => rowState(props.meta.key);
-  return <TimelineRow meta={props.meta} view={read()()} />;
+  return (
+    <View class="w-full">
+      <View class={CHAT_COLUMN}>
+        <TimelineRow meta={props.meta} view={read()()} />
+      </View>
+    </View>
+  );
 }
 
 function Pending(props: { label: string }) {
   return (
     <View testID="assistant-pending" class="w-full py-1">
-      <View role="status" accessibilityLiveRegion="polite" class="flex-row items-center gap-2 px-1 py-1">
+      <View role="status" accessibilityLiveRegion="polite" class={`${CHAT_COLUMN} flex-row items-center gap-2 px-1 py-1`}>
         <View class="flex-row items-center gap-[3px]">
           <View class="size-1 rounded-full bg-brand-accent opacity-70" />
           <View class="size-1 rounded-full bg-brand-accent" />
