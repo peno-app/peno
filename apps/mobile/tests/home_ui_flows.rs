@@ -156,6 +156,49 @@ fn tsx_home_renders_directory_search_and_disclosure() {
 }
 
 #[test]
+fn tsx_home_toolbar_title_uses_the_leading_edge_in_both_appearances() {
+    for scheme in [ColorScheme::Light, ColorScheme::Dark] {
+        let (mut app, _cache) = start_app(scheme);
+        app.wait_for("id:sessions-toolbar").unwrap();
+        let toolbar = app
+            .screen()
+            .layout("id:sessions-toolbar")
+            .unwrap()
+            .expect("toolbar is laid out")
+            .bounds;
+        let heading = app
+            .screen()
+            .layout("id:sessions-heading")
+            .unwrap()
+            .or_else(|| app.screen().layout("id:chat-devices").unwrap())
+            .expect("toolbar heading is laid out")
+            .bounds;
+        // The 18 pt leading inset matches the pre-migration Rust toolbar:
+        // `items-start` inside the flex-1 area, not a centered title.
+        assert!(
+            (heading.origin.x.0 - toolbar.origin.x.0 - 18.0).abs() <= 1.0,
+            "{scheme:?}: heading x={} toolbar x={}",
+            heading.origin.x.0,
+            toolbar.origin.x.0
+        );
+        let new_button = app
+            .screen()
+            .layout("id:chat-new")
+            .unwrap()
+            .expect("new session button is laid out")
+            .bounds;
+        assert_eq!(
+            new_button.size.width.0, 48.0,
+            "{scheme:?}: new button width"
+        );
+        assert!(
+            new_button.origin.x.0 > heading.origin.x.0,
+            "{scheme:?}: actions trail the heading"
+        );
+    }
+}
+
+#[test]
 fn tsx_navigation_routes_sync_without_reactive_warnings() {
     let _guard = capture_js_errors();
     let (mut app, _cache) = start_app(ColorScheme::Light);
