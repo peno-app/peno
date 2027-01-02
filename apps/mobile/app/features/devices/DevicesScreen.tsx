@@ -120,7 +120,7 @@ function DesktopCard(props: { desktop: Accessor<DesktopCardView> }) {
           class="min-w-[48px] justify-center rounded-xl px-2 py-2"
           onPress={() => Devices.renameDesktopAlias(desktop().id)}
         >
-          <Text class="text-sm font-medium text-accent-ink">Alias</Text>
+          <Text class="text-sm font-medium text-accent-ink">{desktop().aliasButtonLabel}</Text>
         </View>
         <Image
           src={iconData(desktop().trailing === "check" ? "check" : "chevron", MUTED_TONE)}

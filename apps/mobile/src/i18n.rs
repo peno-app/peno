@@ -704,6 +704,10 @@ pub fn desktop_alias_label(name: &str) -> String {
     }
 }
 
+pub fn desktop_alias_action() -> &'static str {
+    tr("Alias", "别名")
+}
+
 pub fn save() -> &'static str {
     tr("Save", "保存")
 }
