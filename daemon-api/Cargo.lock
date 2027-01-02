@@ -813,6 +813,8 @@ dependencies = [
 name = "peno-daemon-api"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
+ "getrandom 0.4.4",
  "peno-link",
  "peno-protocol",
  "serde",

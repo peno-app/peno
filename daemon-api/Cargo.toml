@@ -7,6 +7,8 @@ publish = false
 [dependencies]
 peno-protocol = { path = "../protocol/rust" }
 peno-link = { path = "../apps/peno-link" }
+base64 = "0.22"
+getrandom = "0.4"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tempfile = "3"

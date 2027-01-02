@@ -174,7 +174,7 @@ fn temp_test_dir(tag: &str) -> crate::test_support::TestTemp {
 
 fn write_endpoint_for_listener(dir: &Path, listener: &std::net::TcpListener, token: &str) {
     std::fs::create_dir_all(dir).unwrap();
-    peno_daemon::local::write_endpoint(
+    peno_daemon_api::local::write_endpoint(
         dir,
         &peno_daemon_api::local::Endpoint {
             port: listener.local_addr().unwrap().port(),

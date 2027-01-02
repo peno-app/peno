@@ -17,7 +17,8 @@ pub use peno_daemon_api::local::ServerMessage as ServerMessageFrame;
 pub use peno_daemon_api::local::{
     DesktopMessage, DeviceInfo, DevicePhase, DeviceState, ENDPOINT_FILE, Endpoint, FailureKind,
     HostStatus, STALE_SINCE_LAST_CONNECT_MS, UNREACHABLE_ATTEMPTS, WARNING_ATTEMPTS,
-    classify_device_phase, endpoint_path, read_endpoint, state_dir,
+    classify_device_phase, endpoint_path, random_token, read_endpoint, shutdown_blocking,
+    state_dir, write_endpoint,
 };
 
 /// Fingerprint of the daemon source shared with desktop builds; used to spot
@@ -27,58 +28,8 @@ pub const BUILD_ID: &str = env!("PENO_DAEMON_BUILD_ID");
 /// The daemon's typed outbound frame; its wire shape is `ServerMessageFrame<Value>`.
 pub type ServerMessage = ServerMessageFrame<StateSnapshot>;
 
-pub fn write_endpoint(dir: &Path, endpoint: &Endpoint) -> std::io::Result<()> {
-    let bytes = serde_json::to_vec(endpoint)
-        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
-    crate::private_file::write(&endpoint_path(dir), &bytes)
-}
-
-pub fn random_token() -> Result<String, String> {
-    use base64::Engine;
-    let mut bytes = [0u8; 32];
-    getrandom::fill(&mut bytes).map_err(|_| "cannot generate daemon token".to_owned())?;
-    Ok(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes))
-}
-
 pub fn has_saved_link() -> bool {
     crate::state::has_saved_link(&state_dir())
-}
-
-/// Ask a daemon for an explicit state directory to shut down (tests/tools).
-pub fn shutdown_blocking(dir: &Path) {
-    use std::io::Write as _;
-    let Some(endpoint) = read_endpoint(dir) else {
-        return;
-    };
-    if let Ok(mut stream) = std::net::TcpStream::connect(("127.0.0.1", endpoint.port)) {
-        let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
-        let _ = stream.set_write_timeout(Some(Duration::from_millis(500)));
-        let mut hello = serde_json::to_vec(&DesktopMessage::Hello {
-            token: endpoint.token.clone(),
-        })
-        .unwrap_or_default();
-        hello.push(b'\n');
-        if stream.write_all(&hello).is_err() || stream.flush().is_err() {
-            return;
-        }
-        let mut shut = serde_json::to_vec(&DesktopMessage::Shutdown).unwrap_or_default();
-        shut.push(b'\n');
-        let _ = stream.write_all(&shut);
-        let _ = stream.flush();
-        use std::io::Read;
-        let mut sink = [0u8; 64];
-        let _ = stream.read(&mut sink);
-    }
-    let deadline = Instant::now() + Duration::from_secs(3);
-    while Instant::now() < deadline {
-        if !endpoint_path(dir).exists() {
-            return;
-        }
-        if std::net::TcpStream::connect(("127.0.0.1", endpoint.port)).is_err() {
-            return;
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
 }
 
 async fn connect_endpoint(dir: &Path) -> Option<(TcpStream, String)> {
@@ -334,26 +285,6 @@ pub fn spawn_background(dir: PathBuf) -> Result<Background, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn endpoint_rotation_ignores_stale_predictable_temp_files() {
-        let dir = tempfile::tempdir().unwrap();
-        let stale = dir.path().join("endpoint.json.tmp");
-        std::fs::write(&stale, b"unrelated").unwrap();
-        for token in ["first", "second"] {
-            write_endpoint(
-                dir.path(),
-                &Endpoint {
-                    port: 10001,
-                    token: token.into(),
-                    pid: 42,
-                },
-            )
-            .unwrap();
-            assert_eq!(read_endpoint(dir.path()).unwrap().token, token);
-        }
-        assert_eq!(std::fs::read(stale).unwrap(), b"unrelated");
-    }
 
     #[test]
     fn classify_escalates_with_attempts_and_staleness() {

@@ -312,9 +312,92 @@ pub fn read_endpoint(dir: &Path) -> Option<Endpoint> {
     serde_json::from_str(&text).ok()
 }
 
+pub fn write_endpoint(dir: &Path, endpoint: &Endpoint) -> std::io::Result<()> {
+    let bytes = serde_json::to_vec(endpoint)
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
+    crate::private_file::write(&endpoint_path(dir), &bytes)
+}
+
+pub fn random_token() -> Result<String, String> {
+    use base64::Engine;
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes).map_err(|_| "cannot generate daemon token".to_owned())?;
+    Ok(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes))
+}
+
+/// Ask a daemon for an explicit state directory to shut down (tests/tools).
+pub fn shutdown_blocking(dir: &Path) {
+    use std::io::Write as _;
+    let Some(endpoint) = read_endpoint(dir) else {
+        return;
+    };
+    if let Ok(mut stream) = std::net::TcpStream::connect(("127.0.0.1", endpoint.port)) {
+        let _ = stream.set_read_timeout(Some(std::time::Duration::from_millis(500)));
+        let _ = stream.set_write_timeout(Some(std::time::Duration::from_millis(500)));
+        let mut hello = serde_json::to_vec(&DesktopMessage::Hello {
+            token: endpoint.token.clone(),
+        })
+        .unwrap_or_default();
+        hello.push(b'\n');
+        if stream.write_all(&hello).is_err() || stream.flush().is_err() {
+            return;
+        }
+        let mut shut = serde_json::to_vec(&DesktopMessage::Shutdown).unwrap_or_default();
+        shut.push(b'\n');
+        let _ = stream.write_all(&shut);
+        let _ = stream.flush();
+        use std::io::Read;
+        let mut sink = [0u8; 64];
+        let _ = stream.read(&mut sink);
+    }
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    while std::time::Instant::now() < deadline {
+        if !endpoint_path(dir).exists() {
+            return;
+        }
+        if std::net::TcpStream::connect(("127.0.0.1", endpoint.port)).is_err() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn endpoint_rotation_ignores_stale_predictable_temp_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let stale = dir.path().join("endpoint.json.tmp");
+        std::fs::write(&stale, b"unrelated").unwrap();
+        for token in ["first", "second"] {
+            write_endpoint(
+                dir.path(),
+                &Endpoint {
+                    port: 10001,
+                    token: token.into(),
+                    pid: 42,
+                },
+            )
+            .unwrap();
+            assert_eq!(read_endpoint(dir.path()).unwrap().token, token);
+        }
+        assert_eq!(std::fs::read(stale).unwrap(), b"unrelated");
+    }
+
+    #[test]
+    fn random_token_is_url_safe_entropy() {
+        let first = random_token().unwrap();
+        let second = random_token().unwrap();
+        assert_ne!(first, second);
+        assert!(first.len() >= 40);
+        assert!(
+            first
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        );
+    }
 
     #[test]
     fn endpoint_wire_shape_is_stable() {
