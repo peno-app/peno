@@ -1,4 +1,5 @@
 use super::*;
+use serde::{Deserialize, Serialize};
 
 /// User-provided launch overrides for one provider: a command (program plus
 /// literal prefix arguments), extra literal arguments, environment variables

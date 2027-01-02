@@ -8,6 +8,7 @@
 pub mod host_name;
 pub mod local;
 pub mod private_file;
+pub mod provider;
 pub mod proxy;
 #[cfg(windows)]
 pub mod windows;
