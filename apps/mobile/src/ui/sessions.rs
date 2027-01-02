@@ -12,8 +12,8 @@ pub(crate) const ICON_SEARCH: &str = nsh_icon_lucide::Lucide::Search.data_uri();
 #[cfg(test)]
 const ICON_PIN: &str = nsh_icon_lucide::Lucide::Pin.data_uri();
 const ICON_CHAT: &str = nsh_icon_lucide::Lucide::MessageSquare.data_uri();
-/// Peno brand mark: the open ring and orange signal dot (artwork, not a UI icon).
-pub(crate) const ICON_SIGNAL: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M14.5 3.65A8.6 8.6 0 1 0 20.4 11"/><circle cx="18.6" cy="6.2" r="2.4" stroke="none" fill="currentColor"/></svg>"#;
+/// Peno brand mark: the open ring and signal dot as an SVG data URI (artwork, not a UI icon).
+pub(crate) const SIGNAL_MARK: &str = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M14.5 3.65A8.6 8.6 0 1 0 20.4 11'/%3E%3Ccircle cx='18.6' cy='6.2' r='2.4' stroke='none' fill='currentColor'/%3E%3C/svg%3E";
 
 #[cfg(test)]
 pub(crate) fn status_color(status: Status) -> AdaptiveColor {
@@ -128,7 +128,7 @@ pub(crate) fn session_row(
             i18n::session_badge_label(s.status, s.writable).map(|label| {
                 let glyph = match s.status {
                     Status::Approval => ICON_SHIELD_CHECK,
-                    Status::Running | Status::Loading => ICON_SIGNAL,
+                    Status::Running | Status::Loading => SIGNAL_MARK,
                     Status::Idle => ICON_WARNING,
                 };
                 (glyph, label)

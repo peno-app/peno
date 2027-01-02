@@ -152,7 +152,7 @@ fn session_row_view(session: &Session, clock: u64) -> SessionRowView {
     let status = i18n::session_badge_label(session.status, session.writable);
     let status_icon = match session.status {
         Status::Approval => ui::ICON_SHIELD_CHECK,
-        Status::Running | Status::Loading => ui::sessions::ICON_SIGNAL,
+        Status::Running | Status::Loading => ui::sessions::SIGNAL_MARK,
         Status::Idle => ui::ICON_WARNING,
     };
     let preview = session

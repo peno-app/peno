@@ -271,6 +271,10 @@ pub(crate) fn disclosure_chevron(open: Signal<bool>) -> impl IntoElement {
         .child(icon(ICON_CHEVRON_RIGHT, 20., MUTED))
 }
 
+/// The V2 mark's open ring and orange dot as an SVG data URI (artwork, not a UI icon).
+#[cfg(test)]
+const LINK_PROGRESS_MARK: &str = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M14.5 3.65A8.6 8.6 0 1 0 20.4 11' stroke='currentColor' stroke-linecap='round' stroke-width='2.3' fill='none'/%3E%3Ccircle cx='18.6' cy='6.24' r='2.42' fill='%23ff8001'/%3E%3C/svg%3E";
+
 /// The V2 mark's open ring and orange dot, used only while a link is in progress.
 #[cfg(test)]
 pub(crate) fn link_progress(size: f32) -> impl IntoElement {
@@ -283,17 +287,13 @@ pub(crate) fn link_progress(size: f32) -> impl IntoElement {
             spin.play(MotionPreset::Spin);
         }
     });
-    let mark = format!(
-        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M14.5 3.65A8.6 8.6 0 1 0 20.4 11" stroke="currentColor" stroke-linecap="round" stroke-width="2.3" fill="none"/><circle cx="18.6" cy="6.24" r="2.42" fill="{}"/></svg>"#,
-        BRAND_ORANGE.light.to_hex()
-    );
     view()
         .self_center()
         .size(px(size))
         .accessibility_elements_hidden(true)
         .bind_motion(&spin)
         .child(
-            svg(ImageSrc::svg_markup(&mark))
+            svg(ImageSrc::from(LINK_PROGRESS_MARK))
                 .w_full()
                 .h_full()
                 .text_color(INK),

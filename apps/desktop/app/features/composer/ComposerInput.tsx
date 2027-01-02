@@ -82,7 +82,7 @@ function AttachmentChip(props: { attachment: ComposerAttachment }) {
         onPress={() => ComposerBridge.removeAttachment(attachment().id)}
         class="size-6 flex-none items-center justify-center rounded-md hover:bg-foreground/6 active:opacity-70 focus-visible:outline-2 focus-visible:outline-ring"
       >
-        <Text class="text-[13px] text-muted-foreground">×</Text>
+        <Icon icon={icons.close} size={12} tone="muted-foreground" />
       </BaseButton>
     </View>
   );

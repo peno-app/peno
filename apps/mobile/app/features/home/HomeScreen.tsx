@@ -20,6 +20,7 @@ import {
   MUTED_TONE,
   iconData,
   rawIconData,
+  type IconName,
 } from "../../lib/icons";
 
 const state = live<HomeState>(() => Home.state());
@@ -35,7 +36,7 @@ const MENU_ITEM = "min-h-[64px] w-full flex-row items-center gap-[18px] rounded-
 function MenuRow(props: {
   testID: string;
   label: string;
-  icon: string;
+  icon: IconName;
   destructive?: boolean;
   disabled?: boolean;
   onSelect: () => void;
@@ -49,7 +50,7 @@ function MenuRow(props: {
       onSelect={props.onSelect}
     >
       <Image
-        src={rawIconData(props.icon, props.destructive ? DANGER_TONE : INK_TONE)}
+        src={iconData(props.icon, props.destructive ? DANGER_TONE : INK_TONE)}
         class="size-[21px] shrink-0"
         accessible={false}
       />
@@ -252,21 +253,21 @@ function SessionRow(props: { workspace: number; row: Row; labels: HomeState["lab
         <MenuRow
           testID="chat-session-rename"
           label={props.labels.sessionRename}
-          icon="<path d='M12 20h9'/><path d='M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z'/>"
+          icon="edit"
           disabled={props.labels.pendingActions}
           onSelect={() => Home.sessionAction(row().id, "rename")}
         />
         <MenuRow
           testID="chat-session-pin"
           label={row().pinned ? props.labels.sessionUnpin : props.labels.sessionPin}
-          icon="<path d='M6 3h12M8 3v7l-4 5h16l-4-5V3M12 15v7'/>"
+          icon="pin"
           disabled={props.labels.pendingActions}
           onSelect={() => Home.sessionAction(row().id, "pin")}
         />
         <MenuRow
           testID="chat-session-archive"
           label={props.labels.sessionArchive}
-          icon="<path d='M3 3h18v5H3zM5 8v13h14V8M10 12h4'/>"
+          icon="archive"
           disabled={props.labels.pendingActions}
           onSelect={() => Home.sessionAction(row().id, "archive")}
         />
@@ -274,7 +275,7 @@ function SessionRow(props: { workspace: number; row: Row; labels: HomeState["lab
         <MenuRow
           testID="chat-session-delete"
           label={props.labels.sessionDelete}
-          icon="<path d='M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7'/>"
+          icon="trash"
           destructive={true}
           disabled={props.labels.pendingActions}
           onSelect={() => Home.sessionAction(row().id, "delete")}
@@ -344,7 +345,7 @@ function WorkspaceGroup(props: { group: Group; labels: HomeState["labels"] }) {
           <MenuRow
             testID={`workspace-new-session-${group().id}`}
             label={props.labels.workspaceNewSession}
-            icon="<path d='M12 5v14M5 12h14'/>"
+            icon="plus"
             disabled={!group().canCreate || group().pending}
             onSelect={() => Home.newSessionInWorkspace(group().id)}
           />
@@ -354,7 +355,7 @@ function WorkspaceGroup(props: { group: Group; labels: HomeState["labels"] }) {
                 <MenuRow
                   testID={`workspace-settings-${group().id}`}
                   label={props.labels.workspaceSettings}
-                  icon="<path d='m9.5 3 .7-1h3.6l.7 2 2 .9 2-.7 2.2 2.3-.6 2 1 2 1 .4v3.2l-1.8.7-.9 2 .5 2-2.4 2-2-.7-2 .9-.5 1H10l-.7-1.7-2-.9-2 .5-2.1-2.3.6-2-.9-2-1-.5V10l1.9-.8.9-1.9-.5-2 2.4-2 2 .6Z M15.5 12a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0'/>"
+                  icon="settings"
                   disabled={group().pending}
                   onSelect={() => Home.openWorkspaceSettings(group().id)}
                 />
@@ -362,7 +363,7 @@ function WorkspaceGroup(props: { group: Group; labels: HomeState["labels"] }) {
                 <MenuRow
                   testID={`workspace-remove-${group().id}`}
                   label={props.labels.workspaceRemove}
-                  icon="<path d='M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7'/>"
+                  icon="trash"
                   destructive={true}
                   disabled={group().pending}
                   onSelect={() => Home.confirmRemoveWorkspace(group().id)}
