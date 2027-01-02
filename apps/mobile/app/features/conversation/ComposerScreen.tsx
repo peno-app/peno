@@ -163,8 +163,8 @@ export function ComposerScreen() {
       <ComposerPickerPanel />
       <View
         testID="chat-composer"
-        class="w-full rounded-[24px] border border-border bg-surface-subtle"
-        classList={{ "border-ring": voiceActive() }}
+        class="w-full rounded-[24px] border border-border bg-surface-subtle px-3 pb-3"
+        classList={{ "border-ring": voiceActive(), "pt-3": voiceActive() }}
         style={{
           ...floatingGlass(true),
           ...(liquidGlass && voiceActive()
