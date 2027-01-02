@@ -6,7 +6,9 @@
 //! are unchanged from the original `peno_daemon::local` definitions.
 
 pub mod agent;
+pub mod env_overrides;
 pub mod host_name;
+pub mod i18n;
 pub mod local;
 pub mod private_file;
 pub mod process_tree;

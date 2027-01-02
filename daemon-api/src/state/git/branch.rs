@@ -295,8 +295,29 @@ mod tests {
         values.iter().map(|value| (*value).to_owned()).collect()
     }
 
-    fn temp_dir(tag: &str) -> crate::test_support::TestTemp {
-        crate::test_support::temp_dir(&format!("git-branch-{tag}"))
+    struct TestTemp(tempfile::TempDir);
+
+    impl std::ops::Deref for TestTemp {
+        type Target = Path;
+
+        fn deref(&self) -> &Path {
+            self.0.path()
+        }
+    }
+
+    impl AsRef<Path> for TestTemp {
+        fn as_ref(&self) -> &Path {
+            self.0.path()
+        }
+    }
+
+    fn temp_dir(tag: &str) -> TestTemp {
+        TestTemp(
+            tempfile::Builder::new()
+                .prefix(&format!("git-branch-{tag}-"))
+                .tempdir()
+                .expect("temp dir"),
+        )
     }
 
     #[test]
