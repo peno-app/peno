@@ -21,7 +21,7 @@ pub const BASE_ARGS: &[&str] = &["--profile", "acp"];
 
 /// DeepSeek Harness advertises no native permission modes over ACP, so Ask
 /// follows agent requests and Full access is host-enforced by auto-answering.
-const PERMISSION_MODES: &[PermissionMode] = &[PermissionMode::Ask, PermissionMode::FullAccess];
+use peno_daemon_api::provider::PERMISSION_MODES_MINIMAL as PERMISSION_MODES;
 
 /// Executable: `dsh` from PATH by default; tests override with `NSH_DSH_BIN`.
 pub fn program() -> String {

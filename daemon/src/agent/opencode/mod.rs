@@ -25,7 +25,7 @@ pub const BASE_ARGS: &[&str] = &["acp"];
 /// OpenCode has no native mode for skipping approvals (its `mode` config option
 /// selects primary agents like `build`/`plan`, not permission levels), so Ask
 /// follows agent requests and Full access is host-enforced by auto-answering.
-const PERMISSION_MODES: &[PermissionMode] = &[PermissionMode::Ask, PermissionMode::FullAccess];
+use peno_daemon_api::provider::PERMISSION_MODES_MINIMAL as PERMISSION_MODES;
 
 /// Executable: `opencode` from PATH by default; tests override with
 /// `NSH_OPENCODE_BIN`.

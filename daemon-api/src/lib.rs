@@ -5,11 +5,14 @@
 //! adapters, tokio runtime, database or process management. Serialized shapes
 //! are unchanged from the original `peno_daemon::local` definitions.
 
+pub mod agent;
 pub mod host_name;
 pub mod local;
 pub mod private_file;
+pub mod process_tree;
 pub mod provider;
 pub mod proxy;
+pub mod quota;
 pub mod transport;
 #[cfg(windows)]
 pub mod windows;

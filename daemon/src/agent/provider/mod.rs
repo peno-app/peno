@@ -145,7 +145,9 @@ pub trait Provider: Send + Sync {
 
     /// Permission modes this provider offers for a session. Empty hides the
     /// composer's permission selector (e.g. Pi has no approval protocol yet).
-    fn permission_modes(&self) -> &'static [PermissionMode];
+    fn permission_modes(&self) -> &'static [PermissionMode] {
+        peno_daemon_api::provider::permission_modes(self.kind())
+    }
 
     /// Map a provider-native permission mode id (for example from an approval's
     /// permission suggestions) back to the provider-neutral mode.
@@ -155,7 +157,7 @@ pub trait Provider: Send + Sync {
 
     /// Permission mode for new sessions unless the user picks another.
     fn default_permission_mode(&self) -> PermissionMode {
-        PermissionMode::Auto
+        peno_daemon_api::provider::default_permission_mode(self.kind())
     }
 
     /// Whether the permission mode is applied when the process starts (launch
@@ -396,12 +398,12 @@ pub trait Provider: Send + Sync {
     /// Whether the effort option is tied to the active model, so a model
     /// switch invalidates the old options until the agent reports new ones.
     fn effort_tracks_model_config(&self) -> bool {
-        self.kind().capabilities().effort_tracks_model_config
+        peno_daemon_api::provider::effort_tracks_model_config(self.kind())
     }
 
     /// The effort choices known before the provider reports any.
     fn default_effort_state(&self) -> EffortState {
-        EffortState::default()
+        peno_daemon_api::provider::default_effort_state(self.kind())
     }
 
     /// Whether a selected model has to wait until the provider has created or
