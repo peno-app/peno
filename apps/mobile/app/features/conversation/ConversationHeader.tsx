@@ -127,7 +127,7 @@ export function conversationHeaderItems(): HeaderItem[] {
   return [
     {
       key: "chat-more",
-      symbol: "ellipsis.circle",
+      symbol: "ellipsis",
       label: current.moreLabel,
       menu,
     },

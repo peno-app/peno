@@ -46,7 +46,7 @@ available models and quota windows come from the connected desktop.
   keeping the tapped row in place instead of following the new end. Do not animate
   deltas, history pages or recycled rows. Keep the native two-line title stable: active
   or unavailable states take precedence over the idle workspace and provider subtitle.
-  Use the system ellipsis on iOS via `ios.headerRightItems` (`ellipsis.circle` + native
+  Use the system ellipsis on iOS via `ios.headerRightItems` (`ellipsis` + native
   `UIMenu`). The fallback More icon uses 120 ms opacity feedback without a background,
   instant with reduced motion. Omit ellipses from action labels.
 - Copy: confirm in the original action slot for 1.6 s, with a check or warning and a
@@ -98,7 +98,7 @@ available models and quota windows come from the connected desktop.
 On iOS, `NavStack`/`NavPage` uses UIKit's own navigation bar: leave `headerStyle`,
 `headerClass` and `headerShadowVisible` unset so iOS 26+ draws Liquid Glass
 automatically (an opaque header override veils the native material). Trailing
-actions use `ios.headerRightItems` with SF symbols (`ellipsis.circle` for session
+actions use `ios.headerRightItems` with SF symbols (`ellipsis` for session
 actions, `close` for the Add desktop page sheet), giving native `UIMenu` and
 glass capsules; the `headerRight` slot is omitted on iOS (native bar items take
 precedence, so passing both would be redundant) and remains the fallback where
