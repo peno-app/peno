@@ -30,8 +30,8 @@ The table describes the target split. For the current division of responsibiliti
 
 | Layer | Process | Tech | Responsibility |
 |---|---|---|---|
-| Desktop UI | `apps/desktop` | NSH mixed mode: TSX entry over Rust state and components | Rendering, interaction, local view preferences. Client of the daemon; owns no agent or session state. |
-| Mobile UI | `apps/mobile` | NSH mixed mode: TSX entry over Rust state and components (iOS/Android) | Remote session UI, desktop selection, drafts, attachments, approvals and notifications. |
+| Desktop UI | `apps/desktop` | NSH mixed mode: TSX shell over Rust state and bridge modules | Rendering, interaction, local view preferences. Client of the daemon; owns no agent or session state. |
+| Mobile UI | `apps/mobile` | NSH mixed mode: TSX shell over Rust state and bridge modules (iOS/Android) | Remote session UI, desktop selection, drafts, attachments, approvals and notifications. |
 | Local daemon | `daemon` | Rust, reusing the existing agent/state code | Spawns and supervises harness processes, normalizes events, owns sessions, approvals, persistence, workspaces/attachments, local IPC, Link v2 pairing, relay links, an opt-in LAN direct listener, E2EE and pairing identity. |
 | Relay | `relay` | Go static binary + SQLite | Link v2 relay control v2, offer/device registration, connection splicing, frame forwarding, APNs push (optional capability). Never parses business frames. |
 
@@ -59,15 +59,16 @@ Design principles:
 
 ## Stack and language decisions
 
-> **UI migration proposal (2027-01-01):** both UI apps are planned to move to NSH mixed mode
-> (TSX screens with app-owned Rust nshm crates in `ext/`), keeping the daemon, protocol and relay
-> unchanged. The Rust UI rows below describe the current implementation until the one-shot cutover
-> release; see [UI migration to TSX](ui-tsx-migration.md).
+> **UI migration (2027-01-01 proposal, TSX cutover on `refactor/tsx-ui` 2027-01-02):** both UI apps
+> now ship TSX shells over app-owned Rust nshm crates at each app root, keeping the daemon, protocol
+> and relay unchanged. The `ext/` crate move and `theme.json` merge remain follow-up work; see
+> [UI migration to TSX](ui-tsx-migration.md) and
+> [UI TSX performance report](ui-tsx-performance.md).
 
 | Component | Choice | Why |
 |---|---|---|
 | Local daemon | **Rust** (not Go) | Reuse `src/agent/` (10 providers + shared ACP + reducer + history loaders) and the process/approval/persistence logic in `src/state/`. Only 1 of 25 files in `src/agent/` touches `nsh_`, so the extraction is mostly pure Rust; `tokio` is already a dependency; existing `tests/fixtures` fake CLIs and golden JSONL become daemon contract tests. A Go daemon would mean rewriting the agent layer and maintaining Go/Rust/TS type copies. |
-| Desktop UI | **NSH mixed mode, migrating to TSX** | TSX screens edit and rebuild without recompiling the crate. Rust keeps the daemon client (UDS/named pipes and framing that NSH's JS `net` module cannot do) and all authoritative view state, and exposes it to TSX through `src/bridge/`. Screens that are not ported yet are Rust components mounted from TSX. |
+| Desktop UI | **NSH mixed mode (TSX shell)** | TSX screens edit and rebuild without recompiling the crate. Rust keeps the daemon client (UDS/named pipes and framing that NSH's JS `net` module cannot do) and all authoritative view state, and exposes it to TSX through `src/bridge/`. `src/ui` holds helpers/models/formatting, native menu/theme and tests; no Rust UI components are registered in `src/lib.rs`. |
 | Relay | **Go** | Blind forwarding is I/O-bound and needs no E2EE work. Goroutine per connection plus bounded channels makes backpressure straightforward. Stdlib gives TLS/autocert, HTTP/2 for APNs and net/http routing. Pure-Go SQLite (`modernc.org/sqlite`) with `CGO_ENABLED=0` gives a truly static binary and trivial cross-compilation. Keeps the public-facing service small, auditable and isolated from the agent codebase. Rust relay only makes sense if a single language is a hard requirement. |
 | Protocol types | **Shared Rust crate** + hand-synced TS | Daemon, desktop and the NSH mobile test use `protocol/rust` directly. `protocol/ts` mirrors the contract for TypeScript consumers. The relay only needs the thin envelope/control layer and must not depend on the business-frame schema. `protocol/frames.md` is the spec; `protocol/fixtures/` golden frames keep implementations in sync. |
 
@@ -81,7 +82,7 @@ peno/
   apps/
     desktop/                # NSH desktop UI; only UIs live under apps/
       App.tsx, app/          # TSX entry: lib/, ui/ (shared controls), features/, shell/
-      src/                  # client state, src/bridge/ (TSX API), Rust screens not yet ported
+      src/                  # client state, src/bridge/ (TSX API), ui/ helpers/menu/theme and tests; no Rust UI screens
       tests/                # existing e2e.rs + fixtures/ (in-process/desktop tests)
       Cargo.toml
       Cargo.lock
