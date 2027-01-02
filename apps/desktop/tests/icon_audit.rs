@@ -106,6 +106,40 @@ fn app_ui_has_no_hand_drawn_24px_icons_or_glyph_icons() {
 }
 
 #[test]
+fn current_color_svgs_are_not_rendered_through_image() {
+    // `<Image>` paints fixed pixels and cannot inherit the theme's text color,
+    // so a `currentColor` mark drawn with it falls back to black and vanishes
+    // on dark surfaces. Provider marks must go through `<Icon>` (`svg`).
+    let mut violations = Vec::new();
+    for path in ui_sources() {
+        if path.extension().and_then(|e| e.to_str()) != Some("tsx") {
+            continue;
+        }
+        let text = fs::read_to_string(&path).unwrap();
+        let rel = path
+            .strip_prefix(repo_root())
+            .unwrap()
+            .display()
+            .to_string();
+        for (index, line) in text.lines().enumerate() {
+            if line.contains("<Image")
+                && (line.contains("iconSource(") || line.contains("svgSource("))
+            {
+                violations.push(format!(
+                    "{rel}:{}: <Image> cannot tint a currentColor SVG; use <Icon>",
+                    index + 1
+                ));
+            }
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "provider marks must render through <Icon> so they follow the theme:\n{}",
+        violations.join("\n")
+    );
+}
+
+#[test]
 fn both_apps_declare_nsh_icon_dependencies() {
     for manifest in ["apps/desktop/nsh.json", "apps/mobile/nsh.json"] {
         let text = fs::read_to_string(repo_root().join(manifest)).unwrap();

@@ -69,7 +69,7 @@ function Session(props: { workspace: number; session: SessionEntryRow }) {
             highlighted={session().attention}
             onPress={() => Sidebar.selectSession(props.workspace, session().id)}
           >
-            <Image src={iconSource(session().agent)} accessible={false} class={`size-4 shrink-0 ${strong() ? "" : "opacity-70"}`} />
+            <Icon svg={iconSource(session().agent)} size={16} tone={strong() ? "sidebar-foreground" : "muted-foreground"} />
             <If when={session().automated}>
               <Icon svg={icons.time} size={12} tone="muted-foreground" />
             </If>

@@ -492,7 +492,14 @@ function Byline(props: { byline: BylineView }) {
   return (
     <View testID={`byline-${props.byline.key}`} class="mb-2 w-full flex-row items-center gap-3">
       <View class="w-12 shrink-0 items-start">
-        <If when={props.byline.avatar} else={<Image src={svgSource(props.byline.icon)} accessible={false} class="size-8" />}>
+        <If
+          when={props.byline.avatar}
+          else={
+            <View class="size-8 shrink-0 items-center justify-center rounded-[9px] bg-muted">
+              <Icon icon={svgSource(props.byline.icon)} size={20} tone="foreground" />
+            </View>
+          }
+        >
           {(avatar) => <Image src={avatar()} accessible={false} class="size-8 rounded-lg" />}
         </If>
       </View>
