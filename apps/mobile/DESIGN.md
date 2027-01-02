@@ -68,7 +68,8 @@ available models and quota windows come from the connected desktop.
   progress ring beside it (alone on first load, static with reduced motion). Replace readings
   in place without animating the numbers or bar. Confirm destructive actions. Pin refresh-all
   at the trailing edge beside the scrolling chip strip so it never overlaps a reading. Keep
-  the composer surface neutral on focus with roomy vertical input padding; model and reasoning
+  the composer surface neutral on focus with roomy vertical input padding and 12 pt card side
+  and bottom inset so the action buttons and pill never sit on the rim; model and reasoning
   choice lists stay text-only without leading icons.
 - Honor reduced motion: no custom selection travel, pulsing, looping or spatial
   transitions. Indicators and labels still describe the state. No sound.
