@@ -56,7 +56,9 @@ pub(crate) fn store() -> Store {
     }
     let (_, store) = create_root(|| {
         effect(crate::ui::theme::ensure_installed);
-        Store::new()
+        let store = Store::new();
+        shell::install_hooks(store);
+        store
     });
     slot.set(Some(store));
     store

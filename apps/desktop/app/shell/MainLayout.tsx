@@ -1,14 +1,11 @@
 import { t } from "nsh/i18n";
 import { Text, View } from "nsh";
 import { titleBar } from "nsh/desktop";
-import {
-  MainShell,
-  SnapshotAnchor,
-  WorkspaceDropZone,
-  type ShellState,
-} from "peno/native";
+import { MainShell, type ShellState } from "peno/native";
 import { live } from "../lib/live";
 import { Rail } from "./Rail";
+import { SnapshotAnchor } from "./SnapshotAnchor";
+import { WorkspaceDropZone } from "./WorkspaceDropZone";
 import { BotsWelcome } from "../features/bots/BotsWelcome";
 import { ChatPage } from "../features/chat/ChatPage";
 import { AutomationsPage } from "../features/automations/AutomationsPage";
@@ -43,7 +40,7 @@ function DaemonErrorBanner(props: { message: string }) {
 export function MainLayout() {
   const page = () => shell()?.page ?? "chat";
   return (
-    <WorkspaceDropZone class="flex-1">
+    <WorkspaceDropZone>
       <If when={shell()?.daemonError}>{(message) => <DaemonErrorBanner message={message()} />}</If>
       <View class="w-full flex-1 flex-row overflow-hidden">
         <Rail destination={shell()?.destination ?? "sessions"} folded={shell()?.folded ?? false} />

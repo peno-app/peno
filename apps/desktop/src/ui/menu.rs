@@ -100,7 +100,7 @@ impl MenuState {
 }
 
 /// Install the native application menu for the lifetime of the app.
-pub(super) fn install(store: Store, directory: Memo<Option<Directory>>) {
+pub(crate) fn install(store: Store, directory: Memo<Option<Directory>>) {
     effect(move || {
         let state = capture(store, directory.get());
         let entries = model(&state, cfg!(target_os = "macos"));

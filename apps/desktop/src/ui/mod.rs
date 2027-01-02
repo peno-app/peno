@@ -4,22 +4,16 @@ mod bot_avatars;
 pub(crate) mod chat;
 pub(crate) mod composer;
 mod format;
-mod menu;
+pub(crate) mod menu;
 pub(crate) mod sidebar;
 pub(crate) mod theme;
 pub use theme::brand_tokens;
 
-use nsh_base::theme;
-use nsh_core::element::desktop::current_window;
 use nsh_core::element::{create_root, global};
 use nsh_core::prelude::*;
 
 use crate::agent::provider::ProviderKind;
-use crate::state::workspace_drop::{
-    classify_folder_drop, folder_drop_preview_for, handle_main_pane_drop, right_side_drop_enabled,
-    right_side_preview_style,
-};
-use crate::state::{MainPane, Store};
+use crate::state::Store;
 pub(crate) use bot_avatars::avatar_markup;
 pub(crate) use chat::welcome::folder_artwork;
 use sidebar::Navigation;
@@ -86,100 +80,4 @@ fn chrome(store: Store) -> Chrome {
     });
     slot.set(Some(chrome));
     chrome
-}
-
-fn install_window_hooks(store: Store) {
-    menu::install(store, chrome(store).navigation.directory);
-    #[cfg(target_os = "macos")]
-    {
-        let settings_open = store.settings_open_signal();
-        let owner = Owner::current();
-        effect(move || {
-            let open = settings_open.get();
-            owner.run(|| {
-                spawn(async move {
-                    let _ = run_on_main_thread(move || {
-                        if open {
-                            crate::macos_window_drag::install_for_settings_window();
-                        } else {
-                            crate::macos_window_drag::cleanup();
-                        }
-                    })
-                    .await;
-                });
-            });
-        });
-    }
-    current_window().on_focus_change(move |focused| {
-        if !focused {
-            store.clear_folder_drop_preview();
-        }
-        store.on_window_focus(focused);
-    });
-    effect(move || {
-        let blocked = store.image_preview_signal().get().is_some()
-            || store.rename_target().get().is_some()
-            || store.workspace_settings_signal().get().is_some()
-            || store.bot_settings_signal().get().is_some()
-            || store.main_pane_signal().get() != MainPane::Chat;
-        if blocked {
-            drop(set_timeout(std::time::Duration::ZERO, move || {
-                store.clear_folder_drop_preview();
-            }));
-        }
-    });
-}
-
-/// The window root: installs the window's hooks and takes dropped folders.
-#[component]
-pub fn WorkspaceDropZone(props: WorkspaceDropZoneProps) -> impl IntoElement {
-    let store = crate::bridge::store();
-    install_window_hooks(store);
-    view()
-        .test_id("workspace-drop-root")
-        .flex_1()
-        .w_full()
-        .h_full()
-        .flex_col()
-        .bg(AdaptiveColor::TRANSPARENT)
-        .text_color(move || theme().foreground)
-        .on_file_drag_enter(move |event: &FileDragEvent| {
-            if store.folder_drop_blocked() || !right_side_drop_enabled(store) {
-                store.clear_folder_drop_preview();
-                return;
-            }
-            let kind = classify_folder_drop(&event.uris, &event.links, false);
-            store.set_folder_drop_preview(folder_drop_preview_for(
-                kind,
-                right_side_preview_style(store),
-            ));
-        })
-        .on_file_drag_leave(move || store.schedule_folder_drop_leave())
-        .on_file_drop(move |event: &FileDropEvent| {
-            store.clear_folder_drop_preview();
-            let kind = classify_folder_drop(&event.uris, &event.links, !event.files.is_empty());
-            handle_main_pane_drop(store, kind);
-        })
-        .child(props.children)
-}
-
-/// The props of [`WorkspaceDropZone`].
-#[derive(Debug, Clone, PartialEq, Props)]
-pub struct WorkspaceDropZoneProps {
-    /// The window's content.
-    pub children: Prop<Children>,
-}
-
-/// A zero-height reactive anchor, so daemon snapshot arrivals produce a commit
-/// even when only non-visual session state changed.
-#[component]
-pub fn SnapshotAnchor() -> impl IntoElement {
-    let store = crate::bridge::store();
-    view().h(px(0.0)).w(move || {
-        px(if store.revision_signal().get().is_multiple_of(2) {
-            0.0
-        } else {
-            0.01
-        })
-    })
 }

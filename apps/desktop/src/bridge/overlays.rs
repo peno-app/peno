@@ -6,7 +6,9 @@ use nsh_core::prelude::*;
 use super::store;
 use crate::i18n::chinese;
 use crate::state::workspace_drop::{
-    FolderDropKind, FolderDropPreview, FolderDropPreviewStyle, workspace_drop_card_label,
+    FolderDropKind, FolderDropPreview, FolderDropPreviewStyle, classify_folder_drop,
+    folder_drop_preview_for, handle_main_pane_drop, right_side_drop_enabled,
+    right_side_preview_style, workspace_drop_card_label,
 };
 use crate::ui::folder_artwork;
 
@@ -112,5 +114,32 @@ impl Overlays {
     /// Closes the image preview.
     pub fn close_image(_cx: &mut ModuleCx) {
         store().close_image_preview();
+    }
+
+    /// Handles files dragged over the main window.
+    pub fn drag_enter(uris: Vec<String>, links: Vec<String>, _cx: &mut ModuleCx) {
+        let store = store();
+        if store.folder_drop_blocked() || !right_side_drop_enabled(store) {
+            store.clear_folder_drop_preview();
+            return;
+        }
+        let kind = classify_folder_drop(&uris, &links, false);
+        store.set_folder_drop_preview(folder_drop_preview_for(
+            kind,
+            right_side_preview_style(store),
+        ));
+    }
+
+    /// Handles the drag leaving the main window.
+    pub fn drag_leave(_cx: &mut ModuleCx) {
+        store().schedule_folder_drop_leave();
+    }
+
+    /// Handles files dropped on the main window.
+    pub fn drop(uris: Vec<String>, links: Vec<String>, has_files: bool, _cx: &mut ModuleCx) {
+        let store = store();
+        store.clear_folder_drop_preview();
+        let kind = classify_folder_drop(&uris, &links, has_files);
+        handle_main_pane_drop(store, kind);
     }
 }

@@ -22,9 +22,6 @@ use nsh_core::prelude::*;
 #[native_module("peno/native")]
 fn native(registry: &mut Registry) {
     registry.tokens_from(ui::theme::tokens_source);
-    registry
-        .register::<ui::WorkspaceDropZone>()
-        .register::<ui::SnapshotAnchor>();
     bridge::register(registry);
     registry.assets(assets!());
 }

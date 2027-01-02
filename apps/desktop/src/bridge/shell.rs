@@ -1,11 +1,55 @@
 //! Main window layout state and commands.
 
 use nsh_core::element::computed;
+use nsh_core::element::desktop::current_window;
 use nsh_core::prelude::*;
 
 use super::store;
-use crate::state::MainPane;
+use crate::state::{MainPane, Store};
 use crate::ui::Directory;
+
+/// Installs the app menu and window-wide hooks for the lifetime of the store.
+pub(crate) fn install_hooks(store: Store) {
+    crate::ui::menu::install(store, crate::ui::rail_directory(store));
+    #[cfg(target_os = "macos")]
+    {
+        let settings_open = store.settings_open_signal();
+        let owner = Owner::current();
+        effect(move || {
+            let open = settings_open.get();
+            owner.run(|| {
+                spawn(async move {
+                    let _ = run_on_main_thread(move || {
+                        if open {
+                            crate::macos_window_drag::install_for_settings_window();
+                        } else {
+                            crate::macos_window_drag::cleanup();
+                        }
+                    })
+                    .await;
+                });
+            });
+        });
+    }
+    current_window().on_focus_change(move |focused| {
+        if !focused {
+            store.clear_folder_drop_preview();
+        }
+        store.on_window_focus(focused);
+    });
+    effect(move || {
+        let blocked = store.image_preview_signal().get().is_some()
+            || store.rename_target().get().is_some()
+            || store.workspace_settings_signal().get().is_some()
+            || store.bot_settings_signal().get().is_some()
+            || store.main_pane_signal().get() != MainPane::Chat;
+        if blocked {
+            drop(set_timeout(std::time::Duration::ZERO, move || {
+                store.clear_folder_drop_preview();
+            }));
+        }
+    });
+}
 
 /// What the main window layout shows.
 #[derive(Debug, Clone, PartialEq, JsObject)]
@@ -91,5 +135,12 @@ impl MainShell {
     /// Restarts the app to replace an unusable background service.
     pub fn restart(_cx: &mut ModuleCx) {
         store().restart_desktop();
+    }
+
+    /// Bumps once per daemon snapshot so TSX commits even when only
+    /// non-visual session state changed.
+    pub fn revision(_cx: &mut ModuleCx) -> Memo<u64> {
+        let revision = store().revision_signal();
+        computed(move || revision.get())
     }
 }
