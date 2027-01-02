@@ -3,6 +3,24 @@ use super::support::*;
 use nsh_core::element::px;
 use nsh_engine::ColorScheme;
 use std::path::PathBuf;
+use std::sync::{Mutex, OnceLock};
+
+static WARNINGS: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
+struct WarningCapture;
+impl log::Log for WarningCapture {
+    fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
+        metadata.level() <= log::Level::Warn
+    }
+    fn log(&self, record: &log::Record<'_>) {
+        if self.enabled(record.metadata())
+            && let Some(warnings) = WARNINGS.get()
+        {
+            warnings.lock().unwrap().push(record.args().to_string());
+        }
+    }
+    fn flush(&self) {}
+}
+static CAPTURE: WarningCapture = WarningCapture;
 
 fn luma(channel: u32) -> f64 {
     let c = channel as f64 / 255.0;
@@ -225,4 +243,68 @@ fn message_rendering_keeps_contrast_and_60pt_inset_in_light_and_dark() {
             problems.join("\n")
         );
     }
+}
+
+#[test]
+fn tsx_icons_and_add_menu_emit_no_runtime_warnings() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let warnings = WARNINGS.get_or_init(|| Mutex::new(Vec::new()));
+    let _ = log::set_logger(&CAPTURE);
+    log::set_max_level(log::LevelFilter::Warn);
+    warnings.lock().unwrap().clear();
+
+    let (mut app, _project, _log) = start_app("icon-warnings");
+    app.wait_for("Open Folder").unwrap();
+    app.press("Open Folder").unwrap();
+    app.wait_for("New Session").unwrap();
+
+    // Opening a session renders provider marks, the brand signal mark and
+    // composer status icons; a message turn renders assistant/tool icons too.
+    app.type_text(input_selector(), "hello").unwrap();
+    app.submit(input_selector()).unwrap();
+    app.wait_for("Hello, I'm fake claude.").unwrap();
+    app.wait_for("Idle · $0.001").unwrap();
+
+    // Open, navigate and dismiss the composer add menu so its reactive state
+    // transitions run (ComposerAddMenu.tsx).
+    app.press("id:composer-add").unwrap();
+    app.wait_for("id:add-menu-files").unwrap();
+    app.press_key("down").unwrap();
+    app.press_key("enter").unwrap();
+    app.wait_for("id:add-menu-search").unwrap();
+    app.press_key("escape").unwrap();
+    app.wait_for("id:add-menu-files").unwrap();
+    app.press_key("escape").unwrap();
+    app.wait_for_gone("id:composer-add-panel", std::time::Duration::from_secs(2))
+        .unwrap();
+
+    // Provider marks on the Usage page reach `<Icon>` directly.
+    app.press("id:usage-open").unwrap();
+    app.wait_for("id:usage-refresh").unwrap();
+    app.press("id:usage-providers").unwrap();
+    app.wait_for("id:usage-providers-panel").unwrap();
+
+    let captured = warnings.lock().unwrap().clone();
+    let unsupported: Vec<_> = captured
+        .iter()
+        .filter(|warning| warning.contains("svg: unsupported source"))
+        .cloned()
+        .collect();
+    assert!(
+        unsupported.is_empty(),
+        "unsupported SVG sources: {unsupported:#?}"
+    );
+    // TSX reactive effects report `<anonymous> (bundle.js:line:col)`, while
+    // unrelated Rust effects report a `.rs:` path.
+    let effect_writes: Vec<_> = captured
+        .iter()
+        .filter(|warning| {
+            warning.contains("a signal was written in an effect") && warning.contains("bundle.js:")
+        })
+        .cloned()
+        .collect();
+    assert!(
+        effect_writes.is_empty(),
+        "TSX reactive effect writes: {effect_writes:#?}"
+    );
 }
