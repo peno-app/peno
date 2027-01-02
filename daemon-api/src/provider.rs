@@ -2,8 +2,6 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::agent::events::{EffortOption, EffortState, PermissionMode};
-
 /// Identifies a provider (stored on sessions and in persisted state).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -302,74 +300,4 @@ impl ProviderKind {
             Self::Dsh => " web",
         }
     }
-}
-
-/// Permission modes offered by a provider's UI controls. Kept here as a pure
-/// UI-facing capability table; provider wire encoding stays in `peno-daemon`.
-pub fn permission_modes(kind: ProviderKind) -> &'static [PermissionMode] {
-    const ALL: &[PermissionMode] = &[
-        PermissionMode::Ask,
-        PermissionMode::AcceptEdits,
-        PermissionMode::Auto,
-        PermissionMode::FullAccess,
-    ];
-    match kind {
-        ProviderKind::Claude
-        | ProviderKind::Qoder
-        | ProviderKind::CodeBuddy
-        | ProviderKind::Antigravity => ALL,
-        ProviderKind::Codex | ProviderKind::Fx => &[
-            PermissionMode::Ask,
-            PermissionMode::Auto,
-            PermissionMode::FullAccess,
-        ],
-        ProviderKind::CommandCode => &[
-            PermissionMode::Ask,
-            PermissionMode::AcceptEdits,
-            PermissionMode::FullAccess,
-        ],
-        ProviderKind::Dsh | ProviderKind::OpenCode => {
-            &[PermissionMode::Ask, PermissionMode::FullAccess]
-        }
-        ProviderKind::Pi => &[],
-    }
-}
-
-/// Permission mode for new sessions unless the user picks another.
-pub fn default_permission_mode(_kind: ProviderKind) -> PermissionMode {
-    PermissionMode::Auto
-}
-
-/// Effort choices known before the provider reports any.
-pub fn default_effort_state(kind: ProviderKind) -> EffortState {
-    let level = |id: &str| EffortOption {
-        id: id.to_owned(),
-        label: id.to_owned(),
-    };
-    match kind {
-        ProviderKind::Claude => EffortState {
-            options: ["low", "medium", "high", "xhigh", "max"]
-                .into_iter()
-                .map(level)
-                .collect(),
-            selected: None,
-            allow_default: true,
-            config_id: None,
-        },
-        ProviderKind::Pi => EffortState {
-            options: ["off", "minimal", "low", "medium", "high", "xhigh", "max"]
-                .into_iter()
-                .map(level)
-                .collect(),
-            selected: None,
-            allow_default: false,
-            config_id: None,
-        },
-        _ => EffortState::default(),
-    }
-}
-
-/// Whether the effort option is tied to the active model.
-pub fn effort_tracks_model_config(kind: ProviderKind) -> bool {
-    kind.capabilities().effort_tracks_model_config
 }
