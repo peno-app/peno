@@ -10,8 +10,12 @@ import { Timeline } from "./Timeline";
 
 const header = live<ChatHeader>(() => Chat.state());
 
+/** Accepts either a Lucide `data:` URI or inline SVG markup (artwork/provider marks). */
 export function svgSource(markup: string): string {
-  return markup ? `data:image/svg+xml;utf8,${encodeURIComponent(markup)}` : "";
+  if (!markup) return "";
+  return markup.startsWith("data:image/svg+xml")
+    ? markup
+    : `data:image/svg+xml;utf8,${encodeURIComponent(markup)}`;
 }
 
 function SessionMenu() {
@@ -65,11 +69,7 @@ function SessionHeader(props: { state: ChatHeader }) {
       style={{ paddingRight: 20 + titleBar().right }}
     >
       <View class="min-w-0 flex-1 flex-row items-center gap-2">
-        <Image
-          src={svgSource(state().workspaceIcon)}
-          accessible={false}
-          class="size-[18px] shrink-0 text-muted-foreground"
-        />
+        <Icon icon={state().workspaceIcon} size={18} tone="muted-foreground" />
         <Text class="max-w-[35%] shrink truncate text-sm font-medium text-muted-foreground">
           {state().workspace}
         </Text>
@@ -84,7 +84,7 @@ function SessionHeader(props: { state: ChatHeader }) {
         </Text>
       </View>
       <View testID="session-status" class="shrink-0 flex-row items-center gap-2">
-        <Image src={svgSource(state().statusIcon)} accessible={false} class="size-4 shrink-0" />
+        <Icon icon={state().statusIcon} size={16} />
         <Text role="status" accessibilityLiveRegion="polite" class="text-[13px] font-medium text-muted-foreground">
           {state().statusLabel}
         </Text>

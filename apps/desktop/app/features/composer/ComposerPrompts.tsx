@@ -11,12 +11,6 @@ import { Button, Icon, icons } from "../../ui";
 
 const composer = live<ComposerState>(() => ComposerBridge.state());
 
-const SHIELD_ICON =
-  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M12 8v4"/><circle cx="12" cy="16" r="0.5" fill="currentColor"/></svg>';
-const EYE_ICON =
-  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M2 12Q12-4 22 12 12 28 2 12ZM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0"/></svg>';
-const CHECK_ICON =
-  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>';
 
 /** Shown when the active agent is unavailable for a finished session. */
 export function ComposerReadOnlyCard() {
@@ -26,7 +20,7 @@ export function ComposerReadOnlyCard() {
       testID="composer-read-only"
       class="mb-10 min-h-[88px] w-full flex-row items-center gap-4 rounded-2xl bg-surface-subtle px-5 py-4"
     >
-      <Icon svg={EYE_ICON} size={22} tone="muted-foreground" />
+      <Icon icon={icons.eye} size={22} tone="muted-foreground" />
       <View class="min-w-0 flex-1 flex-col gap-1">
         <Text class="text-[15px] font-medium text-foreground">
           {t("name_is_unavailable_6083a0", { name: state()?.readOnlyName ?? "" })}
@@ -58,7 +52,7 @@ function OptionIndicator(props: { multi: boolean; selected: boolean }) {
           when={props.multi}
           else={<View class="size-1.5 rounded-full bg-primary-foreground" />}
         >
-          <Icon svg={CHECK_ICON} size={12} tone="primary-foreground" />
+          <Icon icon={icons.check} size={12} tone="primary-foreground" />
         </If>
       </If>
     </View>
@@ -262,7 +256,7 @@ export function ComposerPermissionBar() {
       >
         <View class="w-full flex-row items-center gap-3">
           <View class="size-9 flex-none items-center justify-center rounded-lg bg-secondary text-accent-ink">
-            <Icon svg={SHIELD_ICON} size={20} tone="accent-ink" />
+            <Icon icon={icons.shieldAlert} size={20} tone="accent-ink" />
           </View>
           <Text class="min-w-0 flex-1 text-[17px] font-semibold text-foreground">
             {prompt()?.title ?? ""}

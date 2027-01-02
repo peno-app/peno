@@ -15,7 +15,7 @@ pub struct IconOption {
     pub id: String,
     /// Label in the interface language.
     pub label: String,
-    /// SVG markup using `currentColor`.
+    /// SVG data URI or markup using `currentColor`.
     pub svg: String,
 }
 

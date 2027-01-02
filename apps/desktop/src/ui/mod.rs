@@ -23,7 +23,7 @@ pub(crate) use sidebar::{
 };
 
 #[allow(dead_code)]
-const FOLDER_PLUS_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/><path d="M12 10v6"/><path d="M9 13h6"/></svg>"#;
+const FOLDER_PLUS_ICON: &str = nsh_icon_lucide::Lucide::FolderPlus.data_uri();
 
 /// State the sidebar and the panes share. It lives in its own root, like the
 /// store, so no single component owns it.

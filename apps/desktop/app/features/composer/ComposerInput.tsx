@@ -23,14 +23,9 @@ import {
   type ComposerState,
 } from "peno/native";
 import { live } from "../../lib/live";
-import { Icon } from "../../ui";
+import { Icon, icons } from "../../ui";
 
 const composer = live<ComposerState>(() => ComposerBridge.state());
-
-const SKILL_ICON =
-  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z"/><path d="M12 22V12"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="m7.5 4.27 9 5.15"/></svg>';
-const FILE_ICON =
-  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/></svg>';
 
 interface DroppedPayload {
   name: string;
@@ -58,7 +53,7 @@ function AttachmentChip(props: { attachment: ComposerAttachment }) {
         when={attachment().image && attachment().preview !== null}
         else={
           <View class="size-11 flex-none items-center justify-center rounded-md bg-muted">
-            <Icon svg={FILE_ICON} size={14} tone="muted-foreground" />
+            <Icon icon={icons.file} size={14} tone="muted-foreground" />
           </View>
         }
       >
@@ -123,7 +118,7 @@ function TriggerRows(props: { items: AddMenuItem[]; highlight: number }) {
               }`}
             >
               <If when={item().skill}>
-                <Icon svg={SKILL_ICON} size={13} tone="muted-foreground" />
+                <Icon icon={icons.skill} size={13} tone="muted-foreground" />
               </If>
               <Text class="flex-none truncate font-mono text-xs font-medium text-foreground">
                 {item().label}

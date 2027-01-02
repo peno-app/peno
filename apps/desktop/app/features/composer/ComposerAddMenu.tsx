@@ -10,12 +10,6 @@ import { Icon, icons } from "../../ui";
 
 const menu = live<AddMenuState>(() => ComposerBridge.addMenuState());
 
-const PAPERCLIP_ICON =
-  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>';
-const SKILL_ICON =
-  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z"/><path d="M12 22V12"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="m7.5 4.27 9 5.15"/></svg>';
-const ARROW_LEFT_ICON =
-  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>';
 
 const rowClass = (selected: boolean) =>
   `h-8 w-full flex-row items-center gap-2 rounded-lg px-2 transition-colors motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-ring ${
@@ -74,7 +68,7 @@ function Picker() {
           onPress={() => ComposerBridge.setAddMenuPage("root")}
           class="size-7 flex-none items-center justify-center rounded-md hover:bg-foreground/6 active:opacity-70 focus-visible:outline-2 focus-visible:outline-ring"
         >
-          <Icon svg={ARROW_LEFT_ICON} size={14} tone="muted-foreground" />
+          <Icon icon={icons.arrowLeft} size={14} tone="muted-foreground" />
         </BaseButton>
         <Text class="min-w-0 flex-1 truncate text-xs font-semibold text-foreground">
           {title()}
@@ -135,7 +129,7 @@ function Picker() {
                     class={rowClass(index() === highlight())}
                   >
                     <If when={item().skill}>
-                      <Icon svg={SKILL_ICON} size={13} tone="muted-foreground" />
+                      <Icon icon={icons.skill} size={13} tone="muted-foreground" />
                     </If>
                     <Text class="flex-none truncate font-mono text-xs font-medium text-foreground">
                       {item().label}
@@ -281,7 +275,7 @@ export function ComposerAddMenu() {
           <View role="menu" class="w-full flex-col gap-px p-1">
             <RootRow
               testID="add-menu-files"
-              icon={PAPERCLIP_ICON}
+              icon={icons.paperclip}
               label={t("files_or_images_4eb7f5")}
               detail=""
               chevron={false}
@@ -292,7 +286,7 @@ export function ComposerAddMenu() {
             <View class="my-1 h-px w-full bg-border/35" />
             <RootRow
               testID="add-menu-skills"
-              icon={SKILL_ICON}
+              icon={icons.skill}
               label={t("skills_cf5696")}
               detail={(state()?.skillsCount ?? 0) > 0 ? String(state()?.skillsCount ?? 0) : ""}
               chevron

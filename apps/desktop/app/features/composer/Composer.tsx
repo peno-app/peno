@@ -20,24 +20,19 @@ import { SessionConfigPicker } from "./SessionConfigPicker";
 const composer = live<ComposerState>(() => ComposerBridge.state());
 const picker = live<SessionPickerState>(() => SessionPicker.state());
 
-const SEND_ICON =
-  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>';
-const STOP_ICON =
-  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="5" width="14" height="14" rx="2"/></svg>';
-
 function TransportButton() {
   const stop = () => composer()?.action === "stop";
   const disabled = () => composer()?.sendDisabled ?? true;
   const tooltipID = () => (stop() ? "composer-stop-tooltip" : "composer-send-tooltip");
   const icon = () => {
-    if (stop()) return STOP_ICON;
+    if (stop()) return icons.stop;
     switch (composer()?.action) {
       case "queue":
         return icons.queue;
       case "steer":
         return icons.steer;
       default:
-        return SEND_ICON;
+        return icons.arrowUp;
     }
   };
   return (

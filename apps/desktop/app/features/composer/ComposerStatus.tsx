@@ -13,20 +13,7 @@ import { Icon, icons } from "../../ui";
 
 const status = live<ComposerStatusState>(() => ComposerStatusBridge.state());
 
-const FOLDER_ICON =
-  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>';
-const GIT_BRANCH_ICON =
-  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="6" y1="3" x2="6" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>';
-const COMMIT_ICON =
-  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><line x1="3" y1="12" x2="9" y2="12"/><line x1="15" y1="12" x2="21" y2="12"/></svg>';
-const CHEVRON_DOWN_ICON =
-  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>';
-const SEARCH_ICON =
-  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5"/></svg>';
-const GAUGE_ICON =
-  '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></svg>';
-const BOLT_ICON =
-  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M14 2 4 14h7l-1 8 10-12h-7Z"/></svg>';
+/// Peno brand mark: the open ring and orange signal dot (artwork, not a UI icon).
 const SIGNAL_ICON =
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"><path d="M14.5 3.65A8.6 8.6 0 1 0 20.4 11" stroke="currentColor" stroke-linecap="round" stroke-width="2.3"/><circle cx="18.6" cy="6.24" r="2.4" fill="#FF8001"/></svg>';
 
@@ -330,7 +317,7 @@ function SpeedTooltip(props: { speed: SpeedView }) {
     >
       <TooltipCardHeader
         title={t("token_speed_466b4f")}
-        icon={GAUGE_ICON}
+        icon={icons.gauge}
         tone={speed().live ? "accent-ink" : "foreground"}
         badge={speed().live ? t("generating_1ffa1e") : undefined}
       />
@@ -486,7 +473,7 @@ function SpeedChip() {
               live() ? "text-accent-ink" : "text-muted-foreground"
             }`}
           >
-            <Icon svg={BOLT_ICON} size={16} tone={live() ? "accent-ink" : "muted-foreground"} />
+            <Icon icon={icons.bolt} size={16} tone={live() ? "accent-ink" : "muted-foreground"} />
             <Text
               class={`text-xs font-medium tabular-nums ${
                 live() ? "text-accent-ink" : "text-muted-foreground"
@@ -510,7 +497,7 @@ function CurrentRow() {
       testID="branch-current"
       class="h-8 w-full flex-row items-center gap-2 rounded-lg bg-secondary px-2"
     >
-      <Icon svg={GIT_BRANCH_ICON} size={16} tone="muted-foreground" />
+      <Icon icon={icons.gitBranch} size={16} tone="muted-foreground" />
       <Text class="min-w-0 flex-1 truncate font-mono text-[13px] font-medium text-foreground">
         {picker()?.current ?? ""}
       </Text>
@@ -590,7 +577,7 @@ function BranchPanel() {
       </View>
       <View class="w-full px-1 pb-1">
         <View class="h-[38px] w-full flex-row items-center gap-2 rounded-[7px] border border-border/45 bg-background px-3 focus-within:border-ring">
-          <Icon svg={SEARCH_ICON} size={16} tone="muted-foreground" />
+          <Icon icon={icons.search} size={16} tone="muted-foreground" />
           <Input
             testID="branch-search"
             autoFocus
@@ -687,7 +674,7 @@ function BranchPanel() {
                   }`}
                 >
                   <Icon
-                    svg={option().create ? icons.plus : GIT_BRANCH_ICON}
+                    svg={option().create ? icons.plus : icons.gitBranch}
                     size={16}
                     tone="muted-foreground"
                   />
@@ -749,7 +736,7 @@ function BranchChip() {
               : "text-muted-foreground hover:text-foreground active:text-accent-ink"
           }`}
         >
-          <Icon svg={GIT_BRANCH_ICON} size={14} tone={open() ? "accent-ink" : "muted-foreground"} />
+          <Icon icon={icons.gitBranch} size={14} tone={open() ? "accent-ink" : "muted-foreground"} />
           <Text
             class={`min-w-0 truncate text-[13px] ${
               open()
@@ -760,7 +747,7 @@ function BranchChip() {
             {git()?.label ?? ""}
           </Text>
           <Icon
-            svg={CHEVRON_DOWN_ICON}
+            svg={icons.chevronDown}
             size={10}
             tone={open() ? "accent-ink" : "muted-foreground"}
           />
@@ -802,7 +789,7 @@ function DetachedChip() {
       }`}
     >
       <Icon
-        svg={copied() ? icons.check : COMMIT_ICON}
+        svg={copied() ? icons.check : icons.commit}
         size={14}
         tone={copied() ? "accent-ink" : "muted-foreground"}
       />
@@ -830,7 +817,7 @@ export function ComposerStatus() {
             onPress={() => ComposerStatusBridge.revealWorkspace()}
             class="min-h-7 min-w-0 max-w-[200px] flex-row items-center gap-1.25 rounded-lg px-1 text-muted-foreground hover:text-foreground active:text-accent-ink focus-visible:outline-2 focus-visible:outline-ring"
           >
-            <Icon svg={FOLDER_ICON} size={14} tone="muted-foreground" />
+            <Icon icon={icons.folder} size={14} tone="muted-foreground" />
             <Text class="min-w-0 truncate text-[13px]">{workspaceName() ?? ""}</Text>
           </BaseButton>
         </If>

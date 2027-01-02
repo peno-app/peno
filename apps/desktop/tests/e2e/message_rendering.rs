@@ -156,13 +156,15 @@ fn message_rendering_keeps_contrast_and_60pt_inset_in_light_and_dark() {
         app.wait_for("id:composer-input").unwrap();
 
         // A fenced code block in a reply.
-        app.type_text(input_selector(), "show codeblock please").unwrap();
+        app.type_text(input_selector(), "show codeblock please")
+            .unwrap();
         app.submit(input_selector()).unwrap();
         app.wait_for("Here is the code:").unwrap();
         app.wait_for("Idle · $0.001").unwrap();
 
         // A tool step with both result and JSON input.
-        app.type_text(input_selector(), "please write note.txt").unwrap();
+        app.type_text(input_selector(), "please write note.txt")
+            .unwrap();
         app.submit(input_selector()).unwrap();
         app.wait_for("Created note.txt.").unwrap();
         app.wait_for("Idle · $0.001").unwrap();

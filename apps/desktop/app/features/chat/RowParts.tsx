@@ -10,23 +10,8 @@ import {
   type RowView,
   type StepView,
 } from "peno/native";
-import { Icon, icons } from "../../ui";
+import { Icon, icons, type IconTone } from "../../ui";
 import { svgSource } from "./ChatPage";
-
-const COPY_ICON =
-  '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>';
-const COPY_CHECK_ICON =
-  '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>';
-const CIRCLE_CHECK_ICON =
-  '<svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg>';
-const CIRCLE_X_ICON =
-  '<svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/></svg>';
-const CIRCLE_ALERT_ICON =
-  '<svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>';
-const CIRCLE_SLASH_ICON =
-  '<svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M4.9 4.9 19.1 19.1"/></svg>';
-const TOOL_CHECK_ICON =
-  '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 4.5 4.5L19 7"/></svg>';
 
 const BODY_INSET = 60;
 
@@ -71,10 +56,10 @@ function CopyIcon(props: { label: string; text: string }) {
         onPress={() => { void copy(); }}
         class="size-6 shrink-0 items-center justify-center rounded-md hover:bg-foreground/6"
       >
-        <Image
-          src={svgSource(copied() ? COPY_CHECK_ICON : COPY_ICON)}
-          accessible={false}
-          class={`size-[14px] ${copied() ? "text-accent-ink" : "text-muted-foreground"}`}
+        <Icon
+          icon={copied() ? icons.check : icons.copy}
+          size={14}
+          tone={copied() ? "accent-ink" : "muted-foreground"}
         />
       </BaseButton>
     </View>
@@ -238,8 +223,8 @@ function AssistantRow(props: { meta: RowMeta; view: RowView }) {
       class="group w-full flex-col items-start gap-2 py-1 pl-[60px]"
     >
       <If when={props.meta.check}>
-        <View class="absolute left-0 top-0 size-8 items-center justify-center bg-background text-success">
-          <Image src={svgSource(COPY_CHECK_ICON)} accessible={false} class="size-[17px]" />
+        <View class="absolute left-0 top-0 size-8 items-center justify-center bg-background">
+          <Icon icon={icons.check} size={17} tone="success" />
         </View>
       </If>
       <View class="w-full">
@@ -369,27 +354,27 @@ function ProcessStepBody(props: { kind: string; body?: StepView["body"] }) {
 }
 
 function StepIcon(props: { step: StepView }) {
-  const tone = () => {
+  const tone = (): IconTone => {
     switch (props.step.status) {
       case "running":
-        return "text-brand-accent";
+        return "brand-accent";
       case "awaiting":
-        return "text-warning";
+        return "warning";
       case "failed":
-        return "text-destructive";
+        return "destructive";
       case "done":
-        return "text-success";
+        return "success";
       default:
-        return "text-muted-foreground";
+        return "muted-foreground";
     }
   };
   return (
     <View class="-ml-1 mr-6 size-6 shrink-0 items-center justify-center rounded-full bg-background">
       <If when={props.step.kind === "thinking" && props.step.status !== "running"}>
-        <Image src={svgSource(CIRCLE_CHECK_ICON)} accessible={false} class="size-[15px]" />
+        <Icon icon={icons.circleCheck} size={15} tone={tone()} />
       </If>
       <If when={props.step.kind === "tool"}>
-        <Image src={svgSource(props.step.icon)} accessible={false} class="size-[15px]" />
+        <Icon icon={props.step.icon} size={15} tone={tone()} />
       </If>
       <If when={props.step.kind === "thinking" && props.step.status === "running"}>
         <View class="flex-row items-center gap-[3px]">
@@ -407,19 +392,18 @@ function ProcessRow(props: { meta: RowMeta; view: RowView }) {
   const single = () => data()?.single ?? false;
   const headerIcon = () => {
     const p = data();
-    if (!p) return "";
-    if (p.awaiting) return CIRCLE_ALERT_ICON;
-    if (p.live) return icons.signal;
-    if (p.failed) return CIRCLE_X_ICON;
-    if (p.interrupted) return CIRCLE_SLASH_ICON;
+    if (!p) return icons.signal;
+    if (p.awaiting) return icons.circleAlert;
+    if (p.failed) return icons.circleX;
+    if (p.interrupted) return icons.circleSlash;
     return icons.signal;
   };
-  const headerTone = () => {
+  const headerTone = (): IconTone => {
     const p = data();
-    if (p?.awaiting) return "text-warning";
-    if (p?.live && !p.awaiting) return "text-brand-accent";
-    if (p?.failed) return "text-destructive";
-    return "text-muted-foreground";
+    if (p?.awaiting) return "warning";
+    if (p?.live && !p.awaiting) return "brand-accent";
+    if (p?.failed) return "destructive";
+    return "muted-foreground";
   };
   const stepBody = (step: StepView) =>
     step.body ? <ProcessStepBody kind={step.kind} body={step.body} /> : undefined;
@@ -470,7 +454,7 @@ function ProcessRow(props: { meta: RowMeta; view: RowView }) {
           class="h-8 w-full flex-row items-center gap-2 rounded-md px-2 hover:bg-foreground/6"
         >
           <View class="-ml-1 mr-6 size-6 shrink-0 items-center justify-center rounded-full bg-background">
-            <Image src={svgSource(headerIcon())} accessible={false} class={`size-5 shrink-0 ${headerTone()}`} />
+            <Icon icon={headerIcon()} size={20} tone={headerTone()} />
           </View>
           <Text
             testID={single() ? `${data()?.steps[0]?.kind ?? "tool"}-step-${props.meta.key}` : undefined}
@@ -491,7 +475,7 @@ function ProcessRow(props: { meta: RowMeta; view: RowView }) {
               <View class="flex-row items-center gap-2 py-[3px]">
                 <View class="size-[18px] w-5 shrink-0 items-center justify-center">
                   <If when={row.kind === "tool"} else={<View class="size-[5px] rounded-full bg-muted-foreground/75" />}>
-                    <Image src={svgSource(row.icon)} accessible={false} class="size-[14px] text-muted-foreground" />
+                    <Icon icon={row.icon} size={14} tone="muted-foreground" />
                   </If>
                 </View>
                 <Text class="min-w-0 flex-1 truncate text-xs text-muted-foreground">{row.summary}</Text>

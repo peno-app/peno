@@ -7,10 +7,6 @@ import { Icon, icons } from "../../ui";
 
 const composer = live<ComposerState>(() => ComposerBridge.state());
 
-const MIC_ICON =
-  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v5M8 22h8"/></svg>';
-const DONE_ICON =
-  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>';
 
 /** Microphone button and live dictation status beside the composer controls. */
 export function ComposerVoiceControls() {
@@ -66,9 +62,9 @@ export function ComposerVoiceControls() {
         </If>
         <If
           when={active()}
-          else={<Icon svg={MIC_ICON} size={16} tone="muted-foreground" />}
+          else={<Icon icon={icons.mic} size={16} tone="muted-foreground" />}
         >
-          <Icon svg={DONE_ICON} size={16} tone="primary-foreground" />
+          <Icon icon={icons.check} size={16} tone="primary-foreground" />
         </If>
       </BaseButton>
     </View>

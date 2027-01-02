@@ -7,10 +7,6 @@ import { Icon, icons } from "../../ui";
 
 const composer = live<ComposerState>(() => ComposerBridge.state());
 
-const CLOCK_ICON =
-  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>';
-const PAPERCLIP_ICON =
-  '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>';
 
 function Tip(props: { label: () => string; children: any }) {
   return (
@@ -59,7 +55,7 @@ export function ComposerQueue() {
           accessibilityLiveRegion="polite"
           class="min-w-0 flex-row items-center gap-3"
         >
-          <Icon svg={CLOCK_ICON} size={17} tone="muted-foreground" />
+          <Icon icon={icons.clock} size={17} tone="muted-foreground" />
           <Text class="flex-none text-xs font-semibold text-muted-foreground">
             {t("queued_count_df7364", { count: state()?.total ?? 0 })}
           </Text>
@@ -149,7 +145,7 @@ export function ComposerQueue() {
                   </If>
                   <If when={item().attachmentLabel !== ""}>
                     <View class="min-w-0 w-full flex-row items-center gap-1">
-                      <Icon svg={PAPERCLIP_ICON} size={11} tone="muted-foreground" />
+                      <Icon icon={icons.paperclip} size={11} tone="muted-foreground" />
                       <View class="min-w-0 flex-1">
                         <Text class="w-full truncate text-[10.5px] text-muted-foreground">
                           {item().attachmentLabel}
