@@ -384,7 +384,7 @@ fn options_state(chat: Chat) -> OptionsSheetState {
                     title,
                     detail,
                     value: String::new(),
-                    icon: "spark".to_owned(),
+                    icon: String::new(),
                     icon_markup: String::new(),
                     monogram: String::new(),
                     selected,

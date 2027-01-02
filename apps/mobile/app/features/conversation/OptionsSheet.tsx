@@ -28,7 +28,7 @@ function RowIcon(props: { row: OptionsRow }) {
           />
         )}
       </If>
-      <If when={row().iconMarkup === "" && row().icon === ""}>
+      <If when={row().iconMarkup === "" && row().icon === "" && row().monogram !== ""}>
         {() => (
           <View
             testID="chat-agent-icon"

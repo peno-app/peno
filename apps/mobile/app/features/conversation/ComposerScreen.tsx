@@ -102,7 +102,7 @@ function RecordingActions(props: { current: Accessor<ComposerState> }) {
 /** The TSX draft input and composer toolbar over the Rust command bridge. */
 export function ComposerScreen() {
   const current = () => state();
-  const inputHeight = signal(44);
+  const inputHeight = signal(52);
   let input: InputRef | undefined;
   let lastBlur = 0;
   let lastFocus = 0;
@@ -164,10 +164,10 @@ export function ComposerScreen() {
       <View
         testID="chat-composer"
         class="w-full rounded-[24px] border border-border bg-surface-subtle"
-        classList={{ "border-ring": voiceActive() || current()?.focused === true }}
+        classList={{ "border-ring": voiceActive() }}
         style={{
           ...floatingGlass(true),
-          ...(liquidGlass && (voiceActive() || current()?.focused === true)
+          ...(liquidGlass && voiceActive()
             ? {
                 glassTintColor:
                   colorScheme() === "dark"
@@ -196,13 +196,13 @@ export function ComposerScreen() {
                 current()?.pickerVisible === true ? "submit" : "newline"
               }
               style={{
-                height: voiceActive() ? 44 : inputHeight(),
+                height: voiceActive() ? 52 : inputHeight(),
                 flex: 1,
                 minWidth: 0,
                 paddingLeft: voiceActive() ? 0 : 12,
                 paddingRight: voiceActive() ? 0 : 12,
-                paddingTop: 10,
-                paddingBottom: 10,
+                paddingTop: 14,
+                paddingBottom: 14,
                 fontSize: 16,
                 lineHeight: 23,
               }}
@@ -220,7 +220,7 @@ export function ComposerScreen() {
               }
               onSubmit={() => Composer.submit()}
               onContentSizeChange={({ size }) =>
-                inputHeight.set(Math.min(140, Math.max(44, size.height + 20)))
+                inputHeight.set(Math.min(148, Math.max(52, size.height + 28)))
               }
             />
           </View>
