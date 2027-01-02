@@ -608,8 +608,9 @@ remounts. Typing with the TSX timeline after the draft-sync debounce: 19 ms / 17
   `src/i18n.rs::apply_language` and persists the existing `language` Storage key, so both TSX catalogs and
   Rust `tr` follow the same locale. Rust `src/i18n.rs` keeps `tr` for bridge strings and shared domain
   labels; unit tests assert locale catalog parity (same keys, non-empty values, matching `%{...}` placeholders)
-  and that every `t("...")` key in `app/` exists in both catalogs. Mobile TSX will get its own `locales/`
-  catalogs when its screens are ported.
+  and that every `t("...")` key in `app/` exists in both catalogs. Mobile TSX has its own
+  `apps/mobile/locales/{en,zh-CN}.json` catalogs with the same parity test; most user-facing mobile
+  strings are localized in `apps/mobile/src/i18n.rs` and delivered through bridge state DTOs.
 - Shared domain output: process group titles/summaries, tool action labels, permission/effort labels,
   message previews, speech error text and Link errors stay in `peno-chat-presentation` / `peno-link` /
   daemon, exported through nshm synchronous functions or localized at command time. Avoid two copies of
