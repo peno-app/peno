@@ -392,18 +392,24 @@ function ProcessRow(props: { meta: RowMeta; view: RowView }) {
   const single = () => data()?.single ?? false;
   const headerIcon = () => {
     const p = data();
-    if (!p) return icons.signal;
+    if (!p) return icons.circleCheck;
     if (p.awaiting) return icons.circleAlert;
     if (p.failed) return icons.circleX;
     if (p.interrupted) return icons.circleSlash;
-    return icons.signal;
+    if (p.live) return icons.signal;
+    return icons.circleCheck;
   };
   const headerTone = (): IconTone => {
     const p = data();
     if (p?.awaiting) return "warning";
     if (p?.live && !p.awaiting) return "brand-accent";
     if (p?.failed) return "destructive";
-    return "muted-foreground";
+    if (p?.interrupted) return "muted-foreground";
+    return p ? "success" : "muted-foreground";
+  };
+  const spinning = () => {
+    const p = data();
+    return !!p && p.live && !p.awaiting && !p.failed;
   };
   const stepBody = (step: StepView) =>
     step.body ? <ProcessStepBody kind={step.kind} body={step.body} /> : undefined;
@@ -454,7 +460,9 @@ function ProcessRow(props: { meta: RowMeta; view: RowView }) {
           class="h-8 w-full flex-row items-center gap-2 rounded-md px-2 hover:bg-foreground/6"
         >
           <View class="-ml-1 mr-6 size-6 shrink-0 items-center justify-center rounded-full bg-background">
-            <Icon icon={headerIcon()} size={20} tone={headerTone()} />
+            <View class={spinning() ? "animate-spin motion-reduce:animate-none" : ""}>
+              <Icon icon={headerIcon()} size={20} tone={headerTone()} />
+            </View>
           </View>
           <Text
             testID={single() ? `${data()?.steps[0]?.kind ?? "tool"}-step-${props.meta.key}` : undefined}
@@ -466,7 +474,6 @@ function ProcessRow(props: { meta: RowMeta; view: RowView }) {
             <Text class="min-w-0 flex-1 truncate text-sm text-muted-foreground">{data()?.detail ?? ""}</Text>
           </If>
           <Icon svg={icons.chevronRight} size={13} tone="muted-foreground" />
-          <View class="flex-1" />
           <Text class="text-[13px] tabular-nums text-muted-foreground">{data()?.elapsed ?? ""}</Text>
         </BaseButton>
         <If when={(data()?.preview.length ?? 0) > 0 && !(data()?.open ?? false) && data()?.live}>
