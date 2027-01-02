@@ -181,7 +181,7 @@ export function AddDesktopSheet() {
                 />
               )}
             </If>
-            <If when={current()?.phase !== "offline"}>
+            <If when={current() && current()?.phase !== "offline"}>
               {() => <ProgressView current={current as Accessor<AddDesktopState>} />}
             </If>
           </View>

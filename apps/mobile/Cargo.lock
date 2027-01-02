@@ -2197,6 +2197,7 @@ dependencies = [
  "getrandom 0.4.4",
  "image",
  "libc",
+ "log",
  "nsh-base",
  "nsh-core",
  "nsh-engine",

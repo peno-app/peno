@@ -16,7 +16,7 @@ const state = live<PairingState>(() => Pairing.state());
 function PairingHeader(props: { current: Accessor<PairingState> }) {
   const current = props.current;
   return (
-    <View class="w-full flex-row items-center gap-3 px-5">
+    <View class="w-full flex-row items-center gap-3 px-5 pb-3">
       <If when={current().reconnecting}>
         {() => (
           <>
@@ -71,8 +71,12 @@ function PairingHeader(props: { current: Accessor<PairingState> }) {
 export function PairingScreen(): JSX.Element {
   const current = () => state();
   return (
-    <View class="w-full flex-1">
-      <PairingHeader current={current as Accessor<PairingState>} />
+    <View class="w-full flex-1 items-center bg-background pt-[env(safe-area-inset-top)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]">
+      <View class="w-full max-w-[620px]">
+        <If when={current()}>
+          {() => <PairingHeader current={current as Accessor<PairingState>} />}
+        </If>
+      </View>
       <If when={current()?.offline}>
         {() => (
           <Scroll testID="chat-pairing-scroll" class="flex-1 w-full" keyboardDismissMode="on-drag">

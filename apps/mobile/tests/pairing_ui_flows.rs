@@ -3,7 +3,7 @@ mod tsx_app;
 
 use sha2::{Digest, Sha256};
 use std::time::Duration;
-use tsx_app::app_config;
+use tsx_app::{app_config, assert_no_js_errors, capture_js_errors};
 
 use nsh_engine::{CacheLocation, CacheOptions};
 use nsh_testing::Headless;
@@ -749,4 +749,29 @@ fn cold_start_restores_cached_directory_and_messages_offline() {
     app.back().unwrap();
     app.wait_for("id:chat-sessions").unwrap();
     app.wait_for("Cached session").unwrap();
+}
+
+#[test]
+fn cold_start_pairing_and_reconnect_render_without_js_errors() {
+    let _guard = capture_js_errors();
+
+    let mut app = Headless::start(app_config()).unwrap();
+    app.wait_for("id:chat-devices").unwrap();
+    app.wait_for("id:chat-connect").unwrap();
+    assert_no_js_errors();
+    drop(app);
+
+    let stored = devices(vec![serde_json::json!({
+        "id": 1,
+        "workspace": "Studio",
+        "credentials": credentials("ws://127.0.0.1:1/v2/ws"),
+    })]);
+    let mut config = app_config();
+    config.storage = Some(nsh_testing::MemoryStorage::new([(
+        "link_v2".to_owned(),
+        stored,
+    )]));
+    let mut app = Headless::start(config).unwrap();
+    app.wait_for("id:chat-forget").unwrap();
+    assert_no_js_errors();
 }

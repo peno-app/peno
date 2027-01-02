@@ -623,7 +623,7 @@ export function TimelineScreen() {
               </View>
             )}
           </If>
-          <If when={current()?.loadingConversation !== true}>
+          <If when={current() && current()?.loadingConversation !== true}>
             {() => (
               <View class="w-full items-center gap-4 px-8 pt-28">
                 <If when={(current()?.agentMark ?? "") !== ""}>

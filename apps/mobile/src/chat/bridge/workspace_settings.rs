@@ -10,29 +10,36 @@ use probe::app::WorkspaceIcon as WireWorkspaceIcon;
 
 #[derive(Clone, Copy)]
 struct SettingsUi {
-    name_draft: Signal<String>,
+    /// `(workspace id, draft name)`: keyed by workspace so opening a different
+    /// workspace resets the draft without writing a signal inside an effect.
+    name_draft: Signal<Option<(u64, String)>>,
 }
 
-pub(super) fn init_settings_ui(chat: Chat) {
+pub(super) fn init_settings_ui(_chat: Chat) {
     let slot = global::<Option<SettingsUi>>();
     if slot.get_untracked().is_some() {
         return;
     }
-    let name_draft = signal(String::new());
-    effect(move || {
-        let name = chat.workspace_settings.get().and_then(|id| {
-            chat.workspaces
-                .with_untracked(|items| items.iter().find(|w| w.id == id).map(|w| w.name.clone()))
-        });
-        name_draft.set(name.unwrap_or_default());
-    });
-    slot.set(Some(SettingsUi { name_draft }));
+    slot.set(Some(SettingsUi {
+        name_draft: signal(None),
+    }));
 }
 
 fn settings_ui() -> SettingsUi {
     global::<Option<SettingsUi>>()
         .get_untracked()
         .expect("workspace settings UI initialized with the client")
+}
+
+fn name_draft(chat: Chat) -> String {
+    let id = chat.workspace_settings.get().unwrap_or_default();
+    match settings_ui().name_draft.get() {
+        Some((draft_id, name)) if draft_id == id => name,
+        _ => chat
+            .workspaces
+            .with(|items| items.iter().find(|w| w.id == id).map(|w| w.name.clone()))
+            .unwrap_or_default(),
+    }
 }
 
 /// A selectable built-in workspace icon.
@@ -114,7 +121,7 @@ fn settings_state(chat: Chat) -> WorkspaceSettingsState {
             "显示在侧边栏中。留空则使用文件夹名称。",
         )
         .to_owned(),
-        name: settings_ui().name_draft.get(),
+        name: name_draft(chat),
         disabled: chat.pending.get(),
         icon_label: tr("Workspace icon", "工作区图标").to_owned(),
         current_icon_label: tr("Current icon", "当前图标").to_owned(),
@@ -138,7 +145,15 @@ fn save_name(chat: Chat) {
     let Some(id) = chat.workspace_settings.get_untracked() else {
         return;
     };
-    let trimmed = settings_ui().name_draft.get_untracked().trim().to_owned();
+    let trimmed = match settings_ui().name_draft.get_untracked() {
+        Some((draft_id, name)) if draft_id == id => name,
+        _ => chat
+            .workspace_setting(id)
+            .map(|workspace| workspace.name)
+            .unwrap_or_default(),
+    }
+    .trim()
+    .to_owned();
     let current = chat
         .workspace_setting(id)
         .map(|workspace| workspace.name)
@@ -173,7 +188,11 @@ impl WorkspaceSettings {
 
     /// The name field changed.
     pub fn set_name(name: String, _cx: &mut ModuleCx) {
-        settings_ui().name_draft.set(name);
+        let id = chat()
+            .workspace_settings
+            .get_untracked()
+            .unwrap_or_default();
+        settings_ui().name_draft.set(Some((id, name)));
     }
 
     /// Save the name and close the sheet.
@@ -262,18 +281,46 @@ mod tests {
         }));
         chat.workspace_settings.set(Some(7));
         init_settings_ui(chat);
-        view().child(text(move || {
-            let state = settings_state(chat);
-            format!(
-                "{}|{}|{}|{}|{}|{}",
-                state.open,
-                state.name,
-                state.current_icon_markup.contains("M4.5 16.5"),
-                state.icons.len(),
-                state.icons.iter().any(|i| i.id == "rocket" && i.selected),
-                state.remove_label
+        view()
+            .child(text(move || {
+                let state = settings_state(chat);
+                format!(
+                    "{}|{}|{}|{}|{}|{}",
+                    state.open,
+                    state.name,
+                    state.current_icon_markup.contains("M4.5 16.5"),
+                    state.icons.len(),
+                    state.icons.iter().any(|i| i.id == "rocket" && i.selected),
+                    state.remove_label
+                )
+            }))
+            .child(
+                button()
+                    .test_id("set-draft")
+                    .on_press(move || {
+                        settings_ui()
+                            .name_draft
+                            .set(Some((7, "Draft Studio".into())));
+                    })
+                    .child(text("Set draft")),
             )
-        }))
+            .child(
+                button()
+                    .test_id("open-other")
+                    .on_press(move || {
+                        chat.workspaces.update(|items| {
+                            items.push(Workspace {
+                                id: 8,
+                                name: "Other".into(),
+                                icon: None,
+                                sessions: vec![],
+                                truncated: false,
+                            })
+                        });
+                        chat.workspace_settings.set(Some(8));
+                    })
+                    .child(text("Open other")),
+            )
     }
 
     #[test]
@@ -281,6 +328,20 @@ mod tests {
         let mut app =
             Headless::start(EngineConfig::new(nsh_testing::windowed_root::<Fixture>())).unwrap();
         app.wait_for("true|Studio|true|8|true|Remove workspace")
+            .unwrap();
+    }
+
+    #[test]
+    fn name_draft_follows_the_open_workspace_without_an_effect() {
+        let mut app =
+            Headless::start(EngineConfig::new(nsh_testing::windowed_root::<Fixture>())).unwrap();
+        app.wait_for("true|Studio|true|8|true|Remove workspace")
+            .unwrap();
+        app.press("id:set-draft").unwrap();
+        app.wait_for("true|Draft Studio|true|8|true|Remove workspace")
+            .unwrap();
+        app.press("id:open-other").unwrap();
+        app.wait_for("true|Other|false|8|false|Remove workspace")
             .unwrap();
     }
 }

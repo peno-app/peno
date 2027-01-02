@@ -22,7 +22,7 @@ import {
 } from "../../lib/icons";
 
 const state = live<ProgressState>(() => Progress.state());
-const current = (): ProgressState => state()!;
+const current = (): ProgressState | undefined => state();
 
 function Spinner(props: { size: number; reduceMotion: boolean }) {
   const spin = createMotion();
@@ -140,11 +140,9 @@ function RecentActivity(props: { current: Accessor<ProgressState> }) {
   );
 }
 
-/** The connecting, SAS verification and reconnecting states over the Rust bridge. */
-export function ProgressScreen() {
+function ProgressContent(props: { current: Accessor<ProgressState> }) {
+  const current = props.current;
   return (
-    <If when={current()}>
-      {() => (
     <Scroll class="w-full flex-1" keyboardDismissMode="on-drag">
       <View
         class="w-full max-w-[520px] self-center pb-[calc(env(safe-area-inset-bottom)+8px)]"
@@ -231,7 +229,7 @@ export function ProgressScreen() {
                   </Text>
                 </View>
                 <If when={current().logOpen}>
-                  {() => <RecentActivity current={current as Accessor<ProgressState>} />}
+                  {() => <RecentActivity current={current} />}
                 </If>
                 <If when={!current().logOpen}>
                   {() => (
@@ -269,7 +267,14 @@ export function ProgressScreen() {
         </View>
       </View>
     </Scroll>
-      )}
+  );
+}
+
+/** The connecting, SAS verification and reconnecting states over the Rust bridge. */
+export function ProgressScreen() {
+  return (
+    <If when={current()}>
+      {() => <ProgressContent current={current as Accessor<ProgressState>} />}
     </If>
   );
 }

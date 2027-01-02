@@ -7,10 +7,60 @@
 //! frames deserialize.
 
 use std::path::Path;
-use std::sync::OnceLock;
+use std::sync::{Mutex, MutexGuard, Once, OnceLock};
 
 use nsh_core::element::Registry;
 use nsh_engine::{Bundle, EngineConfig};
+
+static JS_ERRORS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+static TEST_LOCK: Mutex<()> = Mutex::new(());
+static LOGGER: Once = Once::new();
+
+struct JsErrorLogger;
+
+impl log::Log for JsErrorLogger {
+    fn enabled(&self, metadata: &log::Metadata) -> bool {
+        metadata.target() == "js" && metadata.level() <= log::Level::Error
+    }
+
+    fn log(&self, record: &log::Record) {
+        if self.enabled(record.metadata()) {
+            JS_ERRORS
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .push(record.args().to_string());
+        }
+    }
+
+    fn flush(&self) {}
+}
+
+/// Serializes tests that assert on JS runtime errors and starts capturing them.
+pub fn capture_js_errors() -> MutexGuard<'static, ()> {
+    LOGGER.call_once(|| {
+        let _ = log::set_logger(&JsErrorLogger);
+        log::set_max_level(log::LevelFilter::Error);
+    });
+    let guard = TEST_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    JS_ERRORS
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .clear();
+    guard
+}
+
+/// Fails if the JS runtime reported an unhandled rejection or error.
+pub fn assert_no_js_errors() {
+    let errors = JS_ERRORS
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .clone();
+    assert!(
+        errors.is_empty(),
+        "JS runtime errors: {}",
+        errors.join("; ")
+    );
+}
 
 /// An engine config for the TSX entry. Built once per test binary.
 pub fn app_config() -> EngineConfig {
