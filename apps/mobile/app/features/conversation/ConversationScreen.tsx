@@ -1,4 +1,4 @@
-import { Text, View } from "nsh";
+import { keyboardFrame, safeAreaInsets, Text, View } from "nsh";
 import { Conversation, type ConversationState } from "peno-mobile/native";
 import { live } from "../../lib/live";
 import { AttachmentSheetScreen } from "./AttachmentSheet";
@@ -13,8 +13,16 @@ const state = live<ConversationState>(() => Conversation.state());
 /** The conversation page over thin Rust slots; each slot moves to TSX in turn. */
 export function ConversationScreen() {
   const current = () => state();
+  const insets = safeAreaInsets();
+  // Keep the composer above the home indicator when the keyboard is hidden,
+  // and above the keyboard without adding the home indicator twice.
+  const bottomPadding = () =>
+    (keyboardFrame().height > 0 ? keyboardFrame().height : insets().bottom) + 10;
   return (
-    <View class="flex-1 w-full items-center bg-background pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] pb-[calc(env(keyboard-inset-height)+10px)]">
+    <View
+      class="flex-1 w-full items-center bg-background pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]"
+      style={{ paddingBottom: bottomPadding() }}
+    >
       <View class="w-full flex-1 max-w-[620px] min-h-0">
         <If when={current()?.truncated === true}>
           {() => (

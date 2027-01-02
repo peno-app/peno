@@ -57,6 +57,7 @@ export function ScanSheet() {
       open={current()?.open === true}
       accessibilityLabel={current()?.title}
       presentation="fullScreen"
+      statusBar={{ foreground: "light" }}
       animation={current()?.reduceMotion === true ? "none" : "slide"}
       closeOnSwipe
       closeOnEscape
