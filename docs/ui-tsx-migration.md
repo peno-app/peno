@@ -591,9 +591,14 @@ remounts. Typing with the TSX timeline after the draft-sync debounce: 19 ms / 17
   Streaming produced 627 commits, 8456 view ops total (max 139 per commit), 6988 mount items total,
   median 462 µs / p95 651 µs / max 5113 µs, with ~2837 mounted nodes throughout — no full-list
   remounts and the reply completed.
-- **Gaps still unmeasured**: frame-rate/CPU on physical iOS/Android and desktop hosts, CJK IME
-  composition and cross-line copy/selection under the same loads, and a 10k-message desktop
-  benchmark (`timeline_perf.rs` currently covers the mobile timeline).
+- **10k messages (desktop TSX timeline)**: `nsh test --trace` with a 10,000-line Claude transcript
+  (5,000 user + 5,000 assistant items) seeded in a temp daemon `state.json` and `~/.claude/projects`
+  (`/tmp/peno-test-env/perf10k-desktop.sh`), 1180×760 window. Opening took 3 commits totaling
+  ~110 ms (45.5 / 12.1 / 53.0 ms, 1970 mount items, max batch 1016, 488 mounted nodes); scrolling
+  4000 points up and back produced 63 + 64 commits, median 122 / 121 µs, p95 10129 / 3541 µs, max
+  12517 / 4228 µs, with max batch 88 / 69 — `List` stayed virtualized with no full-list remount.
+- **Gaps still unmeasured**: frame-rate/CPU on physical iOS/Android and desktop hosts, and CJK IME
+  composition and cross-line copy/selection under the same loads.
 
 ### 7.4 i18n and shared presentation
 
