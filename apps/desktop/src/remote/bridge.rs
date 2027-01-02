@@ -371,7 +371,7 @@ impl Share {
             self.bridge_failed();
             return;
         };
-        if build.as_deref() != Some(peno_daemon::local::BUILD_ID) {
+        if build.as_deref() != Some(peno_daemon_api::transport::BUILD_ID) {
             self.bridge_failed();
             return;
         }

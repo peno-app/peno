@@ -16,7 +16,7 @@ impl Store {
         }
         let daemon_dir = resolve_and_migrate_daemon_dir(
             std::env::var_os("NSH_PENO_DAEMON_DIR"),
-            peno_daemon::local::state_dir(),
+            peno_daemon_api::local::state_dir(),
             data_dir(),
         );
         Self::build(daemon_dir, true)
@@ -585,7 +585,7 @@ impl Store {
         owner.run(|| {
             spawn(async move {
                 let _ = tokio::task::spawn_blocking(move || {
-                    peno_daemon::local::shutdown_blocking(&daemon_dir);
+                    peno_daemon_api::local::shutdown_blocking(&daemon_dir);
                 })
                 .await;
                 nsh_core::element::desktop::restart();
@@ -754,7 +754,7 @@ impl Store {
                     Ok(()) => {
                         phase.set(UpdatePhase::Restarting);
                         let _ = tokio::task::spawn_blocking(move || {
-                            peno_daemon::local::shutdown_blocking(&daemon_dir);
+                            peno_daemon_api::local::shutdown_blocking(&daemon_dir);
                         })
                         .await;
                         nsh_core::element::desktop::restart();

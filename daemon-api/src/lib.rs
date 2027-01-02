@@ -10,6 +10,7 @@ pub mod local;
 pub mod private_file;
 pub mod provider;
 pub mod proxy;
+pub mod transport;
 #[cfg(windows)]
 pub mod windows;
 

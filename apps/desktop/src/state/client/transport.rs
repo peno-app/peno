@@ -24,7 +24,7 @@ fn in_process_test_daemon_allowed() -> bool {
 }
 
 fn connect_daemon(dir: &Path) -> Result<(TcpStream, String), String> {
-    match peno_daemon::local::connect_or_spawn_blocking(dir) {
+    match peno_daemon_api::transport::connect_or_spawn_blocking(dir) {
         Ok(found) => Ok(found),
         Err(error) if error.contains("binary not found") && in_process_test_daemon_allowed() => {
             let background = peno_daemon::local::spawn_background(dir.to_path_buf())?;
@@ -32,7 +32,7 @@ fn connect_daemon(dir: &Path) -> Result<(TcpStream, String), String> {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .push(background);
-            peno_daemon::local::connect_or_spawn_blocking(dir)
+            peno_daemon_api::transport::connect_or_spawn_blocking(dir)
         }
         Err(error) if error.contains("binary not found") => Err(format!(
             "{error}; the desktop app no longer runs an embedded daemon — start the peno-daemon service first"
@@ -349,7 +349,7 @@ fn open_verified_daemon_blocking(dir: &Path, timeout: Duration) -> Result<Verifi
     loop {
         match read_frame(&mut reader).map_err(|error| error.to_string())? {
             Some(ServerMessage::Welcome { build, .. }) => {
-                if build.as_deref() == Some(peno_daemon::local::BUILD_ID) {
+                if build.as_deref() == Some(peno_daemon_api::transport::BUILD_ID) {
                     return Ok(VerifiedDaemon::Ready(reader));
                 }
                 return Ok(VerifiedDaemon::BuildMismatch { actual: build });
@@ -378,12 +378,12 @@ pub(super) fn connect_verified_daemon_blocking(
         VerifiedDaemon::BuildMismatch { actual } => {
             eprintln!(
                 "peno desktop: daemon build mismatch (expected {}, found {})",
-                peno_daemon::local::BUILD_ID,
+                peno_daemon_api::transport::BUILD_ID,
                 actual.as_deref().unwrap_or("legacy"),
             );
             if cfg!(debug_assertions) && allow_debug_restart {
                 eprintln!("peno desktop: restarting background daemon");
-                peno_daemon::local::shutdown_blocking(dir);
+                peno_daemon_api::local::shutdown_blocking(dir);
                 match open_verified_daemon_blocking(dir, timeout)? {
                     VerifiedDaemon::Ready(reader) => {
                         eprintln!("peno desktop: replaced outdated background daemon");
@@ -637,7 +637,7 @@ fn run_ipc_work_item(
             return Err("daemon IPC connection unavailable".to_owned());
         };
         let vars: HashMap<String, String> = std::env::vars().collect();
-        let stamp = peno_daemon::local::read_endpoint(dir).map(|endpoint| EnvStamp {
+        let stamp = peno_daemon_api::local::read_endpoint(dir).map(|endpoint| EnvStamp {
             port: endpoint.port,
             pid: endpoint.pid,
             token: endpoint.token,

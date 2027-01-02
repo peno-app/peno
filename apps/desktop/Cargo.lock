@@ -3691,6 +3691,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "tokio",
  "ureq",
  "windows-sys 0.61.2",
 ]
