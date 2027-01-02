@@ -21,11 +21,15 @@ const ICON_SHIELD_ALERT: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewB
 
 #[cfg(test)]
 const ICON_CHEVRON_LEFT: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 6-6 6 6 6"/></svg>"#;
+#[cfg(test)]
 pub(super) const PIN: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12M8 3v7l-4 5h16l-4-5V3M12 15v7"/></svg>"#;
+#[cfg(test)]
 const ARCHIVE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3h18v5H3zM5 8v13h14V8M10 12h4"/></svg>"#;
+#[cfg(test)]
 const TRASH: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/></svg>"#;
 
 /// A native sheet menu owns focus, dismissals, keyboard navigation and scrolling.
+#[cfg(test)]
 fn sheet_menu(
     id: &str,
     title: &'static str,
@@ -602,8 +606,9 @@ impl Chat {
             ))
     }
 
+    #[cfg(test)]
     pub(super) fn more_menu(self) -> impl IntoElement {
-        let open = signal(false);
+        let open = self.header_menu_open;
         let trigger = ui::header_icon_control("chat-more")
             .selected(open)
             .accessibility_label(tr("More", "更多"))
@@ -650,6 +655,7 @@ impl Chat {
         )
     }
 
+    #[cfg(test)]
     fn menu_action(
         self,
         id: &'static str,

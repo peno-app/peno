@@ -1,14 +1,11 @@
 import { effect } from "nsh";
 import { NavPage, NavStack, createNavStack } from "nsh/base";
 import { Window } from "nsh/desktop";
+import { MobileShell, ScanHost, Shell, type ShellState } from "peno-mobile/native";
 import {
   ConversationHeaderRight,
   ConversationHeaderTitle,
-  MobileShell,
-  ScanHost,
-  Shell,
-  type ShellState,
-} from "peno-mobile/native";
+} from "../features/conversation/ConversationHeader";
 import { ConversationScreen } from "../features/conversation/ConversationScreen";
 import { DevicesScreen } from "../features/devices/DevicesScreen";
 import { HomeScreen } from "../features/home/HomeScreen";

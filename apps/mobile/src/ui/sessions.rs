@@ -2,6 +2,7 @@
 use super::*;
 #[cfg(test)]
 use nsh_base::ButtonElement;
+#[cfg(test)]
 use probe::app::Status;
 #[cfg(test)]
 use probe::app::{AgentOption, Session};
@@ -13,6 +14,7 @@ const ICON_PIN: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2
 const ICON_CHAT: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 18V6a3 3 0 0 1 3-3h11a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3H9l-5 3zM8 8h9m-9 5h5"/></svg>"#;
 pub(crate) const ICON_SIGNAL: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M14.5 3.65A8.6 8.6 0 1 0 20.4 11"/><circle cx="18.6" cy="6.2" r="2.4" stroke="none" fill="currentColor"/></svg>"#;
 
+#[cfg(test)]
 pub(crate) fn status_color(status: Status) -> AdaptiveColor {
     match status {
         Status::Idle => MUTED,

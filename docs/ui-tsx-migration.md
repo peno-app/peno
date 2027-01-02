@@ -623,11 +623,14 @@ sheet state and page titles, and `MobileShell` commands handle native pop cleanu
 `NavPage`, deriving the stack from Rust `MobileShell.state()` and reporting native pops through
 `NavPage.onDismiss` → `MobileShell.dismissRoute`. Rust owns the route stack; writing TSX routes back
 into Rust via `NavStack.onChange` races with native dismissal and produces a reactive push/pop loop, so
-TSX never writes routes back. Content/header slots (`ConversationHeaderTitle`,
-`ConversationHeaderRight`, `ScanHost`, plus artwork/illustration/picker hosts) are thin Rust
-components; the pre-TSX Rust `nav_stack` (`RustShell`), home directory, pairing form, usage meters and
-their shared UI helpers are gated `#[cfg(test)]` for Rust layout tests. Link v2/E2EE/Keychain/push/offline cache stay in Rust. All 15 `pairing_ui_flows.rs` tests and the
-contrast audit run against the TSX entry (`tests/common/tsx_app.rs`) and pass.
+TSX never writes routes back. `ConversationHeader.tsx` renders the header title/status and the
+session actions sheet over `src/chat/bridge/header.rs` (`Header.state()`, `setMenuOpen`, `rename`,
+`pin`, `archive`, `delete`); Rust owns the status text, tone, action labels, native confirmation
+dialogs and command dispatch. `ScanHost`, the workspace settings sheet and artwork/illustration
+hosts remain thin Rust components. The pre-TSX Rust `nav_stack` (`RustShell`), home directory,
+pairing form, usage meters and their shared UI helpers are gated `#[cfg(test)]` for Rust layout
+tests. Link v2/E2EE/Keychain/push/offline cache stay in Rust. All 15 `pairing_ui_flows.rs` tests
+and the contrast audit run against the TSX entry (`tests/common/tsx_app.rs`) and pass.
 
 The **My desktops / settings** route is now `apps/mobile/app/features/devices/DevicesScreen.tsx` over
 `src/chat/bridge/devices.rs` (`Devices.state()` + commands for selection, alias/device-name dialogs,

@@ -12,6 +12,7 @@ mod add_desktop;
 mod composer;
 mod conversation;
 mod devices;
+mod header;
 mod home;
 mod notices;
 mod pairing;
@@ -157,18 +158,6 @@ impl MobileShell {
     }
 }
 
-/// The conversation header's title and status view.
-#[component]
-pub fn ConversationHeaderTitle() -> impl IntoElement {
-    chat().conversation_header_title()
-}
-
-/// The conversation header's trailing actions.
-#[component]
-pub fn ConversationHeaderRight() -> impl IntoElement {
-    chat().conversation_header_right()
-}
-
 /// The Rust scanner sheet, mounted above the TSX navigation stack.
 #[component]
 pub fn ScanHost() -> impl IntoElement {
@@ -189,10 +178,9 @@ pub(crate) fn register(registry: &mut Registry) {
         .register::<home::HomeEmptyIllustration>()
         .register::<pairing::PairingArt>()
         .register::<pairing::PairingGuide>()
-        .register::<ConversationHeaderTitle>()
-        .register::<ConversationHeaderRight>()
         .register::<ScanHost>();
     conversation::register(registry);
+    header::register(registry);
     composer::register(registry);
     timeline::register(registry);
     notices::register(registry);

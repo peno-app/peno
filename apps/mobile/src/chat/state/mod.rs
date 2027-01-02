@@ -107,6 +107,7 @@ view_reset_fields! {
     signal steer_interrupts => false,
     signal controls => empty_controls(),
     signal sheet_open => false,
+    signal header_menu_open => false,
     signal attach_sheet_open => false,
     stored pending_open => None,
     stored opening_new => false,

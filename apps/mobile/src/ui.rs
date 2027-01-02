@@ -113,6 +113,7 @@ pub(crate) fn icon_control(id: &str) -> nsh_base::ButtonElement {
 }
 
 /// A navigation bar icon uses opacity feedback, not a second background under the system chrome.
+#[cfg(test)]
 pub(crate) fn header_icon_control(id: &str) -> nsh_base::ButtonElement {
     button()
         .test_id(id)
