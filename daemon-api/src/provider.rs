@@ -182,24 +182,6 @@ impl ProviderCapabilities {
     };
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn provider_wire_names_round_trip() {
-        for kind in ALL_PROVIDERS {
-            assert_eq!(ProviderKind::from_name(kind.as_str()), Some(*kind));
-            assert_eq!(
-                serde_json::from_value::<ProviderKind>(serde_json::to_value(kind).unwrap())
-                    .unwrap(),
-                *kind
-            );
-        }
-        assert_eq!(ProviderKind::from_name("unknown"), None);
-    }
-}
-
 /// Native archive layouts published by the official CLI installers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NativeRelease {
@@ -400,4 +382,22 @@ pub fn program(kind: ProviderKind) -> String {
     crate::env_overrides::var(program_env_var(kind))
         .filter(|value| !value.trim().is_empty())
         .unwrap_or_else(|| kind.command().to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn provider_wire_names_round_trip() {
+        for kind in ALL_PROVIDERS {
+            assert_eq!(ProviderKind::from_name(kind.as_str()), Some(*kind));
+            assert_eq!(
+                serde_json::from_value::<ProviderKind>(serde_json::to_value(kind).unwrap())
+                    .unwrap(),
+                *kind
+            );
+        }
+        assert_eq!(ProviderKind::from_name("unknown"), None);
+    }
 }
