@@ -7,9 +7,9 @@ use crate::ui::loading;
 use crate::ui::{ICON_SHIELD_CHECK, process::chat_button};
 
 #[cfg(test)]
-const CLOCK: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 6v6l4 2"/></svg>"#;
+const CLOCK: &str = nsh_icon_lucide::Lucide::Clock.data_uri();
 #[cfg(test)]
-const EYE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12Q12-4 22 12 12 28 2 12ZM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0"/></svg>"#;
+const EYE: &str = nsh_icon_lucide::Lucide::Eye.data_uri();
 
 impl Chat {
     #[cfg(test)]

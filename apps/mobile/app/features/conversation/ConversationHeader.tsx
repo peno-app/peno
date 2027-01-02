@@ -7,7 +7,6 @@ import {
   INK_TONE,
   MUTED_TONE,
   iconData,
-  rawIconData,
   type IconName,
 } from "../../lib/icons";
 import { live } from "../../lib/live";
@@ -16,10 +15,7 @@ const state = live<HeaderState>(() => Header.state());
 
 const SHEET = "bg-card rounded-t-[22px] px-4 pb-[calc(env(safe-area-inset-bottom)+16px)] pt-2";
 const ITEM = "min-h-[64px] w-full flex-row items-center gap-[18px] rounded-[14px] px-4";
-const MORE_ICON = rawIconData(
-  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="19" cy="12" r="1.9"/></svg>',
-  INK_TONE,
-);
+const MORE_ICON = iconData("more", INK_TONE);
 
 /** The conversation header's title and status, driven by the Rust session state. */
 export function ConversationHeaderTitle() {

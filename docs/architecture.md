@@ -969,6 +969,13 @@ resolves marks by stable provider ID (with an exact official display-name fallba
 summaries without `agent_id`). The same marks serve the session rows, the draft chat agent picker,
 conversation headers and quota cards without frame-budget or version-skew dependencies.
 The session list uses the icon for agent identity and keeps the name for search and accessibility.
+Generic UI glyphs in both clients come from `nsh-icon` + `nsh-icon-lucide`: TSX renders them with
+`<Icon>` from `apps/peno-ui/src/ui/Icon.tsx` and the Lucide-backed semantic map in
+`apps/peno-ui/src/ui/icons.ts` (mobile TSX maps the same set in `apps/mobile/app/lib/icons.ts`);
+Rust bridges use `Lucide::Name.data_uri()` and `nsh_icon::icon`. Custom SVG markup stays only for
+artwork rather than UI icons: the Peno open-ring orange-dot mark, empty-state and orbit
+illustrations, bot avatars, progress rings, and provider marks in `apps/peno-provider-icons`.
+Decorative icons are hidden from assistive technology; standalone meaningful icons set a label.
 The subtitle previews the latest user or assistant message. For unopened restored sessions, the
 engine reads provider history off-thread with bounded concurrency and caches only the preview in
 memory. Live timeline items take precedence. Late previews update the existing rows in place.

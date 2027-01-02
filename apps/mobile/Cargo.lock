@@ -2202,6 +2202,8 @@ dependencies = [
  "nsh-core",
  "nsh-engine",
  "nsh-extra",
+ "nsh-icon",
+ "nsh-icon-lucide",
  "nsh-scanner",
  "nsh-testing",
  "objc2",
@@ -2342,6 +2344,25 @@ name = "nsh-i18n"
 version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9ad9f4d433b9f10f7ddd9a33acddd1db9a604d3bcb8b3f9d34e1a180ecd40f3b"
+
+[[package]]
+name = "nsh-icon"
+version = "0.2.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "706260762cf2f8160fbbcb63ee2af6ca8396ad118337844c446c7ba31a161004"
+dependencies = [
+ "nsh-core",
+]
+
+[[package]]
+name = "nsh-icon-lucide"
+version = "0.2.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "32a6a4051ced517f624a938b486a449019c02c10aa2d427666cff272f145dec9"
+dependencies = [
+ "nsh-core",
+ "nsh-icon",
+]
 
 [[package]]
 name = "nsh-js"

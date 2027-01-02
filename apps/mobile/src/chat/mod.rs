@@ -925,17 +925,17 @@ fn format_attachment_size(bytes: usize) -> String {
 }
 
 #[cfg(test)]
-const ICON_ARROW_UP: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>"#;
+const ICON_ARROW_UP: &str = nsh_icon_lucide::Lucide::ArrowUp.data_uri();
 #[cfg(test)]
-const ICON_LIST_PLUS: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M3 12h10"/><path d="M3 18h18"/><path d="M18 10v4"/><path d="M16 12h4"/></svg>"#;
+const ICON_LIST_PLUS: &str = nsh_icon_lucide::Lucide::ListPlus.data_uri();
 #[cfg(test)]
-const ICON_STOP: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2.5" fill="currentColor"/></svg>"#;
+const ICON_STOP: &str = nsh_icon_lucide::Lucide::Square.data_uri();
 #[cfg(test)]
-const ICON_MORE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="19" cy="12" r="1.9"/></svg>"#;
+const ICON_MORE: &str = nsh_icon_lucide::Lucide::Ellipsis.data_uri();
 #[cfg(test)]
-const ICON_IMAGE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>"#;
+const ICON_IMAGE: &str = nsh_icon_lucide::Lucide::Image.data_uri();
 #[cfg(test)]
-const ICON_FILE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h8"/></svg>"#;
+const ICON_FILE: &str = nsh_icon_lucide::Lucide::FileText.data_uri();
 
 #[cfg(test)]
 mod tests {

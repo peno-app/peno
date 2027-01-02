@@ -11,7 +11,7 @@ use peno_chat_presentation::speech::{SpeechInsertSession, byte_index_from_utf16,
 use super::*;
 
 #[cfg(test)]
-pub(crate) const ICON_MIC: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v5M8 22h8"/></svg>"#;
+pub(crate) const ICON_MIC: &str = nsh_icon_lucide::Lucide::Mic.data_uri();
 
 impl Chat {
     #[cfg(test)]

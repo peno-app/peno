@@ -8,11 +8,11 @@ use nsh_base::collapsible;
 use peno_chat_presentation::ToolAction;
 
 #[cfg(test)]
-pub(crate) const PEN: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m4 16-1 5 5-1L21 7l-4-4ZM14 6l4 4"/></svg>"#;
+pub(crate) const PEN: &str = nsh_icon_lucide::Lucide::Pencil.data_uri();
 #[cfg(test)]
-const TERMINAL: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m4 5 7 7-7 7m9-1h7"/></svg>"#;
+const TERMINAL: &str = nsh_icon_lucide::Lucide::Terminal.data_uri();
 #[cfg(test)]
-const STOPPED: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/></svg>"#;
+const STOPPED: &str = nsh_icon_lucide::Lucide::CircleSlash.data_uri();
 #[cfg(test)]
 const WAVE_MS: f32 = 1100.;
 #[cfg(test)]
