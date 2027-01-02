@@ -66,7 +66,10 @@ available models and quota windows come from the connected desktop.
   Use the daemon's signed-in accounts, not the session agent picker. Keep each account's
   last reading during refresh and show an inline warning on failure. Show the shared
   progress ring beside it (alone on first load, static with reduced motion). Replace readings
-  in place without animating the numbers or bar. Confirm destructive actions.
+  in place without animating the numbers or bar. Confirm destructive actions. Pin refresh-all
+  at the trailing edge beside the scrolling chip strip so it never overlaps a reading. Keep
+  the composer surface neutral on focus with roomy vertical input padding; model and reasoning
+  choice lists stay text-only without leading icons.
 - Honor reduced motion: no custom selection travel, pulsing, looping or spatial
   transitions. Indicators and labels still describe the state. No sound.
 
@@ -86,7 +89,7 @@ available models and quota windows come from the connected desktop.
   Keep notices, progress and voice feedback above the keyboard. Restore the
   draft and its focus after closing a picker, photo or suggestion surface.
 - 52–58: put the paired computer list, notification settings and speech language
-  above the safe-area footer. Use native dialogs for alias, switching and unpairing;
+  above the safe-area footer. Use native dialogs for switching and unpairing;
   switch status text in place, not by rebuilding the navigation stack.
 
 ## Native iOS chrome and Liquid Glass
@@ -145,12 +148,13 @@ validated `peno://pair` invitation flow. Keep QR controls usable on camera denia
 simulators. Compare the exact code supplied by the handshake; do not format or replace
 it with sample digits. Waiting preserves the confirmed code only for that attempt.
 
-My desktops shows aliases, route type, status, notification access and speech language.
-Keep the unpair action above the bottom safe area. Do not display relay credentials or
-endpoints. Adding a desktop opens an independent sheet; cancellation leaves the active
-pairing in place. Keep per-desktop drafts and in-memory files separate across switches.
-A blank alias restores the desktop name. Unpair removes local drafts and notifies the
-connected computer to revoke the pairing. It does not delete desktop sessions.
+My desktops shows route type, status, notification access and speech language in one
+grouped-card surface. Paired rows use the full card width with a full-bleed selected wash and
+no alias action. Keep the unpair action above the bottom safe area. Do not display relay
+credentials or endpoints. Adding a desktop opens an independent sheet; cancellation leaves
+the active pairing in place. Keep per-desktop drafts and in-memory files separate across
+switches. Unpair removes local drafts and notifies the connected computer to revoke the
+pairing. It does not delete desktop sessions.
 
 ## Directory and usage
 
@@ -159,7 +163,8 @@ connected computer to revoke the pairing. It does not delete desktop sessions.
 slot. Workspace headers and session lists share the parent viewport. Publish the complete
 directory snapshot together. The first snapshot expands the
 active workspace and any workspace open on the desktop. Later refreshes preserve local folds.
-Workspace headers show only the icon, name and disclosure chevron; the session count stays in the
+Workspace headers show only the icon, name and disclosure chevron; image icons keep a 5 pt
+rounded clip, titles are vertically centered in the row, the session count stays in the
 spoken label, and the current workspace is not visually highlighted. Workspace actions live in a
 long-press context sheet (new session here, settings, remove); session rows open the same style of
 long-press sheet for rename, pin, archive and delete. Workspace and session rows use edge-to-edge
@@ -194,9 +199,10 @@ Cancel, Escape and Android back return to the same browsing state. Loading, no w
 empty workspace, missing agent and no matches each have distinct recovery actions.
 
 The compact horizontal usage strip shows the most constrained reported percentage for each
-provider. No percentage means no filled meter, not zero. The detail sheet exposes all windows,
-reset times, balances, errors and retry. A timeout releases the busy state without erasing data.
-Dismissing details preserves search text, session selection and directory scroll.
+provider. No percentage means no filled meter, not zero. Refresh-all sits right-aligned outside
+the scrolling strip. The detail sheet exposes all windows, reset times, balances, errors and
+retry. A timeout releases the busy state without erasing data. Dismissing details preserves
+search text, session selection and directory scroll.
 
 All sheets share `src/ui/sheet.rs`: one NSH sheet surface, backdrop, grabber, 19 pt title header,
 safe-area insets, 64 pt list rows and menu rows, so the chat options, attachments, workspace
