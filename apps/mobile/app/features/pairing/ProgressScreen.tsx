@@ -14,6 +14,7 @@ import {
 } from "peno-mobile/native";
 import { live } from "../../lib/live";
 import {
+  BUTTON_TONE,
   DANGER_TONE,
   INK_TONE,
   MUTED_TONE,
@@ -79,7 +80,7 @@ function ProgressAction(props: {
     >
       {props.icon && (
         <Image
-          src={iconData(props.icon, props.variant === "primary" ? INK_TONE : MUTED_TONE)}
+          src={iconData(props.icon, props.variant === "primary" ? BUTTON_TONE : MUTED_TONE)}
           class="size-5"
           accessible={false}
         />

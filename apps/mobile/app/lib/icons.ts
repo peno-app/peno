@@ -95,7 +95,8 @@ export const IVORY_TONE = { light: "#fff9ef", dark: "#fff9ef" };
 export const MUTED_TONE = { light: "#68645d", dark: "#c3bdb3" };
 export const ACCENT_TONE = { light: "#8c4306", dark: "#ffb369" };
 export const DANGER_TONE = { light: "#ad3733", dark: "#ffada5" };
-export const BUTTON_TONE = { light: "#ffffff", dark: "#ffffff" };
+/** Foreground drawn on `bg-primary` (the `primary-foreground` token); inverts with the theme. */
+export const BUTTON_TONE = { light: "#fff9ef", dark: "#312f2c" };
 
 export type IconTone = { light: string; dark: string };
 

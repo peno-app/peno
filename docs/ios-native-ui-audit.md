@@ -179,7 +179,9 @@ simulator QA session were left untouched):
   - `ConversationHeader.tsx` / `AppShell.tsx`: `conversationHeaderItems()` supplies
     `ios={{ headerRightItems }}` with `symbol: "ellipsis.circle"`, `key: "chat-more"` and a
     native `UIMenu` of the Rust-driven session actions (SF symbols `pencil`, `pin`,
-    `archivebox`, `trash`, separator + destructive delete). The `headerRight` slot is kept as
+    `archivebox`, `trash`, separator + destructive delete). `AppShell.tsx` omits the
+    `headerRight` slot on iOS (`platform.select({ ios: undefined, default: ... })`) because
+    `navigation.rs:3249-3262` gives `headerRightItems` precedence; the custom sheet stays as
     the non-iOS / headless fallback so testIDs and sheet-based tests stay intact.
   - `AddDesktopSheet.tsx`: `Dialog presentation="pageSheet"` now wraps its content in
     `NavStack` + `NavPage` with `title`, `headerBackVisible={false}` and a native
@@ -230,3 +232,9 @@ Verification:
    prefer adjusting the content/theme wash rather than putting an opaque fill over the glass.
 5. **Remaining cleanup:** consider a `statusBar` default in `nsh.json`, and keep setting
    `statusBar` explicitly on any future dark full-screen dialog.
+6. **Home header and primary icon tone (fixed):** `HomeScreen.tsx` restored the pre-migration
+   `items-start` toolbar alignment (18 pt leading inset, search transition intact) and moved
+   every icon on `bg-primary` from `INK_TONE` to `BUTTON_TONE` (`primary-foreground`), covering
+   the Home new-session circle, empty-state action, composer send/stop, pairing progress buttons,
+   Add desktop confirm and usage refresh. Covered by `home_ui_flows.rs` layout assertions in
+   light/dark and `app/lib/icons.test.ts`.

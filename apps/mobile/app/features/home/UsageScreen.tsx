@@ -18,6 +18,7 @@ import {
 import { floatingGlass } from "../../lib/glass";
 import { live } from "../../lib/live";
 import {
+  BUTTON_TONE,
   DANGER_TONE,
   INK_TONE,
   MUTED_TONE,
@@ -244,7 +245,7 @@ function UsageDetail(props: { detail: Accessor<UsageDetailView> }) {
             {() => <Spinner size={20} />}
           </If>
           <If when={!detail().refreshBusy}>
-            {() => <Image src={iconData("update", INK_TONE)} class="size-5" accessible={false} />}
+            {() => <Image src={iconData("update", BUTTON_TONE)} class="size-5" accessible={false} />}
           </If>
           <Text
             testID={detail().retryTestId}

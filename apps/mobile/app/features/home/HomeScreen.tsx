@@ -13,6 +13,7 @@ import { UsageCarousel, UsageDetailSheet } from "./UsageScreen";
 import { WorkspaceSettingsSheet } from "./WorkspaceSettingsSheet";
 import {
   ACCENT_TONE,
+  BUTTON_TONE,
   DANGER_TONE,
   INK_TONE,
   IVORY_TONE,
@@ -114,7 +115,7 @@ function EmptyState(props: { empty: Empty; workspace?: () => number }) {
                   : empty().actionId === "clear-search"
                     ? "search"
                     : "plus",
-                INK_TONE,
+                BUTTON_TONE,
               )}
               class="size-5"
               accessible={false}
@@ -434,7 +435,7 @@ function Directory(props: { current: Current }) {
         testID="sessions-toolbar"
         class="w-full min-h-[56px] shrink-0 flex-row items-center gap-1 pl-[18px] pr-4"
       >
-        <View class="min-w-0 flex-1 items-center justify-center">
+        <View class="min-w-0 flex-1 justify-center">
           <If when={current()?.searching}>
             {() => (
               <View
@@ -537,7 +538,7 @@ function Directory(props: { current: Current }) {
                 onPress={() => Home.createDefaultSession()}
               >
                 <View class="size-[42px] items-center justify-center rounded-full bg-primary">
-                  <Image src={iconData("plus", INK_TONE)} class="size-[22px]" accessible={false} />
+                  <Image src={iconData("plus", BUTTON_TONE)} class="size-[22px]" accessible={false} />
                 </View>
               </View>
             </>

@@ -15,7 +15,7 @@ import {
   type AddDesktopState,
 } from "peno-mobile/native";
 import { live } from "../../lib/live";
-import { INK_TONE, MUTED_TONE, iconData } from "../../lib/icons";
+import { BUTTON_TONE, INK_TONE, MUTED_TONE, iconData } from "../../lib/icons";
 import { InvitationForm } from "../pairing/InvitationForm";
 
 const state = live<AddDesktopState>(() => AddDesktop.state());
@@ -77,7 +77,7 @@ function ProgressView(props: { current: Accessor<AddDesktopState> }) {
               style={{ minHeight: 52 }}
               onPress={() => AddDesktop.confirm()}
             >
-              <Image src={iconData("check", INK_TONE)} class="size-5" accessible={false} />
+              <Image src={iconData("check", BUTTON_TONE)} class="size-5" accessible={false} />
               <Text class="text-base font-semibold text-primary-foreground">
                 {current().confirmLabel}
               </Text>

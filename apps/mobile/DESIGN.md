@@ -96,9 +96,10 @@ On iOS, `NavStack`/`NavPage` uses UIKit's own navigation bar: leave `headerStyle
 automatically (an opaque header override veils the native material). Trailing
 actions use `ios.headerRightItems` with SF symbols (`ellipsis.circle` for session
 actions, `close` for the Add desktop page sheet), giving native `UIMenu` and
-glass capsules; the `headerRight` slot remains the fallback where native bar
-items are not drawn. The Add desktop `pageSheet` carries a `NavStack`/`NavPage`
-for its native title and close button.
+glass capsules; the `headerRight` slot is omitted on iOS (native bar items take
+precedence, so passing both would be redundant) and remains the fallback where
+native bar items are not drawn. The Add desktop `pageSheet` carries a
+`NavStack`/`NavPage` for its native title and close button.
 
 Floating chrome — the composer pill and bottom `Sheet` popups — uses
 `app/lib/glass.ts`: on iOS 26+ bare `glassEffect: "regular"` (`"regular
@@ -116,7 +117,9 @@ insets from controls. Use `BORDER` for hairlines and `OUTLINE` for fields. `FOCU
 is deep amber `#AD5509` or light orange `#FF9F44`.
 
 Logo charcoal `#312F2C` and ivory `#FFF9EF` invert for primary actions. `BLUE_BUTTON`
-and `BUTTON_TEXT` are the existing semantic action tokens, with 12.7:1 contrast.
+and `BUTTON_TEXT` are the existing semantic action tokens, with 12.7:1 contrast;
+icons on `bg-primary` must use `BUTTON_TONE` (`primary-foreground`), never
+`INK_TONE`, so the glyph stays visible in both appearances and while disabled.
 `BRAND_ORANGE` (`#FF8001`) marks activity and progress, never small light-background
 text. `BLUE` (`#8C4306` / `#FFB369`) is the accessible accent ink, `MUTED` is
 `#68645D` / `#C3BDB3`, and `ACCENT_TINT` is `#FFEBD2` / `#4A3523`. Use `GREEN`
@@ -151,8 +154,10 @@ connected computer to revoke the pairing. It does not delete desktop sessions.
 
 ## Directory and usage
 
-`chat-sessions` is the scroll owner. Workspace headers and session lists share the parent
-viewport. Publish the complete directory snapshot together. The first snapshot expands the
+`chat-sessions` is the scroll owner. The directory toolbar's 28 pt title uses a leading
+18 pt inset (`items-start` inside the flex-1 area); only the search bar swaps into that
+slot. Workspace headers and session lists share the parent viewport. Publish the complete
+directory snapshot together. The first snapshot expands the
 active workspace and any workspace open on the desktop. Later refreshes preserve local folds.
 Workspace headers show only the icon, name and disclosure chevron; the session count stays in the
 spoken label, and the current workspace is not visually highlighted. Workspace actions live in a

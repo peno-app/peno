@@ -78,7 +78,10 @@ export function AppShell() {
                 title={shellState()?.conversationTitle ?? ""}
                 headerClass={headerClass}
                 headerTitle={<ConversationHeaderTitle />}
-                headerRight={<ConversationHeaderRight />}
+                headerRight={platform.select({
+                  ios: undefined,
+                  default: <ConversationHeaderRight />,
+                })}
                 ios={{ headerRightItems: conversationHeaderItems() }}
                 onDismiss={dismiss}
               >
