@@ -1,12 +1,11 @@
 import { Image, Scroll, Text, View } from "nsh";
 import { Dialog } from "nsh/base";
 import { Scan, ScanCamera, type ScanState } from "peno-mobile/native";
-import { INK_TONE, iconData, type IconTone } from "../lib/icons";
+import { INK_TONE, IVORY_TONE, iconData, type IconTone } from "../lib/icons";
 import { live } from "../lib/live";
 
 const state = live<ScanState>(() => Scan.state());
 
-const IVORY_TONE: IconTone = { light: "#fff9ef", dark: "#fff9ef" };
 const FOG_TONE: IconTone = { light: "#c9c3b9", dark: "#c9c3b9" };
 
 function Action(props: {

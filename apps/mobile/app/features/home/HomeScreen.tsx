@@ -15,6 +15,7 @@ import {
   ACCENT_TONE,
   DANGER_TONE,
   INK_TONE,
+  IVORY_TONE,
   MUTED_TONE,
   iconData,
   rawIconData,
@@ -557,7 +558,7 @@ function Directory(props: { current: Current }) {
               class="min-h-[82px] w-full flex-row items-center gap-[17px] rounded-[20px] bg-hero-dark py-4 pl-[18px] pr-5"
               onPress={() => Home.openDevices()}
             >
-              <Image src={iconData("monitor", INK_TONE)} class="size-[26px] shrink-0" accessible={false} />
+              <Image src={iconData("monitor", IVORY_TONE)} class="size-[26px] shrink-0" accessible={false} />
               <View class="min-w-0 flex-1 gap-2">
                 <Text class="truncate text-[17px] font-semibold text-ivory">
                   {labels()?.statusTitle}
@@ -569,7 +570,7 @@ function Directory(props: { current: Current }) {
                   </Text>
                 </View>
               </View>
-              <Image src={iconData("chevron", INK_TONE)} class="size-[19px]" accessible={false} />
+              <Image src={iconData("chevron", IVORY_TONE)} class="size-[19px]" accessible={false} />
             </View>
           </View>
           <If when={current()?.showUsageCarousel}>

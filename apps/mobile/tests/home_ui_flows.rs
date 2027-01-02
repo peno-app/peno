@@ -5,7 +5,7 @@ mod tsx_app;
 
 use sha2::{Digest, Sha256};
 use std::time::Duration;
-use tsx_app::app_config;
+use tsx_app::{app_config, assert_no_js_errors, capture_js_errors};
 
 use nsh_engine::{CacheLocation, CacheOptions, ColorScheme};
 use nsh_testing::{Headless, MemoryStorage};
@@ -153,4 +153,23 @@ fn tsx_home_renders_directory_search_and_disclosure() {
     app.wait_for("id:chat-session-pin").unwrap();
     app.wait_for("id:chat-session-archive").unwrap();
     app.wait_for("id:chat-session-delete").unwrap();
+}
+
+#[test]
+fn tsx_navigation_routes_sync_without_reactive_warnings() {
+    let _guard = capture_js_errors();
+    let (mut app, _cache) = start_app(ColorScheme::Light);
+    app.wait_for("id:chat-sessions").unwrap();
+
+    app.press("Cached session").unwrap();
+    app.wait_for("id:chat-timeline").unwrap();
+    app.back().unwrap();
+    app.wait_for("id:chat-sessions").unwrap();
+
+    app.press("id:chat-online-status").unwrap();
+    app.wait_for("id:devices-scroll").unwrap();
+    app.back().unwrap();
+    app.wait_for("id:chat-sessions").unwrap();
+
+    assert_no_js_errors();
 }

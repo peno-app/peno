@@ -1,4 +1,4 @@
-import { effect } from "nsh";
+import { effect, untracked } from "nsh";
 import { NavPage, NavStack, createNavStack } from "nsh/base";
 import { Window } from "nsh/desktop";
 import { MobileShell, Shell, type ShellState } from "peno-mobile/native";
@@ -19,13 +19,18 @@ const shellState = live<ShellState>(() => MobileShell.state());
 export function AppShell() {
   const nav = createNavStack<string>(["home"]);
   effect(() => {
-    const current = shellState();
-    if (!current) return;
-    const routes = nav.routes();
-    const same =
-      routes.length === current.routes.length &&
-      routes.every((route, index) => route === current.routes[index]);
-    if (!same) nav.setRoutes(current.routes);
+    if (!shellState()) return;
+    // Rust owns the routes; defer the native stack write out of the reactive
+    // run so the mirror does not write a signal inside an effect.
+    queueMicrotask(() => {
+      const current = untracked(shellState);
+      if (!current) return;
+      const routes = nav.routes();
+      const same =
+        routes.length === current.routes.length &&
+        routes.every((route, index) => route === current.routes[index]);
+      if (!same) nav.setRoutes(current.routes);
+    });
   });
   return (
     <Window id="peno-mobile">

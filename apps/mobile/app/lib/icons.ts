@@ -47,6 +47,8 @@ const PATHS = {
 export type IconName = keyof typeof PATHS;
 
 export const INK_TONE = { light: "#312f2c", dark: "#fff9ef" };
+/** Fixed light ink for icons on surfaces that stay dark in both appearances. */
+export const IVORY_TONE = { light: "#fff9ef", dark: "#fff9ef" };
 export const MUTED_TONE = { light: "#68645d", dark: "#c3bdb3" };
 export const ACCENT_TONE = { light: "#8c4306", dark: "#ffb369" };
 export const DANGER_TONE = { light: "#ad3733", dark: "#ffada5" };

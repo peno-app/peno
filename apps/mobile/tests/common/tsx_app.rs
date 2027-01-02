@@ -20,7 +20,8 @@ struct JsErrorLogger;
 
 impl log::Log for JsErrorLogger {
     fn enabled(&self, metadata: &log::Metadata) -> bool {
-        metadata.target() == "js" && metadata.level() <= log::Level::Error
+        (metadata.target() == "js" && metadata.level() <= log::Level::Error)
+            || (metadata.target() == "nsh_core::reactive" && metadata.level() <= log::Level::Warn)
     }
 
     fn log(&self, record: &log::Record) {
@@ -35,11 +36,12 @@ impl log::Log for JsErrorLogger {
     fn flush(&self) {}
 }
 
-/// Serializes tests that assert on JS runtime errors and starts capturing them.
+/// Serializes tests that assert on JS runtime errors and reactive warnings,
+/// and starts capturing them.
 pub fn capture_js_errors() -> MutexGuard<'static, ()> {
     LOGGER.call_once(|| {
         let _ = log::set_logger(&JsErrorLogger);
-        log::set_max_level(log::LevelFilter::Error);
+        log::set_max_level(log::LevelFilter::Warn);
     });
     let guard = TEST_LOCK.lock().unwrap_or_else(|error| error.into_inner());
     JS_ERRORS
@@ -49,7 +51,8 @@ pub fn capture_js_errors() -> MutexGuard<'static, ()> {
     guard
 }
 
-/// Fails if the JS runtime reported an unhandled rejection or error.
+/// Fails if the JS runtime reported an unhandled rejection or error, or NSH
+/// reported a reactive warning (such as a signal written inside an effect).
 pub fn assert_no_js_errors() {
     let errors = JS_ERRORS
         .lock()
@@ -57,7 +60,7 @@ pub fn assert_no_js_errors() {
         .clone();
     assert!(
         errors.is_empty(),
-        "JS runtime errors: {}",
+        "JS runtime errors / reactive warnings: {}",
         errors.join("; ")
     );
 }
