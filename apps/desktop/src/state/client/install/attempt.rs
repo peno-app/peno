@@ -121,7 +121,7 @@ impl Attempt {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(stderr.try_clone().map_err(io_error)?);
-        let (mut child, tree) = peno_daemon::process_tree::spawn(command).map_err(io_error)?;
+        let (mut child, tree) = peno_daemon_api::process_tree::spawn(command).map_err(io_error)?;
         let error = loop {
             match child.try_wait() {
                 Ok(Some(status)) => {

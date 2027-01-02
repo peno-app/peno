@@ -1,29 +1,31 @@
 use super::*;
 
-pub(super) fn convert_status(status: peno_daemon::state::SessionStatus) -> SessionStatus {
+pub(super) fn convert_status(status: peno_daemon_api::state::SessionStatus) -> SessionStatus {
     match status {
-        peno_daemon::state::SessionStatus::Idle => SessionStatus::Idle,
-        peno_daemon::state::SessionStatus::Running => SessionStatus::Running,
-        peno_daemon::state::SessionStatus::WaitingPermission => SessionStatus::WaitingPermission,
+        peno_daemon_api::state::SessionStatus::Idle => SessionStatus::Idle,
+        peno_daemon_api::state::SessionStatus::Running => SessionStatus::Running,
+        peno_daemon_api::state::SessionStatus::WaitingPermission => {
+            SessionStatus::WaitingPermission
+        }
     }
 }
 
-pub(super) fn convert_title_source(source: peno_daemon::state::TitleSource) -> TitleSource {
+pub(super) fn convert_title_source(source: peno_daemon_api::state::TitleSource) -> TitleSource {
     match source {
-        peno_daemon::state::TitleSource::Default => TitleSource::Default,
-        peno_daemon::state::TitleSource::Auto => TitleSource::Auto,
-        peno_daemon::state::TitleSource::User => TitleSource::User,
+        peno_daemon_api::state::TitleSource::Default => TitleSource::Default,
+        peno_daemon_api::state::TitleSource::Auto => TitleSource::Auto,
+        peno_daemon_api::state::TitleSource::User => TitleSource::User,
     }
 }
 
-pub(super) fn convert_title_stage(stage: peno_daemon::state::TitleStage) -> TitleStage {
+pub(super) fn convert_title_stage(stage: peno_daemon_api::state::TitleStage) -> TitleStage {
     match stage {
-        peno_daemon::state::TitleStage::Seed => TitleStage::Seed,
-        peno_daemon::state::TitleStage::Refined => TitleStage::Refined,
+        peno_daemon_api::state::TitleStage::Seed => TitleStage::Seed,
+        peno_daemon_api::state::TitleStage::Refined => TitleStage::Refined,
     }
 }
 
-pub(super) fn convert_meta(meta: peno_daemon::state::SessionMeta) -> SessionMeta {
+pub(super) fn convert_meta(meta: peno_daemon_api::state::SessionMeta) -> SessionMeta {
     SessionMeta {
         title: meta.title,
         title_source: convert_title_source(meta.title_source),
@@ -48,7 +50,7 @@ pub(super) fn convert_meta(meta: peno_daemon::state::SessionMeta) -> SessionMeta
     }
 }
 
-pub(super) fn convert_stats(stats: peno_daemon::state::SessionStats) -> SessionStats {
+pub(super) fn convert_stats(stats: peno_daemon_api::state::SessionStats) -> SessionStats {
     SessionStats {
         turns: stats.turns,
         input_tokens: stats.input_tokens,
@@ -66,7 +68,7 @@ pub(super) fn convert_stats(stats: peno_daemon::state::SessionStats) -> SessionS
     }
 }
 
-pub(super) fn convert_agent_status(status: peno_daemon::state::AgentStatus) -> AgentStatus {
+pub(super) fn convert_agent_status(status: peno_daemon_api::state::AgentStatus) -> AgentStatus {
     AgentStatus {
         kind: status.kind,
         installed: status.installed,
@@ -76,7 +78,9 @@ pub(super) fn convert_agent_status(status: peno_daemon::state::AgentStatus) -> A
     }
 }
 
-pub(super) fn convert_catalog(catalog: peno_daemon::state::AgentModelCatalog) -> AgentModelCatalog {
+pub(super) fn convert_catalog(
+    catalog: peno_daemon_api::state::AgentModelCatalog,
+) -> AgentModelCatalog {
     AgentModelCatalog {
         models: catalog.models,
         efforts: catalog.efforts,
@@ -98,10 +102,10 @@ pub(super) fn convert_catalog(catalog: peno_daemon::state::AgentModelCatalog) ->
     }
 }
 
-pub(super) fn convert_checkout(checkout: peno_daemon::state::GitCheckout) -> GitCheckout {
+pub(super) fn convert_checkout(checkout: peno_daemon_api::state::GitCheckout) -> GitCheckout {
     match checkout {
-        peno_daemon::state::GitCheckout::Branch(name) => GitCheckout::Branch(name),
-        peno_daemon::state::GitCheckout::Detached(short) => GitCheckout::Detached(short),
+        peno_daemon_api::state::GitCheckout::Branch(name) => GitCheckout::Branch(name),
+        peno_daemon_api::state::GitCheckout::Detached(short) => GitCheckout::Detached(short),
     }
 }
 

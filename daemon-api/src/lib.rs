@@ -13,6 +13,7 @@ pub mod process_tree;
 pub mod provider;
 pub mod proxy;
 pub mod quota;
+pub mod state;
 pub mod transport;
 #[cfg(windows)]
 pub mod windows;

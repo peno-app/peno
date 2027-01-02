@@ -1,5 +1,5 @@
 use super::*;
-use peno_daemon::state::snapshot::StateSnapshot;
+use peno_daemon_api::state::snapshot::StateSnapshot;
 
 type TestServerMessage = ServerMessage<Value>;
 
@@ -48,7 +48,7 @@ fn stale_daemon_is_replaced_during_debug_handshake() {
     let dir = crate::test_support::temp_dir("stale-daemon-test");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
-        dir.join(peno_daemon::state::ENDPOINT_FILE),
+        dir.join(peno_daemon_api::local::ENDPOINT_FILE),
         serde_json::to_string(&serde_json::json!({
             "port": port,
             "token": "stale-token",
@@ -78,14 +78,14 @@ fn stale_daemon_is_replaced_during_debug_handshake() {
         assert!(matches!(hello, DesktopMessage::Hello { token } if token == "stale-token"));
         let shutdown = read_client_line(&mut reader);
         assert!(matches!(shutdown, DesktopMessage::Shutdown));
-        std::fs::remove_file(server_dir.join(peno_daemon::state::ENDPOINT_FILE)).unwrap();
+        std::fs::remove_file(server_dir.join(peno_daemon_api::local::ENDPOINT_FILE)).unwrap();
         drop(listener);
     });
     let reader = connect_verified_daemon_blocking(&dir, Duration::from_secs(2), true)
         .expect("debug handshake replaces stale daemon");
     drop(reader);
     server.join().unwrap();
-    peno_daemon::local::shutdown_blocking(&dir);
+    peno_daemon_api::local::shutdown_blocking(&dir);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -96,7 +96,7 @@ async fn call_method_async_does_not_block_executor_thread() {
     let dir = crate::test_support::temp_dir("async-call-test");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
-        dir.join(peno_daemon::state::ENDPOINT_FILE),
+        dir.join(peno_daemon_api::local::ENDPOINT_FILE),
         serde_json::to_string(&serde_json::json!({
             "port": port,
             "token": "test-token",
@@ -115,7 +115,7 @@ async fn call_method_async_does_not_block_executor_thread() {
             &mut stream,
             &TestServerMessage::Welcome {
                 saved_address: None,
-                build: Some(peno_daemon::local::BUILD_ID.to_owned()),
+                build: Some(peno_daemon_api::transport::BUILD_ID.to_owned()),
             },
         )
         .unwrap();
@@ -202,7 +202,7 @@ fn accept_subscribed_reader(
         &mut stream,
         &TestServerMessage::Welcome {
             saved_address: None,
-            build: Some(peno_daemon::local::BUILD_ID.to_owned()),
+            build: Some(peno_daemon_api::transport::BUILD_ID.to_owned()),
         },
     )
     .unwrap();
@@ -234,7 +234,7 @@ fn call_method_uses_unique_ids_skips_unrelated_replies_and_dedups_environment() 
             &mut stream,
             &TestServerMessage::Welcome {
                 saved_address: None,
-                build: Some(peno_daemon::local::BUILD_ID.to_owned()),
+                build: Some(peno_daemon_api::transport::BUILD_ID.to_owned()),
             },
         )
         .unwrap();
@@ -701,7 +701,7 @@ fn spawn_fake_call_server(
                             reader.get_mut(),
                             &TestServerMessage::Welcome {
                                 saved_address: None,
-                                build: Some(peno_daemon::local::BUILD_ID.to_owned()),
+                                build: Some(peno_daemon_api::transport::BUILD_ID.to_owned()),
                             },
                         )
                         .is_err()

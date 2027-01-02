@@ -10,7 +10,7 @@ use std::path::PathBuf;
 pub use model::{
     Bot, BotId, BotInput, BotSessionRef, BotSettingsTarget, default_bot_avatar, is_bot_avatar,
 };
-pub use prompt::{BOT_DOC_MAX_CHARS, strip_bot_preamble};
+pub use prompt::{BOT_DOC_MAX_CHARS, default_bot_memory, default_bot_soul, strip_bot_preamble};
 
 pub const BOT_SUMMARY_MAX_CHARS: usize = 280;
 
@@ -19,14 +19,6 @@ use super::*;
 
 pub(super) fn load_bots_file(dir: &Path) -> Vec<Bot> {
     file::load_from(dir).bots
-}
-
-pub fn default_bot_soul(name: &str, summary: &str) -> String {
-    file::default_soul(name, summary)
-}
-
-pub fn default_bot_memory() -> String {
-    file::default_memory()
 }
 
 impl Store {

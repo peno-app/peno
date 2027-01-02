@@ -5,7 +5,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use nsh_core::element::computed;
 use nsh_core::prelude::*;
-use peno_daemon::quota::{
+use peno_daemon_api::quota::{
     ADD_ON_CREDITS_WINDOW, CREDITS_WINDOW, EXTRA_CREDITS_WINDOW, FIVE_HOUR_WINDOW, MONTHLY_WINDOW,
     PREPAID_CREDITS_WINDOW, ProviderQuota, QuotaError, QuotaStatus, QuotaWindow,
     SHARED_CREDITS_WINDOW, SUPPORTED_PROVIDERS, TOTAL_CREDITS_WINDOW, WEEKLY_WINDOW,

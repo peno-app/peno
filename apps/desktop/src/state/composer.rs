@@ -61,7 +61,7 @@ pub struct Attachment {
 }
 
 impl Attachment {
-    pub fn from_daemon(attachment: peno_daemon::state::Attachment) -> Self {
+    pub fn from_daemon(attachment: peno_daemon_api::state::composer::Attachment) -> Self {
         Attachment {
             id: next_id(),
             name: attachment.name,

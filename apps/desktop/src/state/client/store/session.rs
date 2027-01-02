@@ -400,7 +400,8 @@ impl Store {
         if value.is_null() {
             return None;
         }
-        let draft: peno_daemon::state::QueuedDraft = serde_json::from_value(value).ok()?;
+        let draft: peno_daemon_api::state::types::QueuedDraft =
+            serde_json::from_value(value).ok()?;
         let caret = draft.text.encode_utf16().count() as u32;
         Some(ComposerDraft {
             text: draft.text,

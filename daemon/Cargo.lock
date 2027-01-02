@@ -1159,7 +1159,11 @@ name = "peno-daemon-api"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "chrono",
+ "chrono-tz",
+ "croner",
  "getrandom 0.4.4",
+ "iana-time-zone",
  "peno-link",
  "peno-protocol",
  "serde",

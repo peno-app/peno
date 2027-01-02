@@ -199,7 +199,7 @@ fn effort_summary(
             None => None,
         };
     }
-    let key = peno_daemon::state::effort_map_key(kind, model);
+    let key = peno_daemon_api::state::types::effort_map_key(kind, model);
     let recorded = session
         .effort_by_model
         .with(|efforts| efforts.get(&key).cloned())?;
@@ -237,7 +237,7 @@ fn selected_effort_for_model(
     if option_is_current(session, kind, model) {
         return session.effort.with(|state| state.selected.clone());
     }
-    let key = peno_daemon::state::effort_map_key(kind, model);
+    let key = peno_daemon_api::state::types::effort_map_key(kind, model);
     match session
         .effort_by_model
         .with(|efforts| efforts.get(&key).cloned())

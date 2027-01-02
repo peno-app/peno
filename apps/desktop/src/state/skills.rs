@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use crate::agent::provider::ProviderKind;
 
-pub use peno_daemon::state::skills::{
+pub use peno_daemon_api::state::skills::{
     AgentSkill, Catalog, SkillOrigin, build_catalog, skill_token,
 };
 
@@ -72,15 +72,15 @@ mod daemon_skill_tests {
     #[test]
     fn agent_skills_rpc_payload_maps_to_desktop_skills() {
         let daemon_skills = vec![
-            peno_daemon::state::skills::AgentSkill {
+            peno_daemon_api::state::skills::AgentSkill {
                 name: "deploy".to_owned(),
                 description: "Deploy project".to_owned(),
-                origin: peno_daemon::state::skills::SkillOrigin::Workspace,
+                origin: peno_daemon_api::state::skills::SkillOrigin::Workspace,
             },
-            peno_daemon::state::skills::AgentSkill {
+            peno_daemon_api::state::skills::AgentSkill {
                 name: "review".to_owned(),
                 description: String::new(),
-                origin: peno_daemon::state::skills::SkillOrigin::Home,
+                origin: peno_daemon_api::state::skills::SkillOrigin::Home,
             },
         ];
         let value = serde_json::to_value(&daemon_skills).unwrap();

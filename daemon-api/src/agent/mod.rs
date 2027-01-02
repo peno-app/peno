@@ -10,6 +10,7 @@ pub mod install {
 }
 
 pub mod provider {
+    pub use crate::agent::launch::LaunchConfig;
     pub use crate::provider::{
         ALL_PROVIDERS, DEFAULT_PROVIDER, NativeRelease, ProviderCapabilities, ProviderKind,
         default_effort_state, default_permission_mode, effort_tracks_model_config,

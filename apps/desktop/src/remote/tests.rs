@@ -1,5 +1,5 @@
 use super::*;
-use peno_daemon::local::DeviceState;
+use peno_daemon_api::local::DeviceState;
 
 fn device(link_id: u64, name: Option<&str>, alias: Option<&str>, phase: DevicePhase) -> DeviceInfo {
     DeviceInfo {

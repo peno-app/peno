@@ -4,6 +4,7 @@
 
 pub use peno_daemon::state::git::{
     BranchBlocker, BranchChoices, BranchEnvironment, BranchRow, BranchSwitchError, BranchTarget,
-    GitCheckout, GitOperation, WorktreeStatus, branch_choices, is_valid_branch_name,
-    load_branch_environment, read_github_owner, switch_branch,
+    GitOperation, WorktreeStatus, branch_choices, is_valid_branch_name, load_branch_environment,
+    read_github_owner, switch_branch,
 };
+pub use peno_daemon_api::state::git::GitCheckout;

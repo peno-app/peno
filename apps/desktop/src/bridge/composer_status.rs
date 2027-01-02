@@ -193,7 +193,7 @@ fn git_view(git: Option<&GitCheckout>) -> Option<GitView> {
             Some(GitView {
                 kind: "detached".to_owned(),
                 label: checkout.label(),
-                description: checkout.description(),
+                description: checkout.description_with(crate::i18n::tr),
                 copy_text: checkout.copy_text(),
             })
         }

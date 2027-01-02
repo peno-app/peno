@@ -345,8 +345,8 @@ impl Store {
                 tool_use_id: pending.tool_use_id,
                 options: pending.options,
                 kind: match pending.kind {
-                    peno_daemon::state::PermissionKind::Approval => PermissionKind::Approval,
-                    peno_daemon::state::PermissionKind::Question => PermissionKind::Question,
+                    peno_daemon_api::state::PermissionKind::Approval => PermissionKind::Approval,
+                    peno_daemon_api::state::PermissionKind::Question => PermissionKind::Question,
                 },
                 multi_select: pending.multi_select,
                 header: pending.header,
