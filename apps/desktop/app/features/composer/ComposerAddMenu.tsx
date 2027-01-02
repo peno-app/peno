@@ -1,5 +1,5 @@
 import { t } from "nsh/i18n";
-import { cleanup, effect, keymap, Scroll, signal, Text, View } from "nsh";
+import { cleanup, effect, keymap, linkedSignal, Scroll, signal, Text, View } from "nsh";
 import { Button as BaseButton, Input, Popover, Tooltip } from "nsh/base";
 import {
   Composer as ComposerBridge,
@@ -153,14 +153,12 @@ export function ComposerAddMenu() {
   const state = () => menu();
   const open = () => state()?.open ?? false;
   const page = () => state()?.page ?? "root";
-  const highlight = signal(0);
-  let lastKey = "";
-  effect(() => {
-    const key = `${open()}:${page()}`;
-    if (key !== lastKey) {
-      lastKey = key;
-      highlight.set(0);
-    }
+  // Reset keyboard selection when the menu opens or switches page, without
+  // writing a signal inside an effect.
+  const highlight = linkedSignal(() => {
+    void open();
+    void page();
+    return 0;
   });
   effect(() => {
     if (!open()) return;
